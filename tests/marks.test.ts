@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import {
+  clampRect, emptyAnnotations, hitMark, markVisible, moveMark, readAnnotations, serializeAnnotations,
+  shotUnit, stepNumbers, type Mark,
+} from '../src/marks';
+
+const image = { width: 1000, height: 800 };
+
+describe('readAnnotations', () => {
+  it('reads the format the Troubleshooting Atlas editor wrote', () => {
+    const text = JSON.stringify({
+      version: 1,
+      crop: { x: 10, y: 20, w: 300, h: 200 },
+      marks: [
+        { type: 'step', x: 50, y: 60 },
+        { type: 'arrow', x1: 1, y1: 2, x2: 3, y2: 4 },
+        { type: 'highlight', x: 5, y: 6, w: 7, h: 8 },
+        { type: 'pixelate', x: 9, y: 10, w: 11, h: 12 },
+      ],
+    });
+    const state = readAnnotations(text, image);
+    expect(state.crop).toEqual({ x: 10, y: 20, w: 300, h: 200 });
+    expect(state.marks.map((mark) => mark.type)).toEqual(['step', 'arrow', 'highlight', 'pixelate']);
+    expect(serializeAnnotations(state)).toBe(`${JSON.stringify(JSON.parse(text), null, 2)}\n`);
+  });
+
+  it('returns empty annotations for broken JSON', () => {
+    expect(readAnnotations('{', image)).toEqual(emptyAnnotations());
+    expect(readAnnotations('null', image)).toEqual(emptyAnnotations());
+  });
+
+  it('drops unknown marks, missing fields and extra keys', () => {
+    const state = readAnnotations(JSON.stringify({
+      marks: [
+        { type: 'text', x: 1, y: 1 },
+        { type: 'step', x: 1 },
+        { type: 'step', x: 'a', y: 2 },
+        { type: 'step', x: 3, y: 4, colour: 'red' },
+        null,
+      ],
+    }), image);
+    expect(state.marks).toEqual([{ type: 'step', x: 3, y: 4 }]);
+  });
+
+  it('clamps the crop to the image and drops an empty one', () => {
+    expect(readAnnotations(JSON.stringify({ crop: { x: -10, y: 700, w: 2000, h: 500 } }), image).crop)
+      .toEqual({ x: 0, y: 700, w: 1000, h: 100 });
+    expect(readAnnotations(JSON.stringify({ crop: { x: 2000, y: 0, w: 10, h: 10 } }), image).crop).toBeNull();
+  });
+});
+
+describe('stepNumbers', () => {
+  it('numbers steps in the order they were placed and closes gaps', () => {
+    const marks: Mark[] = [
+      { type: 'step', x: 0, y: 0 },
+      { type: 'highlight', x: 0, y: 0, w: 1, h: 1 },
+      { type: 'step', x: 1, y: 1 },
+      { type: 'step', x: 2, y: 2 },
+    ];
+    expect([...stepNumbers(marks).values()]).toEqual([1, 2, 3]);
+    marks.splice(0, 1);
+    expect([...stepNumbers(marks).values()]).toEqual([1, 2]);
+  });
+});
+
+describe('markVisible', () => {
+  const crop = { x: 100, y: 100, w: 100, h: 100 };
+  it('shows a step only when its centre is inside the crop', () => {
+    expect(markVisible({ type: 'step', x: 150, y: 150 }, crop)).toBe(true);
+    expect(markVisible({ type: 'step', x: 99, y: 150 }, crop)).toBe(false);
+  });
+  it('shows an arrow when its tip is inside the crop', () => {
+    expect(markVisible({ type: 'arrow', x1: 0, y1: 0, x2: 150, y2: 150 }, crop)).toBe(true);
+    expect(markVisible({ type: 'arrow', x1: 150, y1: 150, x2: 0, y2: 0 }, crop)).toBe(false);
+  });
+  it('shows a rectangle that overlaps the crop', () => {
+    expect(markVisible({ type: 'highlight', x: 50, y: 50, w: 60, h: 60 }, crop)).toBe(true);
+    expect(markVisible({ type: 'pixelate', x: 0, y: 0, w: 100, h: 100 }, crop)).toBe(false);
+  });
+});
+
+describe('hitMark', () => {
+  it('prefers a step over the highlight around it', () => {
+    const step: Mark = { type: 'step', x: 50, y: 50 };
+    const highlight: Mark = { type: 'highlight', x: 0, y: 0, w: 100, h: 100 };
+    expect(hitMark([step, highlight], { x: 52, y: 50 }, 1)).toBe(step);
+  });
+  it('picks a highlight at its outline only', () => {
+    const highlight: Mark = { type: 'highlight', x: 0, y: 0, w: 100, h: 100 };
+    expect(hitMark([highlight], { x: 2, y: 50 }, 1)).toBe(highlight);
+    expect(hitMark([highlight], { x: 50, y: 50 }, 1)).toBeNull();
+  });
+  it('picks an arrow near its line', () => {
+    const arrow: Mark = { type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0 };
+    expect(hitMark([arrow], { x: 50, y: 5 }, 1)).toBe(arrow);
+    expect(hitMark([arrow], { x: 50, y: 20 }, 1)).toBeNull();
+  });
+  it('picks a pixelation anywhere inside it', () => {
+    const pixelate: Mark = { type: 'pixelate', x: 0, y: 0, w: 100, h: 100 };
+    expect(hitMark([pixelate], { x: 50, y: 50 }, 1)).toBe(pixelate);
+  });
+});
+
+describe('helpers', () => {
+  it('moves both ends of an arrow', () => {
+    const arrow: Mark = { type: 'arrow', x1: 0, y1: 0, x2: 10, y2: 10 };
+    moveMark(arrow, 5, -5);
+    expect(arrow).toEqual({ type: 'arrow', x1: 5, y1: -5, x2: 15, y2: 5 });
+  });
+  it('scales marks only above the reference width', () => {
+    expect(shotUnit(320)).toBe(1);
+    expect(shotUnit(1280)).toBe(2);
+  });
+  it('clamps a rectangle to the image', () => {
+    expect(clampRect({ x: 900, y: -5, w: 200, h: 20 }, image)).toEqual({ x: 900, y: 0, w: 100, h: 15 });
+  });
+});

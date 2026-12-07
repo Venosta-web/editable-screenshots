@@ -1,0 +1,170 @@
+// The marks of one screenshot, kept in the JSON file beside its Original. Coordinates are pixels of the
+// Original, so moving the crop never moves a mark. Nothing here touches Obsidian or the DOM.
+
+export interface Point { x: number; y: number }
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface Size { width: number; height: number }
+
+export interface StepMark { type: 'step'; x: number; y: number }
+export interface ArrowMark { type: 'arrow'; x1: number; y1: number; x2: number; y2: number }
+export interface HighlightMark extends Rect { type: 'highlight' }
+export interface PixelateMark extends Rect { type: 'pixelate' }
+export type Mark = StepMark | ArrowMark | HighlightMark | PixelateMark;
+export type MarkType = Mark['type'];
+
+export interface Annotations {
+  version: 1;
+  crop: Rect | null;
+  marks: Mark[];
+}
+
+// Marks are drawn in this order, so steps and arrows always sit on top of highlights and pixelation.
+export const markOrder: MarkType[] = ['pixelate', 'highlight', 'arrow', 'step'];
+
+export const markFields: Record<MarkType, string[]> = {
+  step: ['x', 'y'],
+  arrow: ['x1', 'y1', 'x2', 'y2'],
+  highlight: ['x', 'y', 'w', 'h'],
+  pixelate: ['x', 'y', 'w', 'h'],
+};
+
+// A screenshot rarely shows wider than a reading column. Marks are sized for that width, so they look the
+// same in the note whatever the screen resolution was.
+export const referenceWidth = 640;
+// Step marker radius at the reference width.
+export const stepRadius = 14;
+
+export function emptyAnnotations(): Annotations {
+  return { version: 1, crop: null, marks: [] };
+}
+
+export function shotUnit(width: number): number {
+  return Math.max(width, referenceWidth) / referenceWidth;
+}
+
+export function fullCrop(image: Size): Rect {
+  return { x: 0, y: 0, w: image.width, h: image.height };
+}
+
+export function cropOf(state: Annotations, image: Size): Rect {
+  return state.crop ?? fullCrop(image);
+}
+
+export function rectBetween(start: Point, end: Point): Rect {
+  return {
+    x: Math.round(Math.min(start.x, end.x)), y: Math.round(Math.min(start.y, end.y)),
+    w: Math.round(Math.abs(end.x - start.x)), h: Math.round(Math.abs(end.y - start.y)),
+  };
+}
+
+export function clampRect(rect: Rect, image: Size): Rect {
+  const x = Math.min(Math.max(rect.x, 0), image.width);
+  const y = Math.min(Math.max(rect.y, 0), image.height);
+  return {
+    x, y,
+    w: Math.max(0, Math.min(rect.x + rect.w, image.width) - x),
+    h: Math.max(0, Math.min(rect.y + rect.h, image.height) - y),
+  };
+}
+
+function isMarkType(value: unknown): value is MarkType {
+  return typeof value === 'string' && value in markFields;
+}
+
+// Reads the JSON beside an Original. Anything it does not understand is dropped instead of failing,
+// so a damaged file still opens with the marks that survived.
+export function readAnnotations(text: string, image: Size): Annotations {
+  const state = emptyAnnotations();
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return state;
+  }
+  if (!data || typeof data !== 'object') return state;
+  const record = data as { crop?: Record<string, unknown>; marks?: unknown };
+  const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+  const crop = record.crop;
+  if (crop && markFields.highlight.every((key) => finite(crop[key]))) {
+    const clamped = clampRect(crop as unknown as Rect, image);
+    if (clamped.w >= 1 && clamped.h >= 1) state.crop = clamped;
+  }
+  for (const mark of Array.isArray(record.marks) ? record.marks : []) {
+    const type = (mark as { type?: unknown } | null)?.type;
+    if (!isMarkType(type)) continue;
+    const fields = markFields[type];
+    const values = mark as Record<string, unknown>;
+    if (fields.every((key) => finite(values[key]))) {
+      state.marks.push(Object.fromEntries([['type', type], ...fields.map((key) => [key, values[key]])]) as Mark);
+    }
+  }
+  return state;
+}
+
+export function serializeAnnotations(state: Annotations): string {
+  return `${JSON.stringify(state, null, 2)}\n`;
+}
+
+// A mark outside the crop is kept but not drawn, so widening the crop brings it back.
+export function markVisible(mark: Mark, crop: Rect): boolean {
+  const inside = (x: number, y: number) => x >= crop.x && x <= crop.x + crop.w && y >= crop.y && y <= crop.y + crop.h;
+  if (mark.type === 'step') return inside(mark.x, mark.y);
+  if (mark.type === 'arrow') return inside(mark.x2, mark.y2);
+  return mark.x < crop.x + crop.w && mark.x + mark.w > crop.x && mark.y < crop.y + crop.h && mark.y + mark.h > crop.y;
+}
+
+// Step markers are numbered in the order they were placed, so deleting one closes the gap.
+export function stepNumbers(marks: Mark[]): Map<Mark, number> {
+  const numbers = new Map<Mark, number>();
+  for (const mark of marks) if (mark.type === 'step') numbers.set(mark, numbers.size + 1);
+  return numbers;
+}
+
+export function markBounds(mark: Mark, unit: number): Rect {
+  if (mark.type === 'step') {
+    const radius = stepRadius * unit;
+    return { x: mark.x - radius, y: mark.y - radius, w: radius * 2, h: radius * 2 };
+  }
+  if (mark.type === 'arrow') return rectBetween({ x: mark.x1, y: mark.y1 }, { x: mark.x2, y: mark.y2 });
+  return mark;
+}
+
+// The topmost mark at a point, in drawing order reversed.
+export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null {
+  const reach = 7 * unit;
+  for (const type of [...markOrder].reverse()) {
+    for (const mark of [...marks].reverse()) {
+      if (mark.type !== type) continue;
+      if (mark.type === 'step') {
+        if (Math.hypot(point.x - mark.x, point.y - mark.y) <= stepRadius * unit + reach / 2) return mark;
+        continue;
+      }
+      if (mark.type === 'arrow') {
+        const dx = mark.x2 - mark.x1;
+        const dy = mark.y2 - mark.y1;
+        const t = Math.max(0, Math.min(1, ((point.x - mark.x1) * dx + (point.y - mark.y1) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(point.x - (mark.x1 + t * dx), point.y - (mark.y1 + t * dy)) <= reach) return mark;
+        continue;
+      }
+      const inside = (pad: number) => point.x >= mark.x - pad && point.x <= mark.x + mark.w + pad
+        && point.y >= mark.y - pad && point.y <= mark.y + mark.h + pad;
+      // A highlight is picked at its outline, so the steps inside it stay clickable.
+      if (mark.type === 'highlight' && inside(reach) && !(mark.w > reach * 2 && mark.h > reach * 2 && inside(-reach))) return mark;
+      if (mark.type === 'pixelate' && inside(0)) return mark;
+    }
+  }
+  return null;
+}
+
+export function moveMark(mark: Mark, dx: number, dy: number): void {
+  if (mark.type === 'arrow') {
+    mark.x1 += dx; mark.x2 += dx; mark.y1 += dy; mark.y2 += dy;
+  } else {
+    mark.x += dx; mark.y += dy;
+  }
+}
+
+export function roundMark(mark: Mark): void {
+  const values = mark as unknown as Record<string, number>;
+  for (const key of markFields[mark.type]) values[key] = Math.round(values[key] ?? 0);
+}

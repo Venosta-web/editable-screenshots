@@ -1,0 +1,146 @@
+// Draws an image with its marks onto a canvas, both in the editor and for the saved image.
+import {
+  cropOf, markBounds, markOrder, markVisible, shotUnit, stepNumbers, stepRadius,
+  type Annotations, type Mark, type Rect,
+} from './marks';
+
+export interface MarkStyle {
+  mark: string;
+  step: string;
+  stepInk: string;
+  font: string;
+}
+
+export interface DrawOptions {
+  view: Rect;
+  showHidden?: boolean;
+  draft?: Mark | null;
+  selected?: Mark | null;
+}
+
+type Canvas2D = CanvasRenderingContext2D;
+
+function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: number, number: number | undefined, style: MarkStyle) {
+  ctx.save();
+  if (mark.type === 'pixelate') {
+    const block = Math.max(8, Math.round(10 * unit));
+    const { x, y, w, h } = mark;
+    if (w >= 1 && h >= 1) {
+      const small = ctx.canvas.ownerDocument.createElement('canvas');
+      small.width = Math.max(1, Math.ceil(w / block));
+      small.height = Math.max(1, Math.ceil(h / block));
+      const smallCtx = small.getContext('2d');
+      if (smallCtx) {
+        smallCtx.imageSmoothingQuality = 'high';
+        smallCtx.drawImage(image, x, y, w, h, 0, 0, small.width, small.height);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(small, 0, 0, small.width, small.height, x, y, w, h);
+      }
+    }
+  } else if (mark.type === 'highlight') {
+    ctx.strokeStyle = style.mark;
+    ctx.lineWidth = 3 * unit;
+    ctx.lineJoin = 'round';
+    ctx.strokeRect(mark.x, mark.y, mark.w, mark.h);
+  } else if (mark.type === 'arrow') {
+    const { x1, y1, x2, y2 } = mark;
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const head = Math.min(16 * unit, Math.hypot(x2 - x1, y2 - y1));
+    ctx.strokeStyle = style.mark;
+    ctx.fillStyle = style.mark;
+    ctx.lineWidth = 3 * unit;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2 - Math.cos(angle) * head * 0.7, y2 - Math.sin(angle) * head * 0.7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(angle - 0.45), y2 - head * Math.sin(angle - 0.45));
+    ctx.lineTo(x2 - head * Math.cos(angle + 0.45), y2 - head * Math.sin(angle + 0.45));
+    ctx.closePath();
+    ctx.fill();
+  } else if (mark.type === 'step') {
+    const radius = stepRadius * unit;
+    const label = String(number ?? '');
+    ctx.beginPath();
+    ctx.arc(mark.x, mark.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = style.step;
+    ctx.fill();
+    // The ring in the number's colour keeps the circle visible on a background of the same colour.
+    ctx.lineWidth = 1.5 * unit;
+    ctx.strokeStyle = style.stepInk;
+    ctx.stroke();
+    ctx.fillStyle = style.stepInk;
+    ctx.font = `650 ${(label.length >= 2 ? 0.95 : 1.2) * radius}px ${style.font}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, mark.x, mark.y + radius * 0.06);
+  }
+  ctx.restore();
+}
+
+export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, style: MarkStyle, options: DrawOptions): void {
+  const { view, showHidden = false, draft = null, selected = null } = options;
+  const crop = cropOf(state, image);
+  const unit = shotUnit(crop.w);
+  const numbers = stepNumbers(state.marks);
+  const marks = state.marks.filter((mark) => showHidden || markVisible(mark, crop));
+  if (draft) marks.push(draft);
+  ctx.save();
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.translate(-view.x, -view.y);
+  ctx.drawImage(image, 0, 0);
+  for (const type of markOrder) {
+    for (const mark of marks) if (mark.type === type) drawMark(ctx, image, mark, unit, numbers.get(mark), style);
+  }
+  if (selected && marks.includes(selected)) {
+    const bounds = markBounds(selected, unit);
+    const pad = 4 * unit;
+    ctx.lineWidth = 1.5 * unit;
+    ctx.setLineDash([5 * unit, 4 * unit]);
+    // Two offset dash patterns, so the selection shows on light and dark screenshots alike.
+    for (const [colour, offset] of [['#ffffff', 0], ['#000000', 5 * unit]] as const) {
+      ctx.strokeStyle = colour;
+      ctx.lineDashOffset = offset;
+      ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.w + pad * 2, bounds.h + pad * 2);
+    }
+  }
+  ctx.restore();
+}
+
+export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: number): void {
+  ctx.save();
+  ctx.translate(-view.x, -view.y);
+  ctx.fillStyle = 'rgb(0 0 0 / 55%)';
+  ctx.beginPath();
+  ctx.rect(view.x, view.y, view.w, view.h);
+  ctx.rect(rect.x, rect.y, rect.w, rect.h);
+  ctx.fill('evenodd');
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.5 * unit;
+  ctx.setLineDash([6 * unit, 4 * unit]);
+  ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.restore();
+}
+
+// The flattened image the note embeds: the crop with every visible mark drawn in.
+export async function renderShot(doc: Document, image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
+  const crop = cropOf(state, image);
+  const canvas = doc.createElement('canvas');
+  canvas.width = crop.w;
+  canvas.height = crop.h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error(failure);
+  drawShot(ctx, image, state, style, { view: crop });
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, 0.92);
+  });
+  return blob.arrayBuffer();
+}
+
+// The theme's interface font, so step numbers match the rest of the vault.
+export function themeFont(doc: Document): string {
+  const font = doc.defaultView?.getComputedStyle(doc.body).getPropertyValue('--font-interface').trim();
+  return font || 'system-ui, sans-serif';
+}

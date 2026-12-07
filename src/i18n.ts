@@ -1,0 +1,168 @@
+// Interface text follows Obsidian's language: German for `de`, English otherwise.
+import { getLanguage } from 'obsidian';
+
+const en = {
+  editScreenshot: 'Edit screenshot',
+  editorTitle: (name: string) => `Edit screenshot · ${name}`,
+  tools: 'Tools',
+  toolSelect: 'Select',
+  toolSelectHint: 'Click a mark and drag it to move it. Delete removes the selected mark.',
+  toolHighlight: 'Highlight',
+  toolHighlightHint: 'Drag a rectangle around the area that matters.',
+  toolStep: 'Step marker',
+  toolStepHint: (next: number) => `Each click places the next number, ${next} comes next. Drag an existing number to move it.`,
+  toolArrow: 'Arrow',
+  toolArrowHint: 'Drag from the start to the tip to point at a small target.',
+  toolPixelate: 'Pixelate',
+  toolPixelateHint: 'Drag over private data such as host names, IP addresses or names.',
+  toolCrop: 'Crop',
+  toolCropHint: 'Drag the area that should stay in the image.',
+  undo: 'Undo',
+  cancel: 'Cancel',
+  save: 'Save',
+  loading: 'Loading image …',
+  saving: 'Saving …',
+  saveFailedStatus: 'Saving failed. Try again.',
+  saveFailed: 'The screenshot could not be saved.',
+  openFailed: 'The image could not be opened.',
+  pasteFailed: 'The screenshot could not be pasted.',
+  unsaved: (save: string) => `Unsaved changes. Esc discards them, ${save} saves.`,
+  hiddenMarks: (count: number) => count === 1
+    ? '1 mark lies outside the crop. It is kept and comes back when the crop includes it again.'
+    : `${count} marks lie outside the crop. They are kept and come back when the crop includes them again.`,
+  moveOriginalFailed: (name: string) => `The Original of “${name}” could not be moved along.`,
+  imageLabel: (name: string) => `Screenshot ${name}`,
+  renderFailed: 'The image could not be created.',
+
+  settingsOriginals: 'Originals',
+  settingFolder: 'Folder for Originals',
+  settingFolderDesc: 'Name of the folder beside each edited image that keeps the unmarked Original and its marks. '
+    + 'Folders starting with a dot are hidden in Obsidian but are not synced by Obsidian Sync.',
+  settingFolderWarning: 'Pixelation only hides data in the embedded image. The Original still shows it, so never share or publish this folder.',
+  settingFolderApply: 'Apply',
+  settingFolderInvalid: 'Use a single folder name without / \\ : * ? " < > | # ^ [ ].',
+  settingFolderSame: 'This is already the folder for Originals.',
+  moveTitle: 'Move existing Originals?',
+  moveBody: (count: number, from: string, to: string) => `${count} ${count === 1 ? 'folder' : 'folders'} named “${from}” hold Originals. `
+    + `Move ${count === 1 ? 'it' : 'them'} to “${to}”? Without moving, the marks of screenshots already edited can no longer be changed.`,
+  moveConfirm: 'Move',
+  moveSkip: 'Don’t move',
+  moveDone: (count: number) => `Moved ${count} ${count === 1 ? 'Original' : 'Originals'}.`,
+  moveConflicts: (count: number) => `${count} ${count === 1 ? 'file' : 'files'} already existed in the new folder and stayed where they were.`,
+  moveFailed: 'Some Originals could not be moved. See the developer console.',
+
+  settingsPaste: 'Pasting',
+  settingOpenOnPaste: 'Open editor after pasting an image',
+  settingOpenOnPasteDesc: 'Pasting a single image into a note saves it as an attachment and opens the editor right away.',
+  settingRename: 'Name images after note and heading',
+  settingRenameDesc: 'Pasted images are named “<Note title> – <Heading>” after the nearest heading above them, instead of “Pasted image …”.',
+
+  settingsColours: 'Colours',
+  settingMarkColour: 'Highlights and arrows',
+  settingStepColour: 'Step markers',
+  settingStepInkColour: 'Step marker numbers and outline',
+  settingColourDesc: 'Applies to images saved from now on.',
+  reset: 'Restore default',
+
+  settingsShortcuts: 'Shortcuts in the editor',
+  shortcutSelect: 'Back to Select, or close the editor',
+  shortcutUndo: 'Undo the last change',
+  shortcutDelete: 'Delete the selected mark',
+  shortcutSave: 'Save and close',
+
+  keyCtrl: 'Ctrl',
+  keyShift: 'Shift',
+  keyDelete: 'Delete',
+  keyBackspace: 'Backspace',
+  keyEnter: 'Enter',
+  keyEscape: 'Esc',
+};
+
+export type Strings = typeof en;
+
+const de: Strings = {
+  editScreenshot: 'Screenshot bearbeiten',
+  editorTitle: (name) => `Screenshot bearbeiten · ${name}`,
+  tools: 'Werkzeuge',
+  toolSelect: 'Auswählen',
+  toolSelectHint: 'Markierung anklicken und ziehen, um sie zu verschieben. Entf löscht die gewählte Markierung.',
+  toolHighlight: 'Hervorhebung',
+  toolHighlightHint: 'Ein Rechteck um den Bereich ziehen, auf den es ankommt.',
+  toolStep: 'Schrittmarkierung',
+  toolStepHint: (next) => `Jeder Klick setzt die nächste Nummer, als Nächstes die ${next}. Eine vorhandene Nummer lässt sich ziehen.`,
+  toolArrow: 'Pfeil',
+  toolArrowHint: 'Vom Anfang zur Spitze ziehen, um auf ein kleines Ziel zu zeigen.',
+  toolPixelate: 'Verpixeln',
+  toolPixelateHint: 'Den Bereich mit vertraulichen Daten aufziehen, z. B. Hostnamen, IP-Adressen oder Namen.',
+  toolCrop: 'Zuschneiden',
+  toolCropHint: 'Den Ausschnitt aufziehen, der im Bild bleiben soll.',
+  undo: 'Rückgängig',
+  cancel: 'Abbrechen',
+  save: 'Speichern',
+  loading: 'Bild wird geladen …',
+  saving: 'Wird gespeichert …',
+  saveFailedStatus: 'Speichern ist fehlgeschlagen. Versuche es erneut.',
+  saveFailed: 'Der Screenshot konnte nicht gespeichert werden.',
+  openFailed: 'Das Bild konnte nicht geöffnet werden.',
+  pasteFailed: 'Der Screenshot konnte nicht eingefügt werden.',
+  unsaved: (save) => `Ungespeicherte Änderungen. Esc verwirft sie, ${save} speichert.`,
+  hiddenMarks: (count) => count === 1
+    ? '1 Markierung liegt außerhalb des Ausschnitts. Sie bleibt erhalten und erscheint wieder, wenn der Ausschnitt sie einschließt.'
+    : `${count} Markierungen liegen außerhalb des Ausschnitts. Sie bleiben erhalten und erscheinen wieder, wenn der Ausschnitt sie einschließt.`,
+  moveOriginalFailed: (name) => `Das Original von „${name}“ konnte nicht mitverschoben werden.`,
+  imageLabel: (name) => `Screenshot ${name}`,
+  renderFailed: 'Das Bild konnte nicht erzeugt werden.',
+
+  settingsOriginals: 'Originale',
+  settingFolder: 'Ordner für Originale',
+  settingFolderDesc: 'Name des Ordners neben jedem bearbeiteten Bild, der das unmarkierte Original und seine Markierungen enthält. '
+    + 'Ordner mit einem Punkt am Anfang sind in Obsidian versteckt, werden aber von Obsidian Sync nicht abgeglichen.',
+  settingFolderWarning: 'Verpixeln macht Daten nur im eingebetteten Bild unkenntlich. Das Original zeigt sie weiterhin. Gib diesen Ordner deshalb nie weiter und veröffentliche ihn nicht.',
+  settingFolderApply: 'Übernehmen',
+  settingFolderInvalid: 'Nur ein einzelner Ordnername ohne / \\ : * ? " < > | # ^ [ ].',
+  settingFolderSame: 'Das ist bereits der Ordner für Originale.',
+  moveTitle: 'Vorhandene Originale verschieben?',
+  moveBody: (count, from, to) => `${count} Ordner namens „${from}“ ${count === 1 ? 'enthält' : 'enthalten'} Originale. `
+    + `In „${to}“ verschieben? Ohne Verschieben lassen sich die Markierungen bereits bearbeiteter Screenshots nicht mehr ändern.`,
+  moveConfirm: 'Verschieben',
+  moveSkip: 'Nicht verschieben',
+  moveDone: (count) => `${count} ${count === 1 ? 'Original' : 'Originale'} verschoben.`,
+  moveConflicts: (count) => count === 1
+    ? '1 Datei lag bereits im neuen Ordner. Das alte Original blieb, wo es war.'
+    : `${count} Dateien lagen bereits im neuen Ordner. Die alten Originale blieben, wo sie waren.`,
+  moveFailed: 'Einige Originale konnten nicht verschoben werden. Details stehen in der Entwicklerkonsole.',
+
+  settingsPaste: 'Einfügen',
+  settingOpenOnPaste: 'Editor nach dem Einfügen eines Bildes öffnen',
+  settingOpenOnPasteDesc: 'Ein einzelnes eingefügtes Bild wird als Anhang gespeichert, und der Editor öffnet sich sofort.',
+  settingRename: 'Bilder nach Notiz und Überschrift benennen',
+  settingRenameDesc: 'Eingefügte Bilder heißen „<Notiztitel> – <Überschrift>“ nach der nächsten Überschrift darüber statt „Pasted image …“.',
+
+  settingsColours: 'Farben',
+  settingMarkColour: 'Hervorhebungen und Pfeile',
+  settingStepColour: 'Schrittmarkierungen',
+  settingStepInkColour: 'Nummer und Rand der Schrittmarkierungen',
+  settingColourDesc: 'Gilt für Bilder, die ab jetzt gespeichert werden.',
+  reset: 'Standard wiederherstellen',
+
+  settingsShortcuts: 'Tastenkürzel im Editor',
+  shortcutSelect: 'Zum Auswahlwerkzeug zurückkehren oder Editor schließen',
+  shortcutUndo: 'Letzte Änderung rückgängig machen',
+  shortcutDelete: 'Markierung löschen',
+  shortcutSave: 'Speichern und schließen',
+
+  keyCtrl: 'Strg',
+  keyShift: 'Umschalt',
+  keyDelete: 'Entf',
+  keyBackspace: 'Rücktaste',
+  keyEnter: 'Eingabe',
+  keyEscape: 'Esc',
+};
+
+export function stringsFor(language: string): Strings {
+  return language.toLowerCase().startsWith('de') ? de : en;
+}
+
+export function strings(): Strings {
+  return stringsFor(getLanguage());
+}
