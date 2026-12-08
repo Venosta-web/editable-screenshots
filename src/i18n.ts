@@ -15,6 +15,9 @@ const en = {
   toolArrowHint: 'Drag from the start to the tip to point at a small target.',
   toolPixelate: 'Pixelate',
   toolPixelateHint: 'Drag over private data such as host names, IP addresses or names.',
+  pixelateSecureHint: 'Secure: saving burns it into the Original as well, which can’t be undone.',
+  pixelateReversibleHint: 'Reversible: the Original keeps the clear pixels, so never share the folder of Originals.',
+  burnedAreaStays: 'The area this pixelation covered stays coarse: it is burned into the Original.',
   toolCrop: 'Crop',
   toolCropHint: 'Drag the area that should stay in the image, or drag the handles of the current crop.',
   undo: 'Undo',
@@ -29,12 +32,21 @@ const en = {
   saveFailed: 'The screenshot could not be saved.',
   openFailed: 'The image could not be opened.',
   pasteFailed: 'The screenshot could not be pasted.',
-  unsaved: (save: string) => `Unsaved changes. Esc discards them, ${save} saves.`,
+  unsavedBadge: 'Unsaved changes',
+  unsavedTitle: 'Save changes?',
+  unsavedBody: (name: string) => `Your changes to “${name}” aren’t saved yet.`,
+  unsavedDiscard: 'Discard changes',
+  unsavedKeep: 'Keep editing',
   hiddenMarks: (count: number) => count === 1
     ? '1 mark lies outside the crop. It is kept and comes back when the crop includes it again.'
     : `${count} marks lie outside the crop. They are kept and come back when the crop includes them again.`,
   moveOriginalFailed: (name: string) => `The Original of “${name}” could not be moved along.`,
   imageLabel: (name: string) => `Screenshot ${name}`,
+  selectKeysHint: 'Tab selects a mark, arrow keys move it.',
+  placeKeysHint: 'Space places one.',
+  markSelected: (mark: string, index: number, count: number) =>
+    `${mark} ${index} of ${count} selected. Arrow keys move it, Alt+arrow keys resize it, Delete removes it.`,
+  markPlaced: (mark: string) => `${mark} placed and selected. Arrow keys move it, Alt+arrow keys resize it.`,
   renderFailed: 'The image could not be created.',
 
   settingsOriginals: 'Originals',
@@ -95,6 +107,10 @@ const en = {
   shortcutRedo: 'Redo what was undone',
   shortcutDelete: 'Delete the selected mark',
   shortcutSave: 'Save and close',
+  shortcutCycle: 'Select the next or previous mark',
+  shortcutMove: 'Move the selected mark (Shift: further)',
+  shortcutResize: 'Resize the selected mark, or move an arrow’s tip',
+  shortcutPlace: 'Place a mark with the current tool',
 
   keyCtrl: 'Ctrl',
   keyShift: 'Shift',
@@ -102,6 +118,10 @@ const en = {
   keyBackspace: 'Backspace',
   keyEnter: 'Enter',
   keyEscape: 'Esc',
+  keyTab: 'Tab',
+  keyArrows: 'Arrow keys',
+  keyAlt: 'Alt',
+  keySpace: 'Space',
 };
 
 export type Strings = typeof en;
@@ -120,6 +140,9 @@ const de: Strings = {
   toolArrowHint: 'Vom Anfang zur Spitze ziehen, um auf ein kleines Ziel zu zeigen.',
   toolPixelate: 'Verpixeln',
   toolPixelateHint: 'Den Bereich mit vertraulichen Daten aufziehen, z. B. Hostnamen, IP-Adressen oder Namen.',
+  pixelateSecureHint: 'Sicher: Beim Speichern wird auch das Original verpixelt; das lässt sich nicht rückgängig machen.',
+  pixelateReversibleHint: 'Umkehrbar: Das Original behält die klaren Pixel. Gib den Ordner mit den Originalen deshalb nie weiter.',
+  burnedAreaStays: 'Die zuvor verdeckte Fläche bleibt grob, denn diese Verpixelung ist ins Original eingebrannt.',
   toolCrop: 'Zuschneiden',
   toolCropHint: 'Den Ausschnitt aufziehen, der im Bild bleiben soll, oder an den Griffen des Ausschnitts ziehen.',
   undo: 'Rückgängig',
@@ -134,12 +157,21 @@ const de: Strings = {
   saveFailed: 'Der Screenshot konnte nicht gespeichert werden.',
   openFailed: 'Das Bild konnte nicht geöffnet werden.',
   pasteFailed: 'Der Screenshot konnte nicht eingefügt werden.',
-  unsaved: (save) => `Ungespeicherte Änderungen. Esc verwirft sie, ${save} speichert.`,
+  unsavedBadge: 'Nicht gespeichert',
+  unsavedTitle: 'Änderungen speichern?',
+  unsavedBody: (name) => `Deine Änderungen an „${name}“ sind noch nicht gespeichert.`,
+  unsavedDiscard: 'Änderungen verwerfen',
+  unsavedKeep: 'Weiter bearbeiten',
   hiddenMarks: (count) => count === 1
     ? '1 Markierung liegt außerhalb des Ausschnitts. Sie bleibt erhalten und erscheint wieder, wenn der Ausschnitt sie einschließt.'
     : `${count} Markierungen liegen außerhalb des Ausschnitts. Sie bleiben erhalten und erscheinen wieder, wenn der Ausschnitt sie einschließt.`,
   moveOriginalFailed: (name) => `Das Original von „${name}“ konnte nicht mitverschoben werden.`,
   imageLabel: (name) => `Screenshot ${name}`,
+  selectKeysHint: 'Tab wählt eine Markierung, die Pfeiltasten verschieben sie.',
+  placeKeysHint: 'Leertaste setzt eine.',
+  markSelected: (mark, index, count) =>
+    `${mark} ${index} von ${count} gewählt. Pfeiltasten verschieben sie, Alt+Pfeiltasten ändern die Größe, Entf löscht sie.`,
+  markPlaced: (mark) => `${mark} gesetzt und gewählt. Pfeiltasten verschieben sie, Alt+Pfeiltasten ändern die Größe.`,
   renderFailed: 'Das Bild konnte nicht erzeugt werden.',
 
   settingsOriginals: 'Originale',
@@ -202,6 +234,10 @@ const de: Strings = {
   shortcutRedo: 'Rückgängig Gemachtes wiederholen',
   shortcutDelete: 'Markierung löschen',
   shortcutSave: 'Speichern und schließen',
+  shortcutCycle: 'Nächste oder vorige Markierung wählen',
+  shortcutMove: 'Gewählte Markierung verschieben (Umschalt: weiter)',
+  shortcutResize: 'Größe der gewählten Markierung ändern oder Pfeilspitze verschieben',
+  shortcutPlace: 'Markierung mit dem aktuellen Werkzeug setzen',
 
   keyCtrl: 'Strg',
   keyShift: 'Umschalt',
@@ -209,6 +245,10 @@ const de: Strings = {
   keyBackspace: 'Rücktaste',
   keyEnter: 'Eingabe',
   keyEscape: 'Esc',
+  keyTab: 'Tab',
+  keyArrows: 'Pfeiltasten',
+  keyAlt: 'Alt',
+  keySpace: 'Leertaste',
 };
 
 export function stringsFor(language: string): Strings {

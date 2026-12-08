@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampRect, dragHandle, handleAt, markHandles, rectHandles, resizeRect, emptyAnnotations, hitMark, markVisible, moveMark, pixelationKey, readAnnotations, readRecord,
+  clampRect, dragHandle, handleAt, markHandles, placedMark, rectHandles, resizeMark, resizeRect, emptyAnnotations, hitMark,
+  markVisible, moveMark, pixelationKey, readAnnotations, readRecord,
   serializeAnnotations, shotUnit, stepNumbers, type Annotations, type Mark,
 } from '../src/marks';
 
@@ -180,5 +181,30 @@ describe('handles', () => {
     dragHandle(arrow, 'end', { x: 50, y: 60 }, 10);
     expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 50, y2: 60 });
     expect(markHandles({ type: 'step', x: 1, y: 1 })).toEqual([]);
+  });
+});
+
+describe('marking from the keyboard', () => {
+  const view = { x: 100, y: 50, w: 1000, h: 500 };
+
+  it('places a mark in the middle of what is visible', () => {
+    expect(placedMark('step', view)).toEqual({ type: 'step', x: 600, y: 300 });
+    expect(placedMark('highlight', view)).toEqual({ type: 'highlight', x: 500, y: 270, w: 200, h: 60 });
+    expect(placedMark('arrow', view)).toMatchObject({ type: 'arrow', x2: 600, y2: 300 });
+  });
+
+  it('resizes a rectangle by its corner but never below the minimum', () => {
+    const mark = { type: 'pixelate' as const, x: 10, y: 10, w: 40, h: 40 };
+    resizeMark(mark, 5, -100, 12);
+    expect(mark).toEqual({ type: 'pixelate', x: 10, y: 10, w: 45, h: 12 });
+  });
+
+  it('moves only the tip of an arrow and leaves a step marker as it is', () => {
+    const arrow = { type: 'arrow' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    resizeMark(arrow, 3, 4, 12);
+    expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 13, y2: 14 });
+    const step = { type: 'step' as const, x: 5, y: 5 };
+    resizeMark(step, 3, 4, 12);
+    expect(step).toEqual({ type: 'step', x: 5, y: 5 });
   });
 });

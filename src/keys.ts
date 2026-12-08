@@ -37,6 +37,14 @@ export function hasOtherModifier(event: KeyboardEvent): boolean {
   return event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
 }
 
+export const arrowSteps: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+};
+
+export function altLabel(t: Strings): string {
+  return Platform.isMacOS ? '⌥' : t.keyAlt;
+}
+
 export function modLabel(t: Strings): string {
   return Platform.isMacOS ? '⌘' : t.keyCtrl;
 }
@@ -44,6 +52,16 @@ export function modLabel(t: Strings): string {
 export function shortcutLabel(t: Strings, code: string, shift = false): string {
   const key = code.replace(/^Key([A-Z])$/, '$1');
   return [modLabel(t), ...(shift ? [t.keyShift] : []), key].join('+');
+}
+
+// The same shortcut in the form `aria-keyshortcuts` expects, for screen readers.
+export function ariaShortcut(code: string, shift = false): string {
+  return [Platform.isMacOS ? 'Meta' : 'Control', ...(shift ? ['Shift'] : []), code.replace(/^Key([A-Z])$/, '$1')].join('+');
+}
+
+export function toolAriaKeys(tool: Tool): string | null {
+  if (tool.id === 'select') return 'Escape';
+  return tool.code ? ariaShortcut(tool.code, tool.shift) : null;
 }
 
 export function toolKeys(t: Strings, tool: Tool): string | null {

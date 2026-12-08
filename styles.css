@@ -17,15 +17,37 @@
   gap: var(--size-4-2);
 }
 
-.editable-screenshots-toolbar,
-.editable-screenshots-actions {
+/* Beside the title while the editor holds changes that aren't saved yet. */
+.editable-screenshots-unsaved {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  margin-inline-start: var(--size-4-3);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-normal);
+  vertical-align: middle;
+}
+
+.editable-screenshots-unsaved::before {
+  content: "";
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background-color: var(--interactive-accent);
+}
+
+/* Tools and Undo on the left, Cancel and Save on the right. Only Save carries the accent. */
+.editable-screenshots-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--size-4-1);
+  gap: var(--size-4-2) var(--size-4-3);
 }
 
 .editable-screenshots-actions {
+  display: flex;
+  gap: var(--size-4-2);
   margin-inline-start: auto;
 }
 
@@ -33,9 +55,35 @@
   gap: var(--size-4-2);
 }
 
-.editable-screenshots-button[aria-pressed="true"] {
-  background-color: var(--interactive-accent);
-  color: var(--text-on-accent);
+/* The tools sit in one tray; the chosen one is raised out of it rather than filled with the accent. */
+.editable-screenshots-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-m);
+  background-color: var(--background-modifier-hover);
+}
+
+.editable-screenshots-tools .editable-screenshots-tool {
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.editable-screenshots-tools .editable-screenshots-tool:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-tools .editable-screenshots-tool[aria-pressed="true"] {
+  background-color: var(--interactive-normal);
+  box-shadow: var(--input-shadow);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-tool[aria-pressed="true"] .editable-screenshots-icon {
+  color: var(--interactive-accent);
 }
 
 .editable-screenshots-icon {
@@ -45,12 +93,6 @@
 .editable-screenshots-icon svg {
   width: var(--icon-s);
   height: var(--icon-s);
-}
-
-.editable-screenshots-key {
-  font-family: var(--font-interface);
-  font-size: var(--font-ui-smaller);
-  opacity: 0.75;
 }
 
 .editable-screenshots-stage {
@@ -67,6 +109,8 @@
 
 .editable-screenshots-stage:focus-visible {
   box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+  /* Box shadows vanish in forced-colors mode; a transparent outline shows there instead. */
+  outline: 2px solid transparent;
 }
 
 .editable-screenshots-stage canvas {
@@ -117,14 +161,18 @@
   border-radius: var(--radius-s);
   background-color: var(--background-primary);
   box-shadow: var(--shadow-s);
+  /* Hidden, it is also out of the tab order: visibility switches only once the fade-out has finished. */
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 100ms ease-out;
+  transition: opacity 100ms ease-out, visibility 0s linear 100ms;
 }
 
 .editable-screenshots-edit-button.is-visible {
+  visibility: visible;
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 100ms ease-out, visibility 0s;
 }
 
 .editable-screenshots-edit-button:hover {

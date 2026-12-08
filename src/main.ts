@@ -235,6 +235,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       load: (image) => this.loadScreenshot(image),
       save: (image, shot, state, unchanged) => this.saveScreenshot(image, shot, state, unchanged, context),
       style: () => this.style(),
+      pixelation: () => this.settings.pixelation,
       onClosed: () => { this.editor = null; },
     });
     this.editor.open();
