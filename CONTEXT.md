@@ -22,7 +22,7 @@ _Avoid_: Duplicate (unlike the OneNote add-in, a copy's marks stay editable)
 An Original whose Screenshot can no longer be found under its name, for example after a rename outside Obsidian.
 
 **Fingerprint**:
-The record, kept with the marks, of exactly how a Screenshot looked when the editor last saved it. A match pairs a renamed Screenshot or a Screenshot copy with its Original again.
+The record of exactly how a Screenshot looked at one moment. The marks keep the Fingerprint from when the editor last saved the Screenshot; a match pairs a renamed Screenshot or a Screenshot copy with its Original again. An Image text section keeps the Fingerprint of the Screenshot its Recognized text was read from; a mismatch means the text is out of date.
 _Avoid_: Hash, checksum
 
 **Outside edit**:
@@ -70,3 +70,31 @@ Pixelation that only the Screenshot shows; the Original keeps the clear pixels, 
 **Edit button**:
 The pen control that appears on an embedded Screenshot under the pointer and opens it in the editor.
 _Avoid_: Pen icon, edit icon, hover icon
+
+### Image text
+
+**Recognized text**:
+The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop.
+_Avoid_: Screenshot metadata, transcription, OCR result
+
+**Embedding note**:
+A note that displays a Screenshot as an embed. Search matches on the Screenshot's Recognized text lead to this note.
+_Avoid_: Parent note, owning note
+
+**Standalone image**:
+A Screenshot with no Embedding note. Its text is not recognized, because no note exists for a search to lead to.
+
+**Image text section**:
+The collapsed section that the plugin writes directly beneath the first embed of a Screenshot in an Embedding note. It contains the Screenshot's Recognized text and Fingerprint. The plugin may rewrite or remove it at any time.
+_Avoid_: OCR block, text callout
+
+**Indexed folder**:
+A folder the user chooses to have indexed. A Screenshot's text is recognized only when its Embedding note is in an Indexed folder, wherever the Screenshot itself is stored.
+_Avoid_: Included folder, watched folder
+
+**Indexing device**:
+A device on which image text indexing is switched on. Other devices with the plugin receive Recognized text only through sync.
+
+**Language data**:
+The trained model that OCR needs for each language it reads. It is downloaded once per device and then used offline.
+_Avoid_: Language pack, traineddata (except in code)
