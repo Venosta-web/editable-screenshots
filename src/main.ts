@@ -15,7 +15,7 @@ import {
   emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, serializeAnnotations, type Annotations,
 } from './marks';
 import { burnPixelation, renderShot, themeFont, type MarkStyle } from './render';
-import { SettingsTab, readSettings, storedPixelation, type Settings, type SettingsHost } from './settings';
+import { SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type Settings, type SettingsHost } from './settings';
 
 // How long the Original of a deleted Screenshot waits for the Screenshot to reappear under another name, as an
 // outside rename does: Obsidian reports one as a delete followed by a create.
@@ -182,8 +182,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private style(): MarkStyle {
-    const { markColour, stepColour, stepInkColour } = this.settings;
-    return { mark: markColour, step: stepColour, stepInk: stepInkColour, font: themeFont(activeDocument) };
+    return { mark: this.settings.markColour, font: themeFont(activeDocument) };
   }
 
   // An image the editor can open: not an Original itself.
@@ -235,6 +234,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       load: (image) => this.loadScreenshot(image),
       save: (image, shot, state, unchanged) => this.saveScreenshot(image, shot, state, unchanged, context),
       style: () => this.style(),
+      stepStyle: () => defaultStepStyleOf(this.settings),
+      setStepStyle: async ({ size, fill, ink }) => {
+        Object.assign(this.settings, { stepSize: size, stepColour: fill, stepInkColour: ink });
+        await this.saveSettings();
+      },
       pixelation: () => this.settings.pixelation,
       onClosed: () => { this.editor = null; },
     });
@@ -323,7 +327,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     let burnedAreas: string | null = null;
     if (hasOriginal && await vault.adapter.exists(paths.marks)) {
       const text = await vault.adapter.read(paths.marks);
-      state = readAnnotations(text, image);
+      state = readAnnotations(text, image, defaultStepStyleOf(this.settings));
       if (readRecord(text).burned) burnedAreas = pixelationKey(state);
     }
     return { bytes, image, hasOriginal, state, burnedAreas };
@@ -562,7 +566,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         const image = await createImageBitmap(new Blob([await adapter.readBinary(original)], { type }));
         try {
           const text = await adapter.read(marks);
-          const state = readAnnotations(text, image);
+          const state = readAnnotations(text, image, defaultStepStyleOf(this.settings));
           await adapter.writeBinary(original, await burnPixelation(image, state, this.style(), type, t.renderFailed));
           await adapter.write(marks, serializeAnnotations(state, { fingerprint: readRecord(text).fingerprint, burned: true }));
           burned++;

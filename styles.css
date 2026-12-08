@@ -183,3 +183,36 @@
   width: var(--icon-s);
   height: var(--icon-s);
 }
+
+/* The Default step style on the Step marker button, and the swatches in the Step marker menus. */
+.editable-screenshots-step-dot,
+.editable-screenshots-swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 50%;
+  background-color: var(--editable-screenshots-fill);
+  box-shadow: 0 0 0 1.5px var(--editable-screenshots-ink), 0 0 0 2.5px var(--background-modifier-border);
+}
+
+.editable-screenshots-swatch {
+  margin-inline-end: var(--size-4-2);
+  vertical-align: -0.05em;
+}
+
+.editable-screenshots-swatch.is-empty {
+  background: conic-gradient(#e03131, #fcc419, #2f9e44, #1971c2, #e03131);
+  box-shadow: 0 0 0 1px var(--background-modifier-border);
+}
+
+.editable-screenshots-step-preview {
+  display: flex;
+  justify-content: center;
+  margin-bottom: var(--size-4-2);
+}
+
+.editable-screenshots-step-preview canvas {
+  width: 88px;
+  height: 88px;
+}

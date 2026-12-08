@@ -29,6 +29,16 @@ export const redoCode = 'KeyY';
 export const saveCode = 'KeyS';
 export const deleteKeys = ['Delete', 'Backspace'];
 
+// Opens the right-click menu of the selected Step marker from the keyboard.
+export function isMenuKey(event: KeyboardEvent): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey) return false;
+  return (event.key === 'ContextMenu' && !event.shiftKey) || (event.key === 'F10' && event.shiftKey);
+}
+
+export function menuKeys(t: Strings): string[] {
+  return [`${t.keyShift}+F10`, t.keyMenu];
+}
+
 export function isMod(event: KeyboardEvent): boolean {
   return Platform.isMacOS ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }

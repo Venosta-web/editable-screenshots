@@ -3,11 +3,12 @@ import {
   cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
   type Annotations, type HandlePoint, type Mark, type Rect,
 } from './marks';
+import type { StepColours } from './stepStyle';
 
+// What the marks do not keep themselves. Step markers carry their own Step style.
 export interface MarkStyle {
+  /** Highlights and arrows. */
   mark: string;
-  step: string;
-  stepInk: string;
   font: string;
 }
 
@@ -78,22 +79,27 @@ function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: num
     ctx.closePath();
     ctx.fill();
   } else if (mark.type === 'step') {
-    const radius = stepRadius * unit;
-    const label = String(number ?? '');
-    ctx.beginPath();
-    ctx.arc(mark.x, mark.y, radius, 0, Math.PI * 2);
-    ctx.fillStyle = style.step;
-    ctx.fill();
-    // The ring in the number's colour keeps the circle visible on a background of the same colour.
-    ctx.lineWidth = 1.5 * unit;
-    ctx.strokeStyle = style.stepInk;
-    ctx.stroke();
-    ctx.fillStyle = style.stepInk;
-    ctx.font = `650 ${(label.length >= 2 ? 0.95 : 1.2) * radius}px ${style.font}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, mark.x, mark.y + radius * 0.06);
+    drawStep(ctx, mark.x, mark.y, stepRadius(mark, unit), unit, String(number ?? ''), mark, style.font);
   }
+  ctx.restore();
+}
+
+// One Step marker: a filled circle with its number. Also draws the preview in the colour dialog.
+export function drawStep(ctx: Canvas2D, x: number, y: number, radius: number, unit: number, label: string, colours: StepColours, font: string): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = colours.fill;
+  ctx.fill();
+  // The ring in the number's colour keeps the circle visible on a background of the same colour.
+  ctx.lineWidth = 1.5 * unit;
+  ctx.strokeStyle = colours.ink;
+  ctx.stroke();
+  ctx.fillStyle = colours.ink;
+  ctx.font = `650 ${(label.length >= 2 ? 0.95 : 1.2) * radius}px ${font}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x, y + radius * 0.06);
   ctx.restore();
 }
 

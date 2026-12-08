@@ -8,7 +8,7 @@ class HierarchyRequestError extends Error {
   override name = 'HierarchyRequestError';
 }
 
-const style: MarkStyle = { mark: '#e33', step: '#e33', stepInk: '#fff', font: 'sans-serif' };
+const style: MarkStyle = { mark: '#e33', font: 'sans-serif' };
 const image = { width: 400, height: 300, close() {} } as unknown as ImageBitmap;
 
 // A 2D context that records what it draws and how deep its save stack goes.

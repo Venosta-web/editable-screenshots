@@ -4,7 +4,8 @@ import {
 } from 'obsidian';
 import { validFolderName } from './files';
 import { strings, type Strings } from './i18n';
-import { altLabel, deleteKeys, redoCode, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
+import { altLabel, deleteKeys, menuKeys, redoCode, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
+import { defaultStepStyle, isColour, isStepSize, stepSizes, type StepSize, type StepStyle } from './stepStyle';
 
 export type Pixelation = 'secure' | 'reversible';
 
@@ -15,6 +16,8 @@ export interface Settings {
   openOnPaste: boolean;
   renamePasted: boolean;
   markColour: string;
+  /** The Default step style: what a new Step marker gets (ADR 0004). */
+  stepSize: StepSize;
   stepColour: string;
   stepInkColour: string;
   /** Whether pixelation is burned into the Original as well. */
@@ -28,8 +31,9 @@ export const defaultSettings: Settings = {
   openOnPaste: false,
   renamePasted: false,
   markColour: '#e03131',
-  stepColour: '#e03131',
-  stepInkColour: '#ffffff',
+  stepSize: defaultStepStyle.size,
+  stepColour: defaultStepStyle.fill,
+  stepInkColour: defaultStepStyle.ink,
   // Only for new installs: an install that already has Originals keeps Reversible pixelation (ADR 0003).
   pixelation: 'secure',
 };
@@ -42,13 +46,15 @@ export function storedPixelation(data: unknown): Pixelation | null {
   return isPixelation(value.pixelation) ? value.pixelation : null;
 }
 
-const colour = /^#[0-9a-f]{6}$/i;
+export function defaultStepStyleOf(settings: Settings): StepStyle {
+  return { size: settings.stepSize, fill: settings.stepColour, ink: settings.stepInkColour };
+}
 
 export function readSettings(data: unknown): Settings {
   const stored = (data && typeof data === 'object' ? data : {}) as Partial<Record<keyof Settings, unknown>>;
   const text = (key: 'markColour' | 'stepColour' | 'stepInkColour') => {
     const value = stored[key];
-    return typeof value === 'string' && colour.test(value) ? value : defaultSettings[key];
+    return isColour(value) ? value : defaultSettings[key];
   };
   const flag = (key: 'editButton' | 'openOnPaste' | 'renamePasted') => {
     const value = stored[key];
@@ -61,6 +67,7 @@ export function readSettings(data: unknown): Settings {
     openOnPaste: flag('openOnPaste'),
     renamePasted: flag('renamePasted'),
     markColour: text('markColour'),
+    stepSize: isStepSize(stored.stepSize) ? stored.stepSize : defaultSettings.stepSize,
     stepColour: text('stepColour'),
     stepInkColour: text('stepInkColour'),
     pixelation: storedPixelation(data) ?? defaultSettings.pixelation,
@@ -174,12 +181,21 @@ export class SettingsTab extends PluginSettingTab {
       },
       {
         type: 'group',
-        heading: t.settingsColours,
+        heading: t.settingsSteps,
         items: [
-          this.colourSetting(t, t.settingMarkColour, 'markColour'),
-          this.colourSetting(t, t.settingStepColour, 'stepColour'),
-          this.colourSetting(t, t.settingStepInkColour, 'stepInkColour'),
+          {
+            name: t.settingStepSize,
+            desc: t.settingStepDesc,
+            control: { type: 'dropdown', key: 'stepSize', options: Object.fromEntries(stepSizes.map((size) => [size, t.stepSizeName[size]])) },
+          },
+          this.colourSetting(t, t.settingStepColour, t.settingStepDesc, 'stepColour'),
+          this.colourSetting(t, t.settingStepInkColour, t.settingStepDesc, 'stepInkColour'),
         ],
+      },
+      {
+        type: 'group',
+        heading: t.settingsColours,
+        items: [this.colourSetting(t, t.settingMarkColour, t.settingColourDesc, 'markColour')],
       },
       { type: 'group', heading: t.settingsShortcuts, items: this.shortcutSettings(t) },
     ];
@@ -187,12 +203,19 @@ export class SettingsTab extends PluginSettingTab {
 
   override getControlValue(key: string): unknown {
     if (key === 'pixelation') return this.plugin.settings.pixelation;
+    if (key === 'stepSize') return this.plugin.settings.stepSize;
     return isToggleKey(key) ? this.plugin.settings[key] : undefined;
   }
 
   override async setControlValue(key: string, value: unknown): Promise<void> {
     if (key === 'pixelation') {
       if (value === 'secure' || value === 'reversible') await this.setPixelation(value);
+      return;
+    }
+    if (key === 'stepSize') {
+      if (!isStepSize(value)) return;
+      this.plugin.settings.stepSize = value;
+      await this.plugin.saveSettings();
       return;
     }
     if (!isToggleKey(key) || typeof value !== 'boolean') return;
@@ -221,14 +244,14 @@ export class SettingsTab extends PluginSettingTab {
     };
   }
 
-  private colourSetting(t: Strings, name: string, key: ColourKey): SettingDefinition {
+  private colourSetting(t: Strings, name: string, desc: string, key: ColourKey): SettingDefinition {
     const { plugin } = this;
     return {
       name,
-      desc: t.settingColourDesc,
+      desc,
       render: (setting) => {
         let picker: ColorComponent | undefined;
-        setting.setName(name).setDesc(t.settingColourDesc)
+        setting.setName(name).setDesc(desc)
           .addColorPicker((component) => {
             picker = component.setValue(plugin.settings[key]).onChange(async (value) => {
               plugin.settings[key] = value;
@@ -267,6 +290,7 @@ export class SettingsTab extends PluginSettingTab {
       row(t.shortcutMove, [t.keyArrows]),
       row(t.shortcutResize, [`${altLabel(t)}+${t.keyArrows}`]),
       row(t.shortcutPlace, [t.keySpace]),
+      row(t.shortcutMenu, menuKeys(t)),
       row(t.shortcutDelete, deleteKeys.map((key) => (key === 'Delete' ? t.keyDelete : t.keyBackspace))),
       row(t.shortcutSave, [shortcutLabel(t, saveCode), t.keyEnter]),
     );
