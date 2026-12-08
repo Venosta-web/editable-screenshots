@@ -213,7 +213,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (!shot.hasOriginal) await adapter.writeBinary(paths.image, shot.bytes);
       shot.hasOriginal = true;
       await adapter.write(paths.marks, serializeAnnotations(state));
-      const rendered = await renderShot(activeDocument, shot.image, state, this.style(), this.mimeType(file), strings().renderFailed);
+      const rendered = await renderShot(shot.image, state, this.style(), this.mimeType(file), strings().renderFailed);
       await vault.modifyBinary(file, rendered);
     }
     await this.renamePastedImage(file, context);
