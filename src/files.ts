@@ -8,6 +8,14 @@ export const pastedExtensions = new Map([['image/png', 'png'], ['image/jpeg', 'j
 // Obsidian's own name for a pasted image.
 export const pastedImageName = /^Pasted image \d{14}( \d+)?$/;
 
+// The name Obsidian would give an image pasted at this local time, as `Pasted image YYYYMMDDHHmmss`.
+export function pastedImageBaseName(date: Date): string {
+  const two = (value: number) => String(value).padStart(2, '0');
+  const stamp = `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}`
+    + `${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`;
+  return `Pasted image ${stamp}`;
+}
+
 const forbiddenCharacters = ['\\', '/', ':', '*', '?', '"', '<', '>', '|', '#', '^', '[', ']'];
 
 export interface OriginalPaths {
