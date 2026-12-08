@@ -1,4 +1,5 @@
 import { setIcon, setTooltip, type TFile } from 'obsidian';
+import { editButtonPlace, embedActionsSelector, keepsEditButton } from './editButtonPlace';
 
 /** A Screenshot found behind an embed, and the note it is embedded in. */
 export interface EmbeddedScreenshot {
@@ -24,12 +25,13 @@ const excludedSelector = '.hover-popover, .canvas-node';
 
 /**
  * The Edit button of one window: a single floating button laid over the top-right corner of the
- * embedded Screenshot under the pointer. It lives on the body, outside the note's editor, so a click
- * on it never reaches live preview.
+ * embedded Screenshot under the pointer, beside Obsidian's own buttons there. It lives on the body,
+ * outside the note's editor, so a click on it never reaches live preview.
  */
 export class EditButton {
   private readonly button: HTMLButtonElement;
   private image: HTMLImageElement | null = null;
+  private embed: Element | null = null;
   private shot: EmbeddedScreenshot | null = null;
 
   constructor(private readonly doc: Document, private readonly host: EditButtonHost) {
@@ -47,7 +49,7 @@ export class EditButton {
       if (shot) this.host.open(shot);
     });
     this.button.addEventListener('mouseleave', (event) => {
-      if (event.relatedTarget !== this.image) this.hide();
+      if (!keepsEditButton(event.relatedTarget, this.image, this.embed)) this.hide();
     });
   }
 
@@ -55,9 +57,9 @@ export class EditButton {
   handleOver(event: MouseEvent): void {
     const target = event.target;
     if (target === this.button || this.button.contains(target as Node)) return;
+    if (keepsEditButton(target, this.image, this.embed)) return;
     // Checked by tag name rather than instanceof, which misses an image of a popout window before Obsidian 1.16.
     const image = (target as Element | null)?.tagName === 'IMG' ? target as HTMLImageElement : null;
-    if (image === this.image) return;
     const shot = image ? this.screenshotUnder(image) : null;
     if (!image || !shot) {
       this.hide();
@@ -68,6 +70,7 @@ export class EditButton {
 
   hide(): void {
     this.image = null;
+    this.embed = null;
     this.shot = null;
     this.button.removeClass('is-visible');
   }
@@ -90,11 +93,15 @@ export class EditButton {
       return;
     }
     this.image = image;
+    this.embed = image.closest(embedSelector);
     this.shot = shot;
     setTooltip(this.button, this.host.label(), { placement: 'bottom' });
-    // The button is fixed to the viewport, so it takes the corner of the picture as drawn now.
-    this.button.style.setProperty('--editable-screenshots-top', `${box.top}px`);
-    this.button.style.setProperty('--editable-screenshots-right', `${this.doc.documentElement.clientWidth - box.right}px`);
+    // The button is fixed to the viewport, so it takes the corner of the picture, and of Obsidian's own
+    // buttons on the embed, as drawn now.
+    const actions = this.embed?.querySelector(embedActionsSelector)?.getBoundingClientRect() ?? null;
+    const place = editButtonPlace(box, actions, this.doc.documentElement.clientWidth);
+    this.button.style.setProperty('--editable-screenshots-top', `${place.top}px`);
+    this.button.style.setProperty('--editable-screenshots-right', `${place.right}px`);
     this.button.addClass('is-visible');
   }
 }
