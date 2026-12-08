@@ -43,6 +43,8 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 
 Step markers are numbered in the order you place them. Deleting one closes the gap. A mark outside the crop is kept and comes back when you widen the crop.
 
+While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
+
 PNG, JPEG and WebP images are supported.
 
 ## Settings
