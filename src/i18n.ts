@@ -26,7 +26,11 @@ const en = {
   saveFailed: 'The screenshot could not be saved.',
   openFailed: 'The image could not be opened.',
   pasteFailed: 'The screenshot could not be pasted.',
-  unsaved: (save: string) => `Unsaved changes. Esc discards them, ${save} saves.`,
+  unsavedBadge: 'Unsaved changes',
+  unsavedTitle: 'Save changes?',
+  unsavedBody: (name: string) => `Your changes to “${name}” aren’t saved yet.`,
+  unsavedDiscard: 'Discard changes',
+  unsavedKeep: 'Keep editing',
   hiddenMarks: (count: number) => count === 1
     ? '1 mark lies outside the crop. It is kept and comes back when the crop includes it again.'
     : `${count} marks lie outside the crop. They are kept and come back when the crop includes them again.`,
@@ -127,7 +131,11 @@ const de: Strings = {
   saveFailed: 'Der Screenshot konnte nicht gespeichert werden.',
   openFailed: 'Das Bild konnte nicht geöffnet werden.',
   pasteFailed: 'Der Screenshot konnte nicht eingefügt werden.',
-  unsaved: (save) => `Ungespeicherte Änderungen. Esc verwirft sie, ${save} speichert.`,
+  unsavedBadge: 'Nicht gespeichert',
+  unsavedTitle: 'Änderungen speichern?',
+  unsavedBody: (name) => `Deine Änderungen an „${name}“ sind noch nicht gespeichert.`,
+  unsavedDiscard: 'Änderungen verwerfen',
+  unsavedKeep: 'Weiter bearbeiten',
   hiddenMarks: (count) => count === 1
     ? '1 Markierung liegt außerhalb des Ausschnitts. Sie bleibt erhalten und erscheint wieder, wenn der Ausschnitt sie einschließt.'
     : `${count} Markierungen liegen außerhalb des Ausschnitts. Sie bleiben erhalten und erscheinen wieder, wenn der Ausschnitt sie einschließt.`,
