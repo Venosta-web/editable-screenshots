@@ -123,7 +123,7 @@ Copy `main.js`, `manifest.json` and `styles.css` to `<vault>/.obsidian/plugins/e
 
 1. On a branch, run `npm version <x.y.z> --no-git-tag-version`. It updates `package.json`, `manifest.json` and `versions.json`. Commit, open a PR, merge it.
 2. Tag the merge commit on `main` and push the tag: `git tag <x.y.z> && git push origin <x.y.z>` (no `v` prefix: Obsidian looks the release up by the bare version).
-3. The release workflow builds the plugin and publishes the GitHub release with `main.js`, `manifest.json` and `styles.css` attached and generated notes. Edit highlights into the notes afterwards if you like.
+3. The release workflow builds the plugin and publishes the GitHub release with `main.js`, `manifest.json`, `styles.css` and the Language data files (`*.traineddata.gz`) attached and generated notes. Edit highlights into the notes afterwards if you like.
 
 The release workflow refuses a tag that doesn't match the version in `manifest.json`, `package.json` and `versions.json`. Once it has published, it checks the result. The **Release check** workflow runs the same check (`scripts/check-release.sh`) daily and whenever a release is created, edited or deleted. It fails if the release for the `manifest.json` version is missing, duplicated, not Latest, or lacks its files. Run it locally with `scripts/check-release.sh Venosta-web/editable-screenshots`.
 
