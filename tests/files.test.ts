@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fileNamePart, isInOriginalsFolder, isScreenshotPath, originalPaths, pastedImageBaseName, pastedImageName, screenshotBaseName,
-  validFolderName,
+  fileNamePart, isInOriginalsFolder, isScreenshotPath, originalForMarks, originalPaths, pastedImageBaseName, pastedImageName,
+  screenshotBaseName, screenshotForOriginal, validFolderName,
 } from '../src/files';
 
 describe('pastedImageBaseName', () => {
@@ -79,5 +79,26 @@ describe('screenshotBaseName', () => {
   it('strips characters a file name cannot hold', () => {
     expect(fileNamePart('**Step:** 1/2 [beta]')).toBe('Step 12 beta');
     expect(screenshotBaseName('', '', 0)).toBe('Screenshot');
+  });
+});
+
+describe('pairing an Original with its marks and Screenshot', () => {
+  const folder = 'Notes/Anhänge/_originals';
+
+  it('finds the Original beside a marks JSON, whatever its image extension', () => {
+    const files = [`${folder}/Login – Step.json`, `${folder}/Login – Step.webp`, `${folder}/Other.png`, `${folder}/Login – Step.txt`];
+    expect(originalForMarks(`${folder}/Login – Step.json`, files)).toBe(`${folder}/Login – Step.webp`);
+    expect(originalForMarks(`${folder}/Missing.json`, files)).toBeNull();
+  });
+
+  it('places the Screenshot beside the folder of Originals', () => {
+    expect(screenshotForOriginal(`${folder}/Login.png`)).toBe('Notes/Anhänge/Login.png');
+    expect(screenshotForOriginal('_originals/Login.png')).toBe('Login.png');
+  });
+
+  it('round-trips with originalPaths', () => {
+    const paths = originalPaths('Notes/Shot 1.png', '_originals');
+    expect(screenshotForOriginal(paths.image)).toBe('Notes/Shot 1.png');
+    expect(originalForMarks(paths.marks, [paths.marks, paths.image])).toBe(paths.image);
   });
 });

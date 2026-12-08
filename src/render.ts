@@ -140,6 +140,23 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
   return blob.arrayBuffer();
 }
 
+// The Original with every pixelation burned in, uncropped and without the other marks (Secure pixelation).
+// Blocks are sized for the crop, as in the Screenshot, so both show the same coarse pixels.
+export async function burnPixelation(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
+  const canvas = createEl('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error(failure);
+  const unit = shotUnit(cropOf(state, image).w);
+  ctx.drawImage(image, 0, 0);
+  for (const mark of state.marks) if (mark.type === 'pixelate') drawMark(ctx, image, mark, unit, undefined, style);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, 0.92);
+  });
+  return blob.arrayBuffer();
+}
+
 // The theme's interface font, so step numbers match the rest of the vault.
 export function themeFont(doc: Document): string {
   const font = doc.defaultView?.getComputedStyle(doc.body).getPropertyValue('--font-interface').trim();

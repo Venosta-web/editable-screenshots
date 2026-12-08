@@ -1,17 +1,69 @@
 import {
-  Menu, Notice, Plugin, TFile, getLinkpath, type Editor, type MarkdownFileInfo, type TAbstractFile,
+  Menu, Modal, Notice, Plugin, Setting, TFile, getLinkpath, type App, type Editor, type MarkdownFileInfo,
+  type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { ScreenshotEditor, type Shot } from './editor';
 import { refreshImages } from './embeds';
 import {
-  baseName, isInOriginalsFolder, originalPaths, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName,
-  screenshotBaseName, screenshotTypes,
+  baseName, isInOriginalsFolder, originalForMarks, originalPaths, parentPath, pastedExtensions, pastedImageBaseName,
+  pastedImageName, screenshotBaseName, screenshotForOriginal, screenshotTypes, type OriginalPaths,
 } from './files';
-import { strings } from './i18n';
-import { emptyAnnotations, readAnnotations, serializeAnnotations, type Annotations } from './marks';
-import { renderShot, themeFont, type MarkStyle } from './render';
-import { SettingsTab, readSettings, type Settings, type SettingsHost } from './settings';
+import { fingerprintOf } from './fingerprint';
+import { strings, type Strings } from './i18n';
+import {
+  emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, serializeAnnotations, type Annotations,
+} from './marks';
+import { burnPixelation, renderShot, themeFont, type MarkStyle } from './render';
+import { SettingsTab, readSettings, storedPixelation, type Settings, type SettingsHost } from './settings';
+
+// How long the Original of a deleted Screenshot waits for the Screenshot to reappear under another name, as an
+// outside rename does: Obsidian reports one as a delete followed by a create.
+const deleteGrace = 5000;
+// How old the index of Fingerprints may get before a miss rebuilds it.
+const indexMaxAge = 10_000;
+
+type OutsideEditChoice = 'keep' | 'restore';
+
+// Asks what to do with a Screenshot another program changed after the editor last saved it.
+class OutsideEditModal extends Modal {
+  private answer: OutsideEditChoice | null = null;
+
+  constructor(app: App, private readonly t: Strings, private readonly name: string,
+    private readonly done: (choice: OutsideEditChoice | null) => void) {
+    super(app);
+  }
+
+  override onOpen(): void {
+    const { t } = this;
+    this.titleEl.setText(t.outsideTitle);
+    this.contentEl.createEl('p', { text: t.outsideBody(this.name) });
+    let keep: HTMLButtonElement | undefined;
+    new Setting(this.contentEl)
+      .addButton((button) => button.setButtonText(t.outsideRestore).onClick(() => this.finish('restore')))
+      .addButton((button) => {
+        keep = button.setButtonText(t.outsideKeep).setCta().onClick(() => this.finish('keep')).buttonEl;
+      });
+    // Enter takes the safe default: Obsidian would otherwise focus the first button, which discards the changes.
+    window.setTimeout(() => keep?.focus(), 0);
+  }
+
+  private finish(choice: OutsideEditChoice): void {
+    this.answer = choice;
+    this.close();
+  }
+
+  override onClose(): void {
+    this.contentEl.empty();
+    this.done(this.answer);
+  }
+}
+
+interface HeldOriginal {
+  paths: OriginalPaths;
+  fingerprint: string | null;
+  timer: number;
+}
 
 interface EditContext {
   /** The note the image was opened from, for naming a pasted image. */
@@ -26,9 +78,21 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private readonly editButtons = new Map<Document, EditButton>();
   // While Originals move to a new folder, the vault events those moves cause are not ours to follow.
   private movingOriginals = false;
+  // A Screenshot is being checked for its Original before the editor opens.
+  private preparing = false;
+  // Originals of deleted Screenshots, by the Screenshot's old path, waiting for it to reappear.
+  private readonly heldOriginals = new Map<string, HeldOriginal>();
+  // Images that appeared lately, by path, with the time they appeared. An outside rename may be reported with the
+  // create before the delete, so the Original of a deleted Screenshot looks for its image among these too.
+  private readonly recentCreates = new Map<string, number>();
+  // Screenshots pasted in this session: new, so there is no Original to look for.
+  private readonly pastedFiles = new Set<string>();
+  // Marks JSON by Fingerprint, for finding the Original of a renamed Screenshot or a Screenshot copy.
+  private originalIndex: { built: number; entries: Map<string, string> } | null = null;
 
   override async onload(): Promise<void> {
-    this.settings = readSettings(await this.loadData());
+    const data: unknown = await this.loadData();
+    this.settings = readSettings(data);
     this.addSettingTab(new SettingsTab(this.app, this));
     const t = strings();
 
@@ -66,12 +130,33 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (this.isScreenshot(file)) refreshImages(this.editButtons.keys(), this.app.vault.getResourcePath(file));
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
-      if (!this.movingOriginals && this.isScreenshot(file)) void this.removeOriginal(file.path);
+      if (!this.movingOriginals && this.isScreenshot(file)) void this.holdOriginal(file.path);
     }));
+    this.app.workspace.onLayoutReady(() => {
+      // Obsidian reports every file as created while the vault loads, so only later ones count.
+      this.registerEvent(this.app.vault.on('create', (file) => {
+        if (!this.isScreenshot(file)) return;
+        const now = Date.now();
+        for (const [path, time] of this.recentCreates) if (now - time > deleteGrace) this.recentCreates.delete(path);
+        this.recentCreates.set(file.path, now);
+        if (this.heldOriginals.size) void this.claimHeldOriginal(file);
+      }));
+      if (storedPixelation(data) === null) void this.choosePixelation();
+    });
+  }
+
+  // An install that already has Originals keeps Reversible pixelation, so its behaviour does not change unasked.
+  private async choosePixelation(): Promise<void> {
+    const folders = await this.findOriginalsFolders(this.settings.originalsFolder);
+    this.settings.pixelation = folders.length ? 'reversible' : 'secure';
+    await this.saveSettings();
   }
 
   override onunload(): void {
     this.editor?.dismiss();
+    // A held Original stays where it is; pairing by Fingerprint still finds it later.
+    for (const held of this.heldOriginals.values()) window.clearTimeout(held.timer);
+    this.heldOriginals.clear();
     for (const button of this.editButtons.values()) button.destroy();
     this.editButtons.clear();
   }
@@ -112,7 +197,40 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   editScreenshot(file: TFile, context: EditContext = {}): void {
-    if (this.editor) return;
+    if (this.editor || this.preparing) return;
+    this.preparing = true;
+    this.prepare(file)
+      .then((open) => { if (open) this.openEditor(file, context); })
+      .catch((error: unknown) => {
+        console.error('Editable Screenshots: the screenshot could not be prepared', error);
+        new Notice(strings().openFailed);
+      })
+      .finally(() => { this.preparing = false; });
+  }
+
+  // Before the editor opens: pairs a Screenshot without an Original with one by Fingerprint, and settles an
+  // Outside edit. Resolves false when the editor should not open.
+  private async prepare(file: TFile): Promise<boolean> {
+    const { vault } = this.app;
+    const { adapter } = vault;
+    const paths = originalPaths(file.path, this.settings.originalsFolder);
+    if (!(await adapter.exists(paths.image))) {
+      if (!this.pastedFiles.has(file.path)) await this.pairWithOriginal(file);
+      return true;
+    }
+    if (!(await adapter.exists(paths.marks))) return true;
+    const { fingerprint } = readRecord(await adapter.read(paths.marks));
+    // Saved before Fingerprints existed: trusted to match, and fingerprinted on its next save.
+    if (!fingerprint || await fingerprintOf(await vault.readBinary(file)) === fingerprint) return true;
+    const choice = await new Promise<OutsideEditChoice | null>((resolve) => {
+      new OutsideEditModal(this.app, strings(), file.name, resolve).open();
+    });
+    if (choice === 'keep') await this.trashOriginal(paths);
+    if (choice === 'restore') await this.restoreScreenshot(file);
+    return choice !== null;
+  }
+
+  private openEditor(file: TFile, context: EditContext): void {
     this.editor = new ScreenshotEditor(this.app, file, {
       load: (image) => this.loadScreenshot(image),
       save: (image, shot, state, unchanged) => this.saveScreenshot(image, shot, state, unchanged, context),
@@ -145,6 +263,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       const folder = parentPath(path);
       if (folder && !vault.getFolderByPath(folder)) await vault.createFolder(folder);
       file = await vault.createBinary(path, await blob.arrayBuffer());
+      this.pastedFiles.add(file.path);
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be pasted', error);
       new Notice(strings().pasteFailed);
@@ -200,30 +319,158 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const bytes = hasOriginal ? await vault.adapter.readBinary(paths.image) : await vault.readBinary(file);
     const image = await createImageBitmap(new Blob([bytes], { type: this.mimeType(file) }));
     let state: Annotations = emptyAnnotations();
-    if (hasOriginal && await vault.adapter.exists(paths.marks)) state = readAnnotations(await vault.adapter.read(paths.marks), image);
-    return { bytes, image, hasOriginal, state };
+    let burnedAreas: string | null = null;
+    if (hasOriginal && await vault.adapter.exists(paths.marks)) {
+      const text = await vault.adapter.read(paths.marks);
+      state = readAnnotations(text, image);
+      if (readRecord(text).burned) burnedAreas = pixelationKey(state);
+    }
+    return { bytes, image, hasOriginal, state, burnedAreas };
   }
 
   // The Original folder may be hidden, which the Vault API does not see, so it goes through the adapter.
   private async saveScreenshot(file: TFile, shot: Shot, state: Annotations, unchanged: boolean, context: EditContext): Promise<void> {
     if (unchanged) return;
-    const { vault } = this.app;
-    const { adapter } = vault;
-    const paths = originalPaths(file.path, this.settings.originalsFolder);
     if (!state.crop && !state.marks.length) {
       // Nothing left to keep apart: the Original becomes the embedded image again.
-      await vault.modifyBinary(file, shot.bytes);
+      await this.app.vault.modifyBinary(file, shot.bytes);
       await this.removeOriginal(file.path);
       shot.hasOriginal = false;
     } else {
-      if (!(await adapter.exists(paths.folder))) await adapter.mkdir(paths.folder);
-      if (!shot.hasOriginal) await adapter.writeBinary(paths.image, shot.bytes);
-      shot.hasOriginal = true;
-      await adapter.write(paths.marks, serializeAnnotations(state));
-      const rendered = await renderShot(shot.image, state, this.style(), this.mimeType(file), strings().renderFailed);
-      await vault.modifyBinary(file, rendered);
+      await this.writeScreenshot(file, shot, state);
     }
     await this.renamePastedImage(file, context);
+  }
+
+  // Renders first and writes the marks JSON with its Fingerprint last, so a save that fails partway shows up as an
+  // Outside edit instead of marks that disagree with the image (ADR 0002).
+  private async writeScreenshot(file: TFile, shot: Shot, state: Annotations): Promise<void> {
+    const { vault } = this.app;
+    const { adapter } = vault;
+    const paths = originalPaths(file.path, this.settings.originalsFolder);
+    const style = this.style();
+    const type = this.mimeType(file);
+    const failure = strings().renderFailed;
+    const rendered = await renderShot(shot.image, state, style, type, failure);
+    let original = shot.hasOriginal ? null : shot.bytes;
+    let burned = !pixelations(state).length || shot.burnedAreas === pixelationKey(state);
+    if (this.settings.pixelation === 'secure' && !burned) {
+      original = await burnPixelation(shot.image, state, style, type, failure);
+      burned = true;
+    }
+    if (!(await adapter.exists(paths.folder))) await adapter.mkdir(paths.folder);
+    if (original) await adapter.writeBinary(paths.image, original);
+    shot.hasOriginal = true;
+    await vault.modifyBinary(file, rendered);
+    const fingerprint = await fingerprintOf(rendered);
+    await adapter.write(paths.marks, serializeAnnotations(state, { fingerprint, burned }));
+    this.originalIndex?.entries.set(fingerprint, paths.marks);
+  }
+
+  // Draws the Screenshot again from its Original and marks, discarding an Outside edit.
+  private async restoreScreenshot(file: TFile): Promise<void> {
+    const shot = await this.loadScreenshot(file);
+    try {
+      await this.writeScreenshot(file, shot, shot.state);
+    } finally {
+      shot.image.close();
+    }
+  }
+
+  // A Screenshot without an Original may be a renamed or copied one: an Original whose Fingerprint matches its
+  // bytes is moved to it when its own Screenshot is gone, or copied when that still exists (a Screenshot copy).
+  private async pairWithOriginal(file: TFile): Promise<void> {
+    const { vault } = this.app;
+    const { adapter } = vault;
+    const fingerprint = await fingerprintOf(await vault.readBinary(file));
+    const marks = await this.findMarksByFingerprint(fingerprint);
+    if (!marks) return;
+    const folder = parentPath(marks);
+    const { files } = await adapter.list(folder);
+    const image = originalForMarks(marks, files.map((path) => path.replace(/^\/+/, '')));
+    if (!image) return;
+    const source = screenshotForOriginal(image);
+    const copy = source !== file.path && await adapter.exists(source);
+    const to = originalPaths(file.path, this.settings.originalsFolder);
+    await this.relocateOriginal({ folder, image, marks }, to, copy ? 'copy' : 'move');
+    this.originalIndex?.entries.set(fingerprint, to.marks);
+  }
+
+  private async findMarksByFingerprint(fingerprint: string): Promise<string | null> {
+    const { adapter } = this.app.vault;
+    let index = this.originalIndex ?? await this.buildOriginalIndex();
+    let marks = index.entries.get(fingerprint);
+    if (marks && !(await adapter.exists(marks))) marks = undefined;
+    if (!marks && Date.now() - index.built > indexMaxAge) {
+      index = await this.buildOriginalIndex();
+      marks = index.entries.get(fingerprint);
+    }
+    return marks ?? null;
+  }
+
+  private async buildOriginalIndex(): Promise<{ built: number; entries: Map<string, string> }> {
+    const { adapter } = this.app.vault;
+    const entries = new Map<string, string>();
+    for (const folder of await this.findOriginalsFolders(this.settings.originalsFolder)) {
+      const { files } = await adapter.list(folder);
+      for (const file of files) {
+        const path = file.replace(/^\/+/, '');
+        if (!path.endsWith('.json')) continue;
+        const { fingerprint } = readRecord(await adapter.read(path));
+        if (fingerprint) entries.set(fingerprint, path);
+      }
+    }
+    this.originalIndex = { built: Date.now(), entries };
+    return this.originalIndex;
+  }
+
+  // The Screenshot was deleted, or renamed outside Obsidian: its Original waits briefly before going to the trash.
+  private async holdOriginal(path: string): Promise<void> {
+    const { adapter } = this.app.vault;
+    const paths = originalPaths(path, this.settings.originalsFolder);
+    if (!(await adapter.exists(paths.image)) && !(await adapter.exists(paths.marks))) return;
+    const { fingerprint } = await adapter.exists(paths.marks) ? readRecord(await adapter.read(paths.marks)) : { fingerprint: null };
+    if (fingerprint) {
+      for (const [created, time] of this.recentCreates) {
+        const file = this.app.vault.getFileByPath(created);
+        if (Date.now() - time > deleteGrace || !file || file.path === path) continue;
+        const to = originalPaths(created, this.settings.originalsFolder);
+        if (await adapter.exists(to.image) || await fingerprintOf(await this.app.vault.readBinary(file)) !== fingerprint) continue;
+        this.recentCreates.delete(created);
+        await this.relocateOriginal(paths, to, 'move');
+        this.originalIndex?.entries.set(fingerprint, to.marks);
+        return;
+      }
+    }
+    const timer = window.setTimeout(() => {
+      this.heldOriginals.delete(path);
+      // Back under the same name, as after a Git checkout: nothing to throw away.
+      if (this.app.vault.getFileByPath(path)) return;
+      void this.trashOriginal(paths);
+    }, deleteGrace);
+    this.heldOriginals.set(path, { paths, fingerprint, timer });
+  }
+
+  // A new image whose bytes match a held Original is the same Screenshot under another name.
+  private async claimHeldOriginal(file: TFile): Promise<void> {
+    const { vault } = this.app;
+    const same = this.heldOriginals.get(file.path);
+    if (same) {
+      window.clearTimeout(same.timer);
+      this.heldOriginals.delete(file.path);
+      return;
+    }
+    const to = originalPaths(file.path, this.settings.originalsFolder);
+    if (await vault.adapter.exists(to.image)) return;
+    const fingerprint = await fingerprintOf(await vault.readBinary(file));
+    for (const [path, held] of this.heldOriginals) {
+      if (held.fingerprint !== fingerprint) continue;
+      window.clearTimeout(held.timer);
+      this.heldOriginals.delete(path);
+      await this.relocateOriginal(held.paths, to, 'move');
+      this.originalIndex?.entries.set(fingerprint, to.marks);
+      return;
+    }
   }
 
   // An image Obsidian pasted as `Pasted image …` gets its note and heading name when it is first saved.
@@ -244,20 +491,90 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private async moveOriginal(oldPath: string, newPath: string): Promise<void> {
-    const { adapter } = this.app.vault;
     const from = originalPaths(oldPath, this.settings.originalsFolder);
-    const to = originalPaths(newPath, this.settings.originalsFolder);
+    await this.relocateOriginal(from, originalPaths(newPath, this.settings.originalsFolder), 'move');
+  }
+
+  private async relocateOriginal(from: OriginalPaths, to: OriginalPaths, how: 'move' | 'copy'): Promise<void> {
+    const { adapter } = this.app.vault;
     try {
       for (const key of ['image', 'marks'] as const) {
         if (from[key] === to[key] || !(await adapter.exists(from[key]))) continue;
         if (!(await adapter.exists(to.folder))) await adapter.mkdir(to.folder);
-        await adapter.rename(from[key], to[key]);
+        if (how === 'copy') await adapter.copy(from[key], to[key]);
+        else await adapter.rename(from[key], to[key]);
       }
-      await this.pruneFolder(from.folder);
+      if (how === 'move') await this.pruneFolder(from.folder);
     } catch (error) {
       console.error('Editable Screenshots: the Original could not be moved', error);
-      new Notice(strings().moveOriginalFailed(baseName(newPath)));
+      new Notice(strings().moveOriginalFailed(baseName(screenshotForOriginal(to.image))));
     }
+  }
+
+  // Into the trash Obsidian is set to use, so a deleted Screenshot's marks can still be recovered.
+  private async trashOriginal(paths: OriginalPaths): Promise<void> {
+    const { vault } = this.app;
+    const { adapter } = vault;
+    // Not in the public API: the "Deleted files" setting. Anything unknown falls back to the system trash.
+    const option = (vault as unknown as { getConfig?: (key: string) => unknown }).getConfig?.('trashOption');
+    try {
+      for (const key of ['image', 'marks'] as const) {
+        const path = paths[key];
+        if (!(await adapter.exists(path))) continue;
+        if (option === 'none') await adapter.remove(path);
+        else if (option === 'local') await adapter.trashLocal(path);
+        else if (!(await adapter.trashSystem(path))) await adapter.trashLocal(path);
+      }
+      await this.pruneFolder(paths.folder);
+    } catch (error) {
+      console.error('Editable Screenshots: the Original could not be moved to the trash', error);
+    }
+  }
+
+  async findClearOriginals(): Promise<string[]> {
+    const { adapter } = this.app.vault;
+    const unbounded = { width: Infinity, height: Infinity };
+    const clear: string[] = [];
+    for (const folder of await this.findOriginalsFolders(this.settings.originalsFolder)) {
+      const { files } = await adapter.list(folder);
+      for (const file of files) {
+        const path = file.replace(/^\/+/, '');
+        if (!path.endsWith('.json')) continue;
+        const text = await adapter.read(path);
+        if (!readRecord(text).burned && pixelations(readAnnotations(text, unbounded)).length) clear.push(path);
+      }
+    }
+    return clear;
+  }
+
+  async burnInOriginals(marksPaths: string[]): Promise<void> {
+    const { adapter } = this.app.vault;
+    const t = strings();
+    let burned = 0;
+    let failed = false;
+    for (const marks of marksPaths) {
+      try {
+        const { files } = await adapter.list(parentPath(marks));
+        const original = originalForMarks(marks, files.map((path) => path.replace(/^\/+/, '')));
+        if (!original) continue;
+        const type = screenshotTypes.get(original.slice(original.lastIndexOf('.') + 1).toLowerCase()) ?? 'image/png';
+        const image = await createImageBitmap(new Blob([await adapter.readBinary(original)], { type }));
+        try {
+          const text = await adapter.read(marks);
+          const state = readAnnotations(text, image);
+          await adapter.writeBinary(original, await burnPixelation(image, state, this.style(), type, t.renderFailed));
+          await adapter.write(marks, serializeAnnotations(state, { fingerprint: readRecord(text).fingerprint, burned: true }));
+          burned++;
+        } finally {
+          image.close();
+        }
+      } catch (error) {
+        failed = true;
+        console.error(`Editable Screenshots: the pixelation of ${marks} could not be burned in`, error);
+      }
+    }
+    new Notice(t.burnDone(burned));
+    if (failed) new Notice(t.burnFailed);
   }
 
   private async removeOriginal(path: string): Promise<void> {
@@ -275,7 +592,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const { adapter } = this.app.vault;
     if (!(await adapter.exists(folder))) return;
     const { files, folders } = await adapter.list(folder);
-    if (!files.length && !folders.length) await adapter.rmdir(folder, false);
+    // Recursive although the folder is empty: Obsidian's non-recursive rmdir fails on a folder with EISDIR.
+    if (!files.length && !folders.length) await adapter.rmdir(folder, true);
   }
 
   // Every folder with this name, hidden ones included, outside the config folder and Git's.

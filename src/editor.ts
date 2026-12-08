@@ -16,6 +16,8 @@ export interface Shot {
   image: ImageBitmap;
   hasOriginal: boolean;
   state: Annotations;
+  /** The pixelation already burned into the Original, as `pixelationKey` gives it, or null. */
+  burnedAreas: string | null;
 }
 
 export interface EditorHost {

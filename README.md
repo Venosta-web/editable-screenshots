@@ -9,12 +9,18 @@ The note embeds an ordinary image with the marks drawn in, so it looks the same 
 When you save an edited screenshot for the first time, the plugin keeps two files in a folder beside the image:
 
 - the **Original**: the image as it was before any mark or crop
-- a JSON file with the crop and the marks
+- a JSON file with the crop, the marks and a **fingerprint** of the saved image
 
-Both carry the image's name. Renaming or deleting the image in Obsidian renames or deletes them as well. Removing every mark and the crop turns the Original back into the embedded image and deletes both files.
+Both carry the image's name. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**). Removing every mark and the crop turns the Original back into the embedded image and deletes both files.
+
+The fingerprint lets the plugin find the Original again when the name no longer leads to it:
+
+- **Renamed or moved outside Obsidian**, for example in a file manager or by Git: if Obsidian is running, the Original follows within a few seconds. Otherwise it is found the next time you open the image in the editor.
+- **Copied**: the copy gets its own Original and marks the first time you edit it. From then on the two are independent.
+- **Changed in another program** after it was last saved here: the editor asks whether to keep those changes, which drops the old marks, or restore the image from its Original.
 
 > [!WARNING]
-> Pixelation only hides data in the embedded image. **The Original still shows it.** Don't share, publish or sync the folder of Originals anywhere you wouldn't put the unpixelated screenshot.
+> With **Reversible** pixelation, the Original still shows what the pixelation hides in the embedded image. Don't share, publish or sync the folder of Originals anywhere you wouldn't put the unpixelated screenshot. **Secure** pixelation, the default for new installations, burns the pixelation into the Original as well.
 
 ## Using it
 
@@ -42,6 +48,7 @@ PNG, JPEG and WebP images are supported.
 ## Settings
 
 - **Folder for Originals**: the name of the folder created beside each edited image. The default is `_originals`. A name starting with a dot, such as `.original`, hides the folder in Obsidian, but **Obsidian Sync doesn't sync hidden folders**, so the marks wouldn't be editable on your other devices. When you change the name, the plugin offers to move the Originals you already have.
+- **Pixelation**: **Secure** burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, but the area it covered stays coarse. **Reversible** keeps the clear pixels in the Original, so a pixelation can be removed without a trace. New installations start with Secure; installations that already had Originals before 0.4 keep Reversible. Switching to Secure offers to burn in the pixelation of existing Originals, which can't be undone.
 - **Show edit button on hover**: a pen appears on an embedded screenshot under the pointer and opens the editor. On by default. Screenshots smaller than 48 px on a side don't get one.
 - **Open editor after pasting an image**: pasting a single image into a note saves it as an attachment and opens the editor. Off by default.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
@@ -52,7 +59,8 @@ The interface follows Obsidian's language: German or English.
 ## Limits
 
 - Desktop only.
-- If you rename or delete an image outside Obsidian, its Original and JSON stay behind.
+- A rename outside Obsidian is only recognised when the image's bytes are unchanged. A tool that re-encodes the image breaks the match, and the image counts as changed in another program.
+- Screenshots saved before 0.4 have no fingerprint yet. Until they are saved again, they can't be found after an outside rename, and changes made to them in another program aren't detected.
 - An image edited before it had an Original, for example one marked up in another tool, becomes its own Original the first time you open it. Its old marks can't be moved.
 
 ## Development

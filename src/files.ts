@@ -103,3 +103,16 @@ export function screenshotBaseName(noteTitle: string, markdown: string, line: nu
   }
   return title;
 }
+
+// The Original among a folder's files that belongs to this marks JSON: same name, an image extension.
+export function originalForMarks(marksPath: string, folderFiles: string[]): string | null {
+  const stem = baseName(marksPath).replace(/\.json$/i, '');
+  return folderFiles.find((path) => isScreenshotPath(path) && baseName(path).replace(/\.[^.]+$/, '') === stem
+    && parentPath(path) === parentPath(marksPath)) ?? null;
+}
+
+// Where the Screenshot of an Original lives: beside the folder of Originals, under the same name.
+export function screenshotForOriginal(originalPath: string): string {
+  const parent = parentPath(parentPath(originalPath));
+  return parent ? `${parent}/${baseName(originalPath)}` : baseName(originalPath);
+}
