@@ -46,6 +46,10 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
 | Save and close | Ctrl/Cmd+S or Enter |
+| Select the next or previous mark | Tab, Shift+Tab |
+| Move the selected mark | Arrow keys (with Shift: further) |
+| Resize the selected mark, or move an arrow's tip | Alt/Option+arrow keys |
+| Place a mark with the current tool | Space |
 | Delete the selected mark | Delete or Backspace |
 | Back to Select, or close | Esc |
 | Size and colour of the selected step marker | Shift+F10 or the Menu key |

@@ -204,6 +204,27 @@ export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null 
   return null;
 }
 
+// Resizes a mark from the keyboard: a rectangle by its bottom-right corner, an arrow by its tip. A step marker keeps its size.
+export function resizeMark(mark: Mark, dx: number, dy: number, minimum: number): void {
+  if (mark.type === 'arrow') {
+    mark.x2 += dx; mark.y2 += dy;
+  } else if (mark.type !== 'step') {
+    mark.w = Math.max(minimum, mark.w + dx);
+    mark.h = Math.max(minimum, mark.h + dy);
+  }
+}
+
+// A mark placed from the keyboard, in the middle of what is visible, to be moved and resized from there.
+export function placedMark(type: Mark['type'], view: Rect, stepStyle: StepStyle = defaultStepStyle): Mark {
+  const cx = Math.round(view.x + view.w / 2);
+  const cy = Math.round(view.y + view.h / 2);
+  if (type === 'step') return { type, x: cx, y: cy, ...stepStyle };
+  if (type === 'arrow') return { type, x1: Math.round(cx - view.w * 0.12), y1: Math.round(cy + view.h * 0.12), x2: cx, y2: cy };
+  const w = Math.round(view.w * 0.2);
+  const h = Math.round(view.h * 0.12);
+  return { type, x: cx - Math.round(w / 2), y: cy - Math.round(h / 2), w, h };
+}
+
 export function moveMark(mark: Mark, dx: number, dy: number): void {
   if (mark.type === 'arrow') {
     mark.x1 += dx; mark.x2 += dx; mark.y1 += dy; mark.y2 += dy;

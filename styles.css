@@ -109,6 +109,8 @@
 
 .editable-screenshots-stage:focus-visible {
   box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+  /* Box shadows vanish in forced-colors mode; a transparent outline shows there instead. */
+  outline: 2px solid transparent;
 }
 
 .editable-screenshots-stage canvas {
@@ -152,14 +154,18 @@
   border-radius: var(--radius-s);
   background-color: var(--background-primary);
   box-shadow: var(--shadow-s);
+  /* Hidden, it is also out of the tab order: visibility switches only once the fade-out has finished. */
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 100ms ease-out;
+  transition: opacity 100ms ease-out, visibility 0s linear 100ms;
 }
 
 .editable-screenshots-edit-button.is-visible {
+  visibility: visible;
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 100ms ease-out, visibility 0s;
 }
 
 .editable-screenshots-edit-button:hover {

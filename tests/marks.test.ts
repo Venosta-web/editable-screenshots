@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampRect, emptyAnnotations, hitMark, markVisible, moveMark, pixelationKey, readAnnotations, readRecord,
+  clampRect, placedMark, resizeMark, emptyAnnotations, hitMark, markVisible, moveMark, pixelationKey, readAnnotations, readRecord,
   markBounds, serializeAnnotations, shotUnit, stepNumbers, type Annotations, type Mark, type StepMark,
 } from '../src/marks';
 import { defaultStepStyle, type StepStyle } from '../src/stepStyle';
@@ -185,5 +185,31 @@ describe('pixelationKey', () => {
   it('changes when a pixelation moves', () => {
     const moved: Mark = { ...a, x: 2 };
     expect(pixelationKey({ version: 1, crop: null, marks: [a] })).not.toBe(pixelationKey({ version: 1, crop: null, marks: [moved] }));
+  });
+});
+
+describe('marking from the keyboard', () => {
+  const view = { x: 100, y: 50, w: 1000, h: 500 };
+
+  it('places a mark in the middle of what is visible', () => {
+    expect(placedMark('step', view)).toEqual(step(600, 300));
+    expect(placedMark('step', view, { size: 'large', fill: '#1971c2', ink: '#ffffff' })).toEqual(step(600, 300, { size: 'large', fill: '#1971c2' }));
+    expect(placedMark('highlight', view)).toEqual({ type: 'highlight', x: 500, y: 270, w: 200, h: 60 });
+    expect(placedMark('arrow', view)).toMatchObject({ type: 'arrow', x2: 600, y2: 300 });
+  });
+
+  it('resizes a rectangle by its corner but never below the minimum', () => {
+    const mark = { type: 'pixelate' as const, x: 10, y: 10, w: 40, h: 40 };
+    resizeMark(mark, 5, -100, 12);
+    expect(mark).toEqual({ type: 'pixelate', x: 10, y: 10, w: 45, h: 12 });
+  });
+
+  it('moves only the tip of an arrow and leaves a step marker as it is', () => {
+    const arrow = { type: 'arrow' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    resizeMark(arrow, 3, 4, 12);
+    expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 13, y2: 14 });
+    const marker = step(5, 5);
+    resizeMark(marker, 3, 4, 12);
+    expect(marker).toEqual(step(5, 5));
   });
 });

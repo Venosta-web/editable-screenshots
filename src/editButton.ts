@@ -35,7 +35,10 @@ export class EditButton {
   private shot: EmbeddedScreenshot | null = null;
 
   constructor(private readonly doc: Document, private readonly host: EditButtonHost) {
-    this.button = doc.body.createEl('button', { cls: ['clickable-icon', 'editable-screenshots-edit-button'] });
+    this.button = doc.body.createEl('button', {
+      cls: ['clickable-icon', 'editable-screenshots-edit-button'],
+      attr: { type: 'button', 'aria-label': host.label() },
+    });
     setIcon(this.button, 'pencil');
     this.button.addEventListener('mousedown', (event) => {
       event.preventDefault();
