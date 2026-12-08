@@ -38,7 +38,7 @@ const en = {
   settingFolder: 'Folder for Originals',
   settingFolderDesc: 'Name of the folder beside each edited image that keeps the unmarked Original and its marks. '
     + 'Folders starting with a dot are hidden in Obsidian but are not synced by Obsidian Sync.',
-  settingFolderWarning: 'Pixelation only hides data in the embedded image. The Original still shows it, so never share or publish this folder.',
+  settingFolderWarning: 'With Reversible pixelation, the Original still shows what pixelation hides in the embedded image, so never share or publish this folder.',
   settingFolderApply: 'Apply',
   settingFolderInvalid: 'Use a single folder name without / \\ : * ? " < > | # ^ [ ].',
   settingFolderSame: 'This is already the folder for Originals.',
@@ -50,6 +50,23 @@ const en = {
   moveDone: (count: number) => `Moved ${count} ${count === 1 ? 'Original' : 'Originals'}.`,
   moveConflicts: (count: number) => `${count} ${count === 1 ? 'file' : 'files'} already existed in the new folder and stayed where they were.`,
   moveFailed: 'Some Originals could not be moved. See the developer console.',
+  settingPixelation: 'Pixelation',
+  settingPixelationDesc: 'Secure burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, '
+    + 'but the area it covered stays coarse. Reversible keeps the clear pixels in the Original, so pixelation can be removed without a trace.',
+  pixelationSecure: 'Secure',
+  pixelationReversible: 'Reversible',
+  burnTitle: 'Burn in existing pixelation?',
+  burnBody: (count: number) => `${count} ${count === 1 ? 'Original still shows' : 'Originals still show'} the data ${count === 1 ? 'its' : 'their'} pixelation hides. `
+    + 'Burn the pixelation in? This cannot be undone.',
+  burnConfirm: 'Burn in',
+  burnSkip: 'Not now',
+  burnDone: (count: number) => `Burned pixelation into ${count} ${count === 1 ? 'Original' : 'Originals'}.`,
+  burnFailed: 'Some Originals could not be changed. See the developer console.',
+  outsideTitle: 'Changed outside the editor',
+  outsideBody: (name: string) => `“${name}” was changed by another program after it was last saved here. `
+    + 'Keep those changes and mark up the image as it is now, dropping the old marks? Or restore it from its Original with its marks, discarding the changes?',
+  outsideKeep: 'Keep the changes',
+  outsideRestore: 'Restore from the Original',
 
   settingsNotes: 'In notes',
   settingEditButton: 'Show edit button on hover',
@@ -121,7 +138,7 @@ const de: Strings = {
   settingFolder: 'Ordner für Originale',
   settingFolderDesc: 'Name des Ordners neben jedem bearbeiteten Bild, der das unmarkierte Original und seine Markierungen enthält. '
     + 'Ordner mit einem Punkt am Anfang sind in Obsidian versteckt, werden aber von Obsidian Sync nicht abgeglichen.',
-  settingFolderWarning: 'Verpixeln macht Daten nur im eingebetteten Bild unkenntlich. Das Original zeigt sie weiterhin. Gib diesen Ordner deshalb nie weiter und veröffentliche ihn nicht.',
+  settingFolderWarning: 'Beim umkehrbaren Verpixeln zeigt das Original weiterhin, was im eingebetteten Bild verpixelt ist. Gib diesen Ordner deshalb nie weiter und veröffentliche ihn nicht.',
   settingFolderApply: 'Übernehmen',
   settingFolderInvalid: 'Nur ein einzelner Ordnername ohne / \\ : * ? " < > | # ^ [ ].',
   settingFolderSame: 'Das ist bereits der Ordner für Originale.',
@@ -135,6 +152,23 @@ const de: Strings = {
     ? '1 Datei lag bereits im neuen Ordner. Das alte Original blieb, wo es war.'
     : `${count} Dateien lagen bereits im neuen Ordner. Die alten Originale blieben, wo sie waren.`,
   moveFailed: 'Einige Originale konnten nicht verschoben werden. Details stehen in der Entwicklerkonsole.',
+  settingPixelation: 'Verpixeln',
+  settingPixelationDesc: 'Sicher verpixelt auch das Original, sodass die verdeckten Daten nirgends erhalten bleiben. Eine Verpixelung lässt sich weiter verschieben, '
+    + 'die zuvor verdeckte Fläche bleibt aber grob. Umkehrbar behält die klaren Pixel im Original, sodass sich eine Verpixelung spurlos entfernen lässt.',
+  pixelationSecure: 'Sicher',
+  pixelationReversible: 'Umkehrbar',
+  burnTitle: 'Vorhandene Verpixelungen einbrennen?',
+  burnBody: (count) => `${count} ${count === 1 ? 'Original zeigt' : 'Originale zeigen'} noch, was ${count === 1 ? 'seine' : 'ihre'} Verpixelung verdeckt. `
+    + 'Die Verpixelung einbrennen? Das lässt sich nicht rückgängig machen.',
+  burnConfirm: 'Einbrennen',
+  burnSkip: 'Nicht jetzt',
+  burnDone: (count) => `Verpixelung in ${count} ${count === 1 ? 'Original' : 'Originale'} eingebrannt.`,
+  burnFailed: 'Einige Originale konnten nicht geändert werden. Details stehen in der Entwicklerkonsole.',
+  outsideTitle: 'Außerhalb des Editors geändert',
+  outsideBody: (name) => `„${name}“ wurde nach dem letzten Speichern hier von einem anderen Programm geändert. `
+    + 'Die Änderungen behalten und das Bild im jetzigen Zustand markieren, ohne die alten Markierungen? Oder es aus dem Original mit seinen Markierungen wiederherstellen und die Änderungen verwerfen?',
+  outsideKeep: 'Änderungen behalten',
+  outsideRestore: 'Aus dem Original wiederherstellen',
 
   settingsNotes: 'In Notizen',
   settingEditButton: 'Bearbeiten-Schaltfläche beim Darüberfahren zeigen',

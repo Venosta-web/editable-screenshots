@@ -6,6 +6,8 @@ import { validFolderName } from './files';
 import { strings, type Strings } from './i18n';
 import { deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
 
+export type Pixelation = 'secure' | 'reversible';
+
 export interface Settings {
   /** Name of the folder beside each edited image that keeps its Original and marks. */
   originalsFolder: string;
@@ -15,6 +17,8 @@ export interface Settings {
   markColour: string;
   stepColour: string;
   stepInkColour: string;
+  /** Whether pixelation is burned into the Original as well. */
+  pixelation: Pixelation;
 }
 
 export const defaultSettings: Settings = {
@@ -26,7 +30,17 @@ export const defaultSettings: Settings = {
   markColour: '#e03131',
   stepColour: '#e03131',
   stepInkColour: '#ffffff',
+  // Only for new installs: an install that already has Originals keeps Reversible pixelation (ADR 0003).
+  pixelation: 'secure',
 };
+
+const isPixelation = (value: unknown): value is Pixelation => value === 'secure' || value === 'reversible';
+
+// The stored pixelation mode, or null when none was chosen yet and the plugin has to decide.
+export function storedPixelation(data: unknown): Pixelation | null {
+  const value = (data && typeof data === 'object' ? data : {}) as { pixelation?: unknown };
+  return isPixelation(value.pixelation) ? value.pixelation : null;
+}
 
 const colour = /^#[0-9a-f]{6}$/i;
 
@@ -49,6 +63,7 @@ export function readSettings(data: unknown): Settings {
     markColour: text('markColour'),
     stepColour: text('stepColour'),
     stepInkColour: text('stepInkColour'),
+    pixelation: storedPixelation(data) ?? defaultSettings.pixelation,
   };
 }
 
@@ -57,6 +72,35 @@ export interface SettingsHost extends Plugin {
   saveSettings(): Promise<void>;
   findOriginalsFolders(name: string): Promise<string[]>;
   changeOriginalsFolder(name: string, move: boolean): Promise<void>;
+  /** Originals whose pixelation is not burned in yet. */
+  findClearOriginals(): Promise<string[]>;
+  burnInOriginals(marksPaths: string[]): Promise<void>;
+}
+
+// Offers to burn the pixelation of existing Originals in when Secure pixelation is turned on.
+class BurnInModal extends Modal {
+  private answer = false;
+
+  constructor(app: App, private readonly t: Strings, private readonly count: number, private readonly done: (burn: boolean) => void) {
+    super(app);
+  }
+
+  override onOpen(): void {
+    const { t } = this;
+    this.titleEl.setText(t.burnTitle);
+    this.contentEl.createEl('p', { text: t.burnBody(this.count) });
+    new Setting(this.contentEl)
+      .addButton((button) => button.setButtonText(t.burnSkip).onClick(() => this.close()))
+      .addButton((button) => button.setButtonText(t.burnConfirm).setDestructive().onClick(() => {
+        this.answer = true;
+        this.close();
+      }));
+  }
+
+  override onClose(): void {
+    this.contentEl.empty();
+    this.done(this.answer);
+  }
 }
 
 // Asks whether Originals already saved under the old folder name move along. Resolves with the answer,
@@ -103,7 +147,18 @@ export class SettingsTab extends PluginSettingTab {
   override getSettingDefinitions(): SettingDefinitionItem[] {
     const t = strings();
     return [
-      { type: 'group', heading: t.settingsOriginals, items: [this.folderSetting(t)] },
+      {
+        type: 'group',
+        heading: t.settingsOriginals,
+        items: [
+          this.folderSetting(t),
+          {
+            name: t.settingPixelation,
+            desc: t.settingPixelationDesc,
+            control: { type: 'dropdown', key: 'pixelation', options: { secure: t.pixelationSecure, reversible: t.pixelationReversible } },
+          },
+        ],
+      },
       {
         type: 'group',
         heading: t.settingsNotes,
@@ -131,10 +186,15 @@ export class SettingsTab extends PluginSettingTab {
   }
 
   override getControlValue(key: string): unknown {
+    if (key === 'pixelation') return this.plugin.settings.pixelation;
     return isToggleKey(key) ? this.plugin.settings[key] : undefined;
   }
 
   override async setControlValue(key: string, value: unknown): Promise<void> {
+    if (key === 'pixelation') {
+      if (value === 'secure' || value === 'reversible') await this.setPixelation(value);
+      return;
+    }
     if (!isToggleKey(key) || typeof value !== 'boolean') return;
     this.plugin.settings[key] = value;
     await this.plugin.saveSettings();
@@ -206,6 +266,18 @@ export class SettingsTab extends PluginSettingTab {
       row(t.shortcutSave, [shortcutLabel(t, saveCode), t.keyEnter]),
     );
     return rows;
+  }
+
+  private async setPixelation(value: Pixelation): Promise<void> {
+    const { plugin } = this;
+    const before = plugin.settings.pixelation;
+    plugin.settings.pixelation = value;
+    await plugin.saveSettings();
+    if (value !== 'secure' || before === 'secure') return;
+    const clear = await plugin.findClearOriginals();
+    if (!clear.length) return;
+    const burn = await new Promise<boolean>((resolve) => new BurnInModal(this.app, strings(), clear.length, resolve).open());
+    if (burn) await plugin.burnInOriginals(clear);
   }
 
   private async applyFolder(t: Strings, name: string): Promise<void> {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampRect, emptyAnnotations, hitMark, markVisible, moveMark, readAnnotations, serializeAnnotations,
-  shotUnit, stepNumbers, type Mark,
+  clampRect, emptyAnnotations, hitMark, markVisible, moveMark, pixelationKey, readAnnotations, readRecord,
+  serializeAnnotations, shotUnit, stepNumbers, type Annotations, type Mark,
 } from '../src/marks';
 
 const image = { width: 1000, height: 800 };
@@ -113,5 +113,46 @@ describe('helpers', () => {
   });
   it('clamps a rectangle to the image', () => {
     expect(clampRect({ x: 900, y: -5, w: 200, h: 20 }, image)).toEqual({ x: 900, y: 0, w: 100, h: 15 });
+  });
+});
+
+describe('the record beside the marks', () => {
+  const fingerprint = 'a'.repeat(64);
+  const state: Annotations = { version: 1, crop: null, marks: [{ type: 'pixelate', x: 1, y: 2, w: 3, h: 4 }] };
+
+  it('round-trips the Fingerprint and burned flag without touching the marks', () => {
+    const text = serializeAnnotations(state, { fingerprint, burned: true });
+    expect(readRecord(text)).toEqual({ fingerprint, burned: true });
+    expect(readAnnotations(text, image)).toEqual(state);
+  });
+
+  it('reads JSON written before 0.4 as unfingerprinted and not burned in', () => {
+    expect(readRecord(serializeAnnotations(state))).toEqual({ fingerprint: null, burned: false });
+    expect(readRecord('{')).toEqual({ fingerprint: null, burned: false });
+  });
+
+  it('ignores a malformed Fingerprint', () => {
+    expect(readRecord(JSON.stringify({ fingerprint: 'abc', burned: 'yes' }))).toEqual({ fingerprint: null, burned: false });
+  });
+
+  it('leaves out what it does not know', () => {
+    expect(serializeAnnotations(state, { fingerprint: null, burned: false })).toBe(serializeAnnotations(state));
+  });
+});
+
+describe('pixelationKey', () => {
+  const a: Mark = { type: 'pixelate', x: 1, y: 2, w: 3, h: 4 };
+  const b: Mark = { type: 'pixelate', x: 5, y: 6, w: 7, h: 8 };
+  const step: Mark = { type: 'step', x: 9, y: 9 };
+
+  it('ignores order and other marks', () => {
+    const one: Annotations = { version: 1, crop: null, marks: [a, step, b] };
+    const two: Annotations = { version: 1, crop: { x: 0, y: 0, w: 10, h: 10 }, marks: [b, a] };
+    expect(pixelationKey(one)).toBe(pixelationKey(two));
+  });
+
+  it('changes when a pixelation moves', () => {
+    const moved: Mark = { ...a, x: 2 };
+    expect(pixelationKey({ version: 1, crop: null, marks: [a] })).not.toBe(pixelationKey({ version: 1, crop: null, marks: [moved] }));
   });
 });

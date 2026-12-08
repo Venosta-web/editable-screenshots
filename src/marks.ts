@@ -101,8 +101,40 @@ export function readAnnotations(text: string, image: Size): Annotations {
   return state;
 }
 
-export function serializeAnnotations(state: Annotations): string {
-  return `${JSON.stringify(state, null, 2)}\n`;
+// What the JSON knows about its Screenshot and Original besides the marks.
+export interface MarksRecord {
+  /** The Fingerprint of the Screenshot as the editor last saved it, or null when written before 0.4. */
+  fingerprint: string | null;
+  /** Every pixelation is burned into the Original as well (Secure pixelation). */
+  burned: boolean;
+}
+
+export function readRecord(text: string): MarksRecord {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { fingerprint: null, burned: false };
+  }
+  const record = (data && typeof data === 'object' ? data : {}) as { fingerprint?: unknown; burned?: unknown };
+  const fingerprint = typeof record.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(record.fingerprint) ? record.fingerprint : null;
+  return { fingerprint, burned: record.burned === true };
+}
+
+export function serializeAnnotations(state: Annotations, record?: MarksRecord): string {
+  const data = record
+    ? { ...state, ...(record.fingerprint ? { fingerprint: record.fingerprint } : {}), ...(record.burned ? { burned: true } : {}) }
+    : state;
+  return `${JSON.stringify(data, null, 2)}\n`;
+}
+
+export function pixelations(state: Annotations): PixelateMark[] {
+  return state.marks.filter((mark): mark is PixelateMark => mark.type === 'pixelate');
+}
+
+// The areas the pixelation of these marks hides, as one comparable value whatever the order of the marks.
+export function pixelationKey(state: Annotations): string {
+  return pixelations(state).map((mark) => `${mark.x},${mark.y},${mark.w},${mark.h}`).sort().join(';');
 }
 
 // A mark outside the crop is kept but not drawn, so widening the crop brings it back.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Annotations, Mark } from '../src/marks';
-import { drawShot, renderShot, type MarkStyle } from '../src/render';
+import { burnPixelation, drawShot, renderShot, type MarkStyle } from '../src/render';
 
 // Obsidian's `Node.createEl` appends the new element to the node it is called on. Called on a Document,
 // that is a second root element, which the DOM refuses. Its global `createEl` makes a detached element.
@@ -73,5 +73,30 @@ describe('drawing a pixelated area', () => {
   it('saves an image that has one', async () => {
     await expect(renderShot(image, state([pixelate]), style, 'image/png', 'failed'))
       .resolves.toBeInstanceOf(ArrayBuffer);
+  });
+});
+
+describe('burning pixelation into the Original', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the whole image and draws only the pixelation', async () => {
+    const canvases: { canvas: ReturnType<typeof fakeCanvas>; calls: string[] }[] = [];
+    vi.stubGlobal('createEl', () => {
+      const canvas = fakeCanvas();
+      const { ctx, calls } = fakeContext(canvas);
+      canvas.getContext = () => ctx;
+      canvases.push({ canvas, calls });
+      return canvas;
+    });
+    const cropped: Annotations = { version: 1, crop: { x: 50, y: 50, w: 100, h: 100 }, marks: [highlight, pixelate] };
+    await expect(burnPixelation(image, cropped, style, 'image/png', 'failed')).resolves.toBeInstanceOf(ArrayBuffer);
+    const [main] = canvases;
+    expect(main?.canvas.width).toBe(400);
+    expect(main?.canvas.height).toBe(300);
+    expect(main?.calls[0]).toBe('drawImage(0,0)');
+    expect(main?.calls).toContain('drawImage(0,0,10,6,10,10,100,60)');
+    expect(main?.calls.some((call) => call.startsWith('strokeRect'))).toBe(false);
   });
 });
