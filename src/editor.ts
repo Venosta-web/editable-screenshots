@@ -1,8 +1,9 @@
 // The Screenshot editor: a modal with tool buttons, the image and a one-line hint for the current tool.
-import { App, Modal, Notice, setIcon, type TFile } from 'obsidian';
+import { App, Modal, Notice, setIcon, setTooltip, type TFile } from 'obsidian';
 import { strings, type Strings } from './i18n';
 import {
-  isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
+  ariaShortcut, isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolAriaKeys, toolKeys, tools, undoCode,
+  type ToolId,
 } from './keys';
 import {
   clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, rectBetween, roundMark, shotUnit, stepNumbers,
@@ -32,6 +33,9 @@ type Drag =
   | { kind: 'draw'; start: Point };
 
 type Shape = Mark | ({ type: 'crop' } & Rect);
+
+// The drawing tool chosen last, so an image without marks opens ready to mark, the way the last one was marked.
+let lastDrawingTool: ToolId = 'highlight';
 
 export class ScreenshotEditor extends Modal {
   private readonly t: Strings = strings();
@@ -67,16 +71,23 @@ export class ScreenshotEditor extends Modal {
     this.modalEl.addClass('editable-screenshots-modal');
     this.titleEl.setText(t.editorTitle(this.file.name));
     const { contentEl } = this;
-    const toolbar = contentEl.createDiv({ cls: 'editable-screenshots-toolbar', attr: { role: 'toolbar', 'aria-label': t.tools } });
-    const button = (parent: HTMLElement, label: string, { icon, keys, cls = '' }: { icon?: string; keys?: string | null; cls?: string }) => {
+    // The tools and Undo, which work on the image, on the left; Cancel and Save, which end the editing, on the right.
+    // Shortcuts are in the tooltips, so the labels stay short.
+    const toolbar = contentEl.createDiv({ cls: 'editable-screenshots-toolbar' });
+    const button = (parent: HTMLElement, label: string,
+      { icon, keys, ariaKeys, cls = '' }: { icon?: string; keys?: string | null; ariaKeys?: string | null; cls?: string }) => {
       const element = parent.createEl('button', { cls: `editable-screenshots-button ${cls}`.trim(), attr: { type: 'button' } });
       if (icon) setIcon(element.createSpan({ cls: 'editable-screenshots-icon', attr: { 'aria-hidden': 'true' } }), icon);
       element.createSpan({ text: label });
-      if (keys) element.createEl('kbd', { cls: 'editable-screenshots-key', text: keys });
+      if (keys) setTooltip(element, `${label} (${keys})`, { placement: 'bottom' });
+      if (ariaKeys) element.setAttribute('aria-keyshortcuts', ariaKeys);
       return element;
     };
+    const toolGroup = toolbar.createDiv({ cls: 'editable-screenshots-tools', attr: { role: 'toolbar', 'aria-label': t.tools } });
     for (const tool of tools) {
-      const element = button(toolbar, tool.label(t), { icon: tool.icon, keys: toolKeys(t, tool) });
+      const element = button(toolGroup, tool.label(t), {
+        icon: tool.icon, keys: toolKeys(t, tool), ariaKeys: toolAriaKeys(tool), cls: 'editable-screenshots-tool',
+      });
       element.setAttribute('aria-pressed', 'false');
       element.addEventListener('click', () => {
         this.setTool(tool.id);
@@ -84,11 +95,11 @@ export class ScreenshotEditor extends Modal {
       });
       this.toolButtons.set(tool.id, element);
     }
+    this.undoButton = button(toolbar, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode), ariaKeys: ariaShortcut(undoCode) });
     const actions = toolbar.createDiv({ cls: 'editable-screenshots-actions' });
-    this.undoButton = button(actions, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode) });
     this.undoButton.addEventListener('click', () => this.undo());
     button(actions, t.cancel, {}).addEventListener('click', () => this.dismiss());
-    this.saveButton = button(actions, t.save, { keys: shortcutLabel(t, saveCode), cls: 'mod-cta' });
+    this.saveButton = button(actions, t.save, { keys: shortcutLabel(t, saveCode), ariaKeys: ariaShortcut(saveCode), cls: 'mod-cta' });
     this.saveButton.addEventListener('click', () => void this.save());
 
     this.stage = contentEl.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
@@ -123,7 +134,7 @@ export class ScreenshotEditor extends Modal {
     this.state = shot.state;
     this.initial = JSON.stringify(this.state);
     this.ctx = this.canvas.getContext('2d');
-    this.setTool('select');
+    this.setTool(this.state.marks.length ? 'select' : lastDrawingTool);
     this.updateControls();
     this.stage.focus();
   }
@@ -146,6 +157,7 @@ export class ScreenshotEditor extends Modal {
 
   private setTool(id: ToolId): void {
     this.tool = id;
+    if (id !== 'select' && id !== 'crop') lastDrawingTool = id;
     this.draft = null;
     this.cropDraft = null;
     if (id !== 'select' && id !== 'step') this.selected = null;

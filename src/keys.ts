@@ -44,6 +44,16 @@ export function shortcutLabel(t: Strings, code: string, shift = false): string {
   return [modLabel(t), ...(shift ? [t.keyShift] : []), key].join('+');
 }
 
+// The same shortcut in the form `aria-keyshortcuts` expects, for screen readers.
+export function ariaShortcut(code: string, shift = false): string {
+  return [Platform.isMacOS ? 'Meta' : 'Control', ...(shift ? ['Shift'] : []), code.replace(/^Key([A-Z])$/, '$1')].join('+');
+}
+
+export function toolAriaKeys(tool: Tool): string | null {
+  if (tool.id === 'select') return 'Escape';
+  return tool.code ? ariaShortcut(tool.code, tool.shift) : null;
+}
+
 export function toolKeys(t: Strings, tool: Tool): string | null {
   if (tool.id === 'select') return t.keyEscape;
   return tool.code ? shortcutLabel(t, tool.code, tool.shift) : null;

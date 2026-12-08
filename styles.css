@@ -17,15 +17,17 @@
   gap: var(--size-4-2);
 }
 
-.editable-screenshots-toolbar,
-.editable-screenshots-actions {
+/* Tools and Undo on the left, Cancel and Save on the right. Only Save carries the accent. */
+.editable-screenshots-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--size-4-1);
+  gap: var(--size-4-2) var(--size-4-3);
 }
 
 .editable-screenshots-actions {
+  display: flex;
+  gap: var(--size-4-2);
   margin-inline-start: auto;
 }
 
@@ -33,9 +35,35 @@
   gap: var(--size-4-2);
 }
 
-.editable-screenshots-button[aria-pressed="true"] {
-  background-color: var(--interactive-accent);
-  color: var(--text-on-accent);
+/* The tools sit in one tray; the chosen one is raised out of it rather than filled with the accent. */
+.editable-screenshots-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-m);
+  background-color: var(--background-modifier-hover);
+}
+
+.editable-screenshots-tools .editable-screenshots-tool {
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.editable-screenshots-tools .editable-screenshots-tool:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-tools .editable-screenshots-tool[aria-pressed="true"] {
+  background-color: var(--interactive-normal);
+  box-shadow: var(--input-shadow);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-tool[aria-pressed="true"] .editable-screenshots-icon {
+  color: var(--interactive-accent);
 }
 
 .editable-screenshots-icon {
@@ -45,12 +73,6 @@
 .editable-screenshots-icon svg {
   width: var(--icon-s);
   height: var(--icon-s);
-}
-
-.editable-screenshots-key {
-  font-family: var(--font-interface);
-  font-size: var(--font-ui-smaller);
-  opacity: 0.75;
 }
 
 .editable-screenshots-stage {
