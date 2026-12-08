@@ -98,3 +98,7 @@ A device on which image text indexing is switched on. Other devices with the plu
 **Language data**:
 The trained model that OCR needs for each language it reads. It is downloaded once per device and then used offline.
 _Avoid_: Language pack, traineddata (except in code)
+
+**Language data release**:
+The release of this plugin's repository that holds the Language data. It is separate from the plugin's own releases and serves every plugin version that uses the same Language data.
+_Avoid_: Data release, assets

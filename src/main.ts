@@ -108,7 +108,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       secondLanguage: () => this.settings.imageTextLanguage,
       isScreenshot: (file): file is TFile => this.isScreenshot(file instanceof TFile ? file : null),
       mimeType: (file) => this.mimeType(file),
-    }, this.manifest.version);
+    });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
     this.addCommand({
       id: 'stop-indexing',
@@ -270,7 +270,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     new Notice(t.removeDone(await this.imageText.remove(notes)));
   }
 
-  // For a device that can't download: the file from this version's GitHub release, picked by hand.
+  // For a device that can't download: a file from the Language data release (ADR 0009), picked by hand.
   importLanguageData(): void {
     const t = strings();
     void pickFile('.gz').then(async (bytes) => {

@@ -2,11 +2,13 @@ import esbuild from 'esbuild';
 import process from 'node:process';
 import { builtinModules, createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
+import { fixedCore, nodeRequires } from './tesseract-core-fix.mjs';
 
 const production = process.argv[2] === 'production';
 
 // `import text from 'inline:<package file>'` bundles that file as a string. The OCR worker and its WASM core load
-// this way, because a community plugin must not download code after it is installed (ADR 0006).
+// this way, because a community plugin must not download code after it is installed (ADR 0006). The core loses its
+// Node branches on the way in, so main.js never mentions `require("fs")` (ADR 0009).
 const require = createRequire(import.meta.url);
 const inlineText = {
   name: 'inline-text',
@@ -15,10 +17,10 @@ const inlineText = {
       path: require.resolve(args.path.slice('inline:'.length)),
       namespace: 'inline-text',
     }));
-    build.onLoad({ filter: /.*/, namespace: 'inline-text' }, async (args) => ({
-      contents: await readFile(args.path, 'utf8'),
-      loader: 'text',
-    }));
+    build.onLoad({ filter: /.*/, namespace: 'inline-text' }, async (args) => {
+      const text = await readFile(args.path, 'utf8');
+      return { contents: /tesseract-core[^/\\]*\.js$/.test(args.path) ? fixedCore(text) : text, loader: 'text' };
+    });
   },
 };
 
@@ -38,6 +40,11 @@ const context = await esbuild.context({
 
 if (production) {
   await context.rebuild();
+  const required = nodeRequires(await readFile('main.js', 'utf8'));
+  if (required.length) {
+    console.error(`main.js requires ${required.join(', ')}; the plugin may require only obsidian (ADR 0009).`);
+    process.exit(1);
+  }
   process.exit(0);
 } else {
   await context.watch();

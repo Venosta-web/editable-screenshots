@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { Script } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { fixedWorkerScript } from '../src/ocr/workerFix';
+import { fixedCore, nodeRequires } from '../tesseract-core-fix.mjs';
 import { languageFiles } from '../src/ocr/languageFiles';
 import { isSecondLanguage, languageForHash, languageForInterface, languagesToRead, ocrLanguages } from '../src/ocr/languages';
 
@@ -52,5 +54,28 @@ describe('fixedWorkerScript', () => {
   });
   it('refuses a worker it was not written for', () => {
     expect(() => fixedWorkerScript('unrelated')).toThrow();
+  });
+});
+
+describe('fixedCore', () => {
+  const core = readFileSync(require.resolve('tesseract.js-core/tesseract-core-simd-lstm.wasm.js'), 'utf8');
+  it('removes every Node module use from the bundled Tesseract core', () => {
+    const fixed = fixedCore(core);
+    expect(nodeRequires(core)).toEqual(['fs', 'crypto']);
+    expect(nodeRequires(fixed)).toEqual([]);
+    expect(fixed).not.toMatch(/\bfs\.|randomFillSync|process\.stdin/);
+  });
+  it('leaves a core that still parses', () => {
+    // Compiles without running it.
+    expect(() => new Script(fixedCore(core))).not.toThrow();
+  });
+  it('refuses a core it was not written for', () => {
+    expect(() => fixedCore('unrelated')).toThrow();
+  });
+});
+
+describe('nodeRequires', () => {
+  it('lists required modules other than obsidian', () => {
+    expect(nodeRequires('require("obsidian");require(\'fs\');x=\\"require(\\"crypto\\")\\"')).toEqual(['fs', 'crypto']);
   });
 });

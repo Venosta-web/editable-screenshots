@@ -1,8 +1,9 @@
-// Language data on this device (ADR 0006): downloaded once from this plugin's own GitHub release, checked against the
-// SHA-256 pinned in languageFiles.ts and kept in IndexedDB, outside the vault, so it neither syncs nor lands in Git.
+// Language data on this device (ADR 0006): downloaded once from the Language data release of this plugin's repository
+// (ADR 0009), checked against the SHA-256 pinned in languageFiles.ts and kept in IndexedDB, outside the vault, so it
+// neither syncs nor lands in Git.
 import { requestUrl } from 'obsidian';
 import { fingerprintOf } from '../fingerprint';
-import { languageFiles } from './languageFiles';
+import { languageDataRelease, languageFiles } from './languageFiles';
 import { languageForHash } from './languages';
 
 const database = 'editable-screenshots-language-data';
@@ -41,9 +42,6 @@ async function run<T>(mode: IDBTransactionMode, action: (files: IDBObjectStore) 
 const keyOf = (code: string, sha256: string) => `${code}:${sha256}`;
 
 export class LanguageStore {
-  /** `version` names the release whose assets hold the Language data. */
-  constructor(private readonly version: string) {}
-
   async has(code: string): Promise<boolean> {
     const file = languageFiles[code];
     return Boolean(file && await run('readonly', (files) => files.count(keyOf(code, file.sha256))));
@@ -57,7 +55,7 @@ export class LanguageStore {
     if (stored instanceof ArrayBuffer) return new Uint8Array(stored);
     let bytes: ArrayBuffer;
     try {
-      bytes = (await requestUrl({ url: `${releases}/${this.version}/${code}.traineddata.gz`, throw: true })).arrayBuffer;
+      bytes = (await requestUrl({ url: `${releases}/${languageDataRelease}/${code}.traineddata.gz`, throw: true })).arrayBuffer;
     } catch (error) {
       throw new LanguageDataError('download', code, { cause: error });
     }

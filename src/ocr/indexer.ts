@@ -35,7 +35,7 @@ const pending: ImageText = { fingerprint: '', languages: '', text: '\u0000' };
 
 export class ImageTextIndexer {
   private readonly engine = new OcrEngine();
-  private readonly store: LanguageStore;
+  private readonly store = new LanguageStore();
   // Recognized text by Fingerprint and languages, so a Screenshot embedded in several notes is read once.
   private readonly recognized = new Map<string, string>();
   private readonly waiting = new Map<string, number>();
@@ -45,9 +45,7 @@ export class ImageTextIndexer {
   private idleTimer: number | null = null;
   private cancelled = false;
 
-  constructor(private readonly host: IndexerHost, version: string) {
-    this.store = new LanguageStore(version);
-  }
+  constructor(private readonly host: IndexerHost) {}
 
   get languageStore(): LanguageStore {
     return this.store;

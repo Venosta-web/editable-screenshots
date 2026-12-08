@@ -83,11 +83,13 @@ The text comes from the screenshot as the note shows it, with its marks and crop
 
 Recognition reads English, plus a **Second language** (by default the language of Obsidian's interface): German, French, Spanish, Italian, Dutch, Portuguese, Polish, Czech, Danish, Swedish or Russian. Turn off **Index on this device** on a device that shouldn't read images. It still receives the text through sync.
 
-### Network use and privacy
+### Network, files and privacy
 
 OCR runs on your device with [Tesseract](https://github.com/tesseract-ocr/tesseract) compiled to WebAssembly ([Tesseract.js](https://github.com/naptha/tesseract.js)), which is part of the plugin. Neither images nor notes leave your device.
 
-The first time the plugin reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the plugin's own [GitHub releases](https://github.com/Venosta-web/editable-screenshots/releases), checks it against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. On a device without internet access, download the `.traineddata.gz` files from the release of your installed version and use **Import language data file**.
+The first time the plugin reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the **Language data** release in this repository ([`language-data-4.0.0-best-int`](https://github.com/Venosta-web/editable-screenshots/releases/tag/language-data-4.0.0-best-int)). It checks the file against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. On a device without internet access, download the `.traineddata.gz` files from that release and use **Import language data file**.
+
+The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes and works on those in the Indexed folders. **Remove image text from all notes** reads every note to find its Image text sections. The plugin changes only those sections and the images you edit. Obsidian's automated review reports this listing as "Vault Enumeration".
 
 ## Settings
 
@@ -125,7 +127,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report bugs and open pull requ
 
 1. On a branch, run `npm version <x.y.z> --no-git-tag-version`. It updates `package.json`, `manifest.json` and `versions.json`. Commit, open a PR, merge it.
 2. Tag the merge commit on `main` and push the tag: `git tag <x.y.z> && git push origin <x.y.z>` (no `v` prefix: Obsidian looks the release up by the bare version).
-3. The release workflow builds the plugin and publishes the GitHub release with `main.js`, `manifest.json`, `styles.css` and the Language data files (`*.traineddata.gz`) attached and generated notes. Edit highlights into the notes afterwards if you like.
+3. The release workflow builds the plugin and publishes the GitHub release with `main.js`, `manifest.json` and `styles.css` attached and generated notes. Edit highlights into the notes afterwards if you like.
+
+The Language data lives in a release of its own, tagged after the Tesseract model (`node language-data.mjs tag` prints it). The release workflow refuses to publish the plugin unless that release exists and its files match the hashes in `src/ocr/languageFiles.ts`. When an upgrade changes the language data, run `node language-data.mjs hashes`, merge, push the new tag (`git tag "$(node language-data.mjs tag)" && git push origin "$(node language-data.mjs tag)"`) and wait for the **Language data release** workflow before tagging the plugin version. It publishes the release without marking it Latest.
 
 The release workflow refuses a tag that doesn't match the version in `manifest.json`, `package.json` and `versions.json`. Once it has published, it checks the result. The **Release check** workflow runs the same check (`scripts/check-release.sh`) daily and whenever a release is created, edited or deleted. It fails if the release for the `manifest.json` version is missing, duplicated, not Latest, or lacks its files. Run it locally with `scripts/check-release.sh Venosta-web/editable-screenshots`.
 
@@ -135,4 +139,4 @@ Never create the release by hand in GitHub's "Draft a new release" form: that ma
 
 MIT
 
-Text recognition bundles [Tesseract.js](https://github.com/naptha/tesseract.js) and [Tesseract.js-core](https://github.com/naptha/tesseract.js-core) (Apache License 2.0), and its releases attach language data from [tessdata](https://github.com/tesseract-ocr/tessdata_best) (Apache License 2.0).
+Text recognition bundles [Tesseract.js](https://github.com/naptha/tesseract.js) and [Tesseract.js-core](https://github.com/naptha/tesseract.js-core) (Apache License 2.0), and its Language data release holds language data from [tessdata](https://github.com/tesseract-ocr/tessdata_best) (Apache License 2.0).

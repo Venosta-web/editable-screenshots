@@ -4,7 +4,7 @@ Date: 2026-12-08
 
 ## Status
 
-Accepted
+Accepted. Where the Language data is published is superseded by [ADR 0009](0009-publish-language-data-in-a-release-of-its-own.md).
 
 ## Context
 

@@ -1,0 +1,2 @@
+export function fixedCore(core: string): string;
+export function nodeRequires(bundle: string): string[];
