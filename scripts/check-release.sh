@@ -50,6 +50,26 @@ if [ "$count" -eq 1 ]; then
     fi
   done
 
+  # Language data (ADR 0006): the plugin downloads <code>.traineddata.gz from the release of its own version and
+  # rejects a file whose SHA-256 differs from the one pinned in src/ocr/languageFiles.ts at that version's tag.
+  pins=$(gh api "repos/$repo/contents/src/ocr/languageFiles.ts?ref=$version" \
+    -H 'Accept: application/vnd.github.raw' 2>/dev/null || true)
+  if [ -n "$pins" ]; then
+    languages=0
+    while read -r code sha; do
+      languages=$((languages + 1))
+      name="$code.traineddata.gz"
+      digest=$(jq -r --arg f "$name" '.assets[] | select(.name == $f) | .digest // ""' <<<"$release")
+      if ! jq -e --arg f "$name" '.assets | any(.name == $f)' <<<"$release" >/dev/null; then
+        fail "Release $version is missing $name. Text recognition can't download that language."
+      elif [ -n "$digest" ] && [ "$digest" != "sha256:$sha" ]; then
+        fail "$name in release $version doesn't match the SHA-256 pinned in src/ocr/languageFiles.ts. The plugin would reject it."
+      fi
+    done < <(sed -nE "s/^ *([a-z]+): \{ sha256: '([0-9a-f]{64})'.*/\1 \2/p" <<<"$pins")
+    [ "$languages" -gt 0 ] || fail "No languages found in src/ocr/languageFiles.ts at $version; the check can't read its format."
+    required+=("$languages language data files")
+  fi
+
   url=$(jq -r '.assets[] | select(.name == "manifest.json") | .browser_download_url' <<<"$release")
   if [ -n "$url" ]; then
     attached=$(curl -sfL "$url" | jq -r .version)
