@@ -6,6 +6,7 @@ import { deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode } from '
 export interface Settings {
   /** Name of the folder beside each edited image that keeps its Original and marks. */
   originalsFolder: string;
+  editButton: boolean;
   openOnPaste: boolean;
   renamePasted: boolean;
   markColour: string;
@@ -16,6 +17,7 @@ export interface Settings {
 export const defaultSettings: Settings = {
   // Visible by default: Obsidian Sync skips folders that start with a dot.
   originalsFolder: '_originals',
+  editButton: true,
   openOnPaste: false,
   renamePasted: false,
   markColour: '#e03131',
@@ -31,13 +33,14 @@ export function readSettings(data: unknown): Settings {
     const value = stored[key];
     return typeof value === 'string' && colour.test(value) ? value : defaultSettings[key];
   };
-  const flag = (key: 'openOnPaste' | 'renamePasted') => {
+  const flag = (key: 'editButton' | 'openOnPaste' | 'renamePasted') => {
     const value = stored[key];
     return typeof value === 'boolean' ? value : defaultSettings[key];
   };
   const folder = stored.originalsFolder;
   return {
     originalsFolder: typeof folder === 'string' && validFolderName(folder) ? folder : defaultSettings.originalsFolder,
+    editButton: flag('editButton'),
     openOnPaste: flag('openOnPaste'),
     renamePasted: flag('renamePasted'),
     markColour: text('markColour'),
@@ -101,6 +104,13 @@ export class SettingsTab extends PluginSettingTab {
       .addText((text) => text.setPlaceholder(defaultSettings.originalsFolder).setValue(folderInput)
         .onChange((value) => { folderInput = value; }))
       .addButton((button) => button.setButtonText(t.settingFolderApply).onClick(() => void this.applyFolder(t, folderInput)));
+
+    new Setting(containerEl).setName(t.settingsNotes).setHeading();
+    new Setting(containerEl).setName(t.settingEditButton).setDesc(t.settingEditButtonDesc)
+      .addToggle((toggle) => toggle.setValue(plugin.settings.editButton).onChange(async (value) => {
+        plugin.settings.editButton = value;
+        await plugin.saveSettings();
+      }));
 
     new Setting(containerEl).setName(t.settingsPaste).setHeading();
     new Setting(containerEl).setName(t.settingOpenOnPaste).setDesc(t.settingOpenOnPasteDesc)

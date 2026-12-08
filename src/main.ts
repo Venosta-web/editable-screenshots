@@ -1,6 +1,7 @@
 import {
   Menu, Notice, Plugin, TFile, getLinkpath, moment, type Editor, type MarkdownFileInfo, type TAbstractFile,
 } from 'obsidian';
+import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { ScreenshotEditor, type Shot } from './editor';
 import {
   baseName, isInOriginalsFolder, originalPaths, parentPath, pastedExtensions, pastedImageName, screenshotBaseName,
@@ -20,6 +21,7 @@ interface EditContext {
 export default class EditableScreenshots extends Plugin implements SettingsHost {
   override settings!: Settings;
   private editor: ScreenshotEditor | null = null;
+  private readonly editButtons = new Map<Document, EditButton>();
   // While Originals move to a new folder, the vault events those moves cause are not ours to follow.
   private movingOriginals = false;
 
@@ -45,9 +47,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       }
     }));
     this.registerEvent(this.app.workspace.on('editor-paste', (event, editor, info) => this.handlePaste(event, editor, info)));
-    this.registerDomEvent(document, 'contextmenu', (event) => this.handleImageMenu(event));
-    this.registerEvent(this.app.workspace.on('window-open', (win) => {
-      this.registerDomEvent(win.doc, 'contextmenu', (event) => this.handleImageMenu(event));
+    this.watchWindow(document);
+    this.registerEvent(this.app.workspace.on('window-open', (win) => this.watchWindow(win.doc)));
+    this.registerEvent(this.app.workspace.on('window-close', (win) => {
+      this.editButtons.get(win.doc)?.destroy();
+      this.editButtons.delete(win.doc);
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
       if (!this.movingOriginals && this.isScreenshot(file) && !isInOriginalsFolder(oldPath, this.settings.originalsFolder)) {
@@ -61,6 +65,24 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   override onunload(): void {
     this.editor?.dismiss();
+    for (const button of this.editButtons.values()) button.destroy();
+    this.editButtons.clear();
+  }
+
+  // Right-click menu and Edit button for the embedded images of one window.
+  private watchWindow(doc: Document): void {
+    this.registerDomEvent(doc, 'contextmenu', (event) => this.handleImageMenu(event));
+    const button = new EditButton(doc, {
+      enabled: () => this.settings.editButton && !this.editor,
+      screenshotFor: (embed) => this.screenshotForEmbed(embed),
+      open: ({ file, notePath }) => this.editScreenshot(file, { notePath }),
+      label: () => strings().editScreenshot,
+    });
+    this.editButtons.set(doc, button);
+    this.registerDomEvent(doc, 'mouseover', (event) => button.handleOver(event));
+    // The button is fixed to the window, so it would drift away from a picture that scrolls.
+    this.registerDomEvent(doc, 'scroll', () => button.hide(), { capture: true, passive: true });
+    this.registerDomEvent(doc.defaultView ?? window, 'resize', () => button.hide());
   }
 
   async saveSettings(): Promise<void> {
@@ -131,18 +153,25 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     if (event.defaultPrevented) return;
     const target = event.target instanceof Element ? event.target : null;
     const embed = target?.closest('.internal-embed.image-embed');
-    const link = embed?.getAttribute('src');
-    if (!embed || !link) return;
-    const view = this.app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view)
-      .find((candidate) => candidate.containerEl.contains(embed));
-    const notePath = (view as { file?: TFile | null } | undefined)?.file?.path ?? '';
-    const file = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(link), notePath);
-    if (!this.isScreenshot(file)) return;
+    const shot = embed ? this.screenshotForEmbed(embed) : null;
+    if (!shot) return;
+    const { file, notePath } = shot;
     event.preventDefault();
     new Menu()
       .addItem((item) => item.setTitle(strings().editScreenshot).setIcon('pencil')
         .onClick(() => this.editScreenshot(file, { notePath })))
       .showAtMouseEvent(event);
+  }
+
+  // The Screenshot an image embed shows, resolved from the note whose view holds the embed.
+  private screenshotForEmbed(embed: Element): EmbeddedScreenshot | null {
+    const link = embed.getAttribute('src');
+    if (!link) return null;
+    const view = this.app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view)
+      .find((candidate) => candidate.containerEl.contains(embed));
+    const notePath = (view as { file?: TFile | null } | undefined)?.file?.path ?? '';
+    const file = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(link), notePath);
+    return this.isScreenshot(file) ? { file, notePath } : null;
   }
 
   private screenshotAtCursor(editor: Editor, note: TFile): TFile | null {

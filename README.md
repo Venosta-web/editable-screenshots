@@ -18,6 +18,7 @@ Both carry the image's name. Renaming or deleting the image in Obsidian renames 
 
 ## Using it
 
+- **Hover** over an embedded screenshot and click the pen in its top-right corner, or
 - **Right-click** an image in a note or in the file explorer and choose **Edit screenshot**, or
 - put the cursor on an embedded image and run **Edit screenshot** from the command palette, or
 - turn on **Open editor after pasting an image** and paste a screenshot (for example after Win+Shift+S or Cmd+Shift+4).
@@ -41,6 +42,7 @@ PNG, JPEG and WebP images are supported.
 ## Settings
 
 - **Folder for Originals**: the name of the folder created beside each edited image. The default is `_originals`. A name starting with a dot, such as `.original`, hides the folder in Obsidian, but **Obsidian Sync doesn't sync hidden folders**, so the marks wouldn't be editable on your other devices. When you change the name, the plugin offers to move the Originals you already have.
+- **Show edit button on hover**: a pen appears on an embedded screenshot under the pointer and opens the editor. On by default. Screenshots smaller than 48 px on a side don't get one.
 - **Open editor after pasting an image**: pasting a single image into a note saves it as an attachment and opens the editor. Off by default.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
 - **Colours** of highlights and arrows, step markers, and step marker numbers. Step numbers use your theme's interface font.
