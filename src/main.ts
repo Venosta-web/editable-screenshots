@@ -45,7 +45,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       }
     }));
     this.registerEvent(this.app.workspace.on('editor-paste', (event, editor, info) => this.handlePaste(event, editor, info)));
-    this.registerDomEvent(document, 'contextmenu', (event) => this.handleImageMenu(event));
+    this.registerDomEvent(this.app.workspace.containerEl.doc, 'contextmenu', (event) => this.handleImageMenu(event));
     this.registerEvent(this.app.workspace.on('window-open', (win) => {
       this.registerDomEvent(win.doc, 'contextmenu', (event) => this.handleImageMenu(event));
     }));
@@ -69,7 +69,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   private style(): MarkStyle {
     const { markColour, stepColour, stepInkColour } = this.settings;
-    return { mark: markColour, step: stepColour, stepInk: stepInkColour, font: themeFont(document) };
+    return { mark: markColour, step: stepColour, stepInk: stepInkColour, font: themeFont(activeDocument) };
   }
 
   // An image the editor can open: not an Original itself.
@@ -129,7 +129,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   // Right-click on an embedded image in reading view or live preview.
   private handleImageMenu(event: MouseEvent): void {
     if (event.defaultPrevented) return;
-    const target = event.target instanceof Element ? event.target : null;
+    // Checked by node type rather than instanceof, which misses an Element of a popout window before Obsidian 1.16.
+    const node = event.target as Node | null;
+    const target = node?.nodeType === Node.ELEMENT_NODE ? node as Element : null;
     const embed = target?.closest('.internal-embed.image-embed');
     const link = embed?.getAttribute('src');
     if (!embed || !link) return;
