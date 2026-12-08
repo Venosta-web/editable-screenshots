@@ -101,6 +101,7 @@ The plugin works with files only through Obsidian's API. It doesn't use Node's f
 - **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
 - **Highlights and arrows**: their colour.
 - **Text in screenshots**: whether to recognize text, the **Indexed folders**, the **Second language**, and whether this device indexes. See [Text in screenshots](#text-in-screenshots).
+- **Language data on this device**: **Import language data file**, for a device without internet access. Otherwise language data downloads when first needed. See [Network, files and privacy](#network-files-and-privacy).
 
 The interface follows Obsidian's language: German or English.
 
@@ -114,7 +115,8 @@ The interface follows Obsidian's language: German or English.
 
 ```sh
 npm install
-npm test          # unit tests for marks, file names and paths
+npm run lint      # ESLint, including Obsidian's plugin rules
+npm test          # unit tests (vitest, tests/)
 npm run build     # type-check and write main.js
 npm run dev       # rebuild on change
 ```
@@ -131,7 +133,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report bugs and open pull requ
 
 The Language data lives in a release of its own, tagged after the Tesseract model (`node language-data.mjs tag` prints it). The release workflow refuses to publish the plugin unless that release exists and its files match the hashes in `src/ocr/languageFiles.ts`. When an upgrade changes the language data, run `node language-data.mjs hashes`, merge, push the new tag (`git tag "$(node language-data.mjs tag)" && git push origin "$(node language-data.mjs tag)"`) and wait for the **Language data release** workflow before tagging the plugin version. It publishes the release without marking it Latest.
 
-The release workflow refuses a tag that doesn't match the version in `manifest.json`, `package.json` and `versions.json`. Once it has published, it checks the result. The **Release check** workflow runs the same check (`scripts/check-release.sh`) daily and whenever a release is created, edited or deleted. It fails if the release for the `manifest.json` version is missing, duplicated, not Latest, or lacks its files. Run it locally with `scripts/check-release.sh Venosta-web/editable-screenshots`.
+The release workflow refuses a tag that doesn't match the version in `manifest.json`, `package.json` and `versions.json`. Once it has published, it checks the result. The **Release check** workflow runs the same check (`scripts/check-release.sh`) daily and whenever a release is created, edited or deleted. It fails if the release for the `manifest.json` version is missing, duplicated or not Latest, lacks `main.js`, `manifest.json` or `styles.css`, or if the Language data release that version pins lacks a file or has one whose SHA-256 differs from `src/ocr/languageFiles.ts`. For 0.5.2 and earlier, it checks the language data attached to the version's own release instead. Run it locally with `scripts/check-release.sh Venosta-web/editable-screenshots`.
 
 Never create the release by hand in GitHub's "Draft a new release" form: that makes a second release for the tag without the files, and Obsidian reports the files as missing.
 
