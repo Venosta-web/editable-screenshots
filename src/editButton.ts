@@ -17,6 +17,11 @@ export interface EditButtonHost {
 /** Images smaller than this on either side get no Edit button: it would cover them. */
 export const minimumSide = 48;
 
+const buttonSide = 24;
+/** Distance from the picture's corner, or from Obsidian's own image buttons. */
+const inset = 6;
+const gap = 4;
+
 // Only embeds in a note's reading view or live preview; not in page previews or on Canvas.
 const embedSelector = '.internal-embed.image-embed';
 const viewSelector = '.markdown-reading-view, .markdown-source-view';
@@ -92,9 +97,15 @@ export class EditButton {
     this.image = image;
     this.shot = shot;
     setTooltip(this.button, this.host.label(), { placement: 'bottom' });
-    // The button is fixed to the viewport, so it takes the corner of the picture as drawn now.
-    this.button.style.setProperty('--editable-screenshots-top', `${box.top}px`);
-    this.button.style.setProperty('--editable-screenshots-right', `${this.doc.documentElement.clientWidth - box.right}px`);
+    // The button is fixed to the viewport, so it takes the corner of the picture as drawn now. Live preview
+    // keeps its own image buttons in that corner since Obsidian 1.13: the pen then lines up left of them.
+    const width = this.doc.documentElement.clientWidth;
+    const actions = image.closest(embedSelector)?.querySelector('.embed-actions')?.getBoundingClientRect();
+    const [top, right] = actions && actions.width > 0
+      ? [actions.top + (actions.height - buttonSide) / 2, width - actions.left + gap]
+      : [box.top + inset, width - box.right + inset];
+    this.button.style.setProperty('--editable-screenshots-top', `${top}px`);
+    this.button.style.setProperty('--editable-screenshots-right', `${right}px`);
     this.button.addClass('is-visible');
   }
 }
