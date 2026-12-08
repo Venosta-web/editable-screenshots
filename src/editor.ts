@@ -1,14 +1,16 @@
 // The Screenshot editor: a modal with tool buttons, the image and a one-line hint for the current tool.
-import { App, Menu, Modal, Notice, setIcon, setTooltip, type TFile } from 'obsidian';
+import { App, Menu, Modal, Notice, Setting, setIcon, setTooltip, type TFile } from 'obsidian';
 import { strings, type Strings } from './i18n';
 import {
-  isMenuKey, isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
+  ariaShortcut, isMenuKey, isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolAriaKeys, toolKeys, tools, undoCode,
+  type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, rectBetween, roundMark, shotUnit, stepNumbers,
+  clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, pixelationArea, rectBetween, roundMark, shotUnit, stepNumbers,
   type Annotations, type Mark, type Point, type Rect, type StepMark,
 } from './marks';
 import { drawCropFrame, drawShot, type MarkStyle } from './render';
+import type { Pixelation } from './settings';
 import { StepColoursModal } from './stepColours';
 import {
   paletteEntry, sameStepStyle, stepPalette, stepSizes, stepStyleOf, type StepColours, type StepStyle,
@@ -31,14 +33,56 @@ export interface EditorHost {
   /** The Default step style. */
   stepStyle(): StepStyle;
   setStepStyle(style: StepStyle): Promise<void>;
+  /** How pixelation is kept: burned into the Original on save, or only in the Screenshot. */
+  pixelation(): Pixelation;
   onClosed(): void;
 }
 
 type Drag =
-  | { kind: 'move'; mark: Mark; last: Point; before: string; moved: boolean }
+  | { kind: 'move'; mark: Mark; last: Point; before: string; from: string | null; moved: boolean }
   | { kind: 'draw'; start: Point };
 
 type Shape = Mark | ({ type: 'crop' } & Rect);
+
+// The drawing tool chosen last, so an image without marks opens ready to mark, the way the last one was marked.
+let lastDrawingTool: ToolId = 'highlight';
+
+type UnsavedChoice = 'save' | 'discard';
+
+// Asks before the editor closes with unsaved changes. Escape, a click beside it or Keep editing returns to the editor.
+class UnsavedModal extends Modal {
+  private answer: UnsavedChoice | null = null;
+
+  constructor(app: App, private readonly t: Strings, private readonly name: string,
+    private readonly done: (choice: UnsavedChoice | null) => void) {
+    super(app);
+  }
+
+  override onOpen(): void {
+    const { t } = this;
+    this.titleEl.setText(t.unsavedTitle);
+    this.contentEl.createEl('p', { text: t.unsavedBody(this.name) });
+    let save: HTMLButtonElement | undefined;
+    new Setting(this.contentEl)
+      .addButton((button) => button.setButtonText(t.unsavedDiscard).setDestructive().onClick(() => this.finish('discard')))
+      .addButton((button) => button.setButtonText(t.unsavedKeep).onClick(() => this.finish(null)))
+      .addButton((button) => {
+        save = button.setButtonText(t.save).setCta().onClick(() => this.finish('save')).buttonEl;
+      });
+    // Enter saves: Obsidian would otherwise focus the first button, which discards.
+    window.setTimeout(() => save?.focus(), 0);
+  }
+
+  private finish(choice: UnsavedChoice | null): void {
+    this.answer = choice;
+    this.close();
+  }
+
+  override onClose(): void {
+    this.contentEl.empty();
+    this.done(this.answer);
+  }
+}
 
 export class ScreenshotEditor extends Modal {
   private readonly t: Strings = strings();
@@ -51,10 +95,12 @@ export class ScreenshotEditor extends Modal {
   private shot: Shot | null = null;
   private state: Annotations | null = null;
   private initial = '';
+  /** The pixelation areas already burned into the Original: moving or deleting one leaves the area coarse. */
+  private burned = new Set<string>();
   private opened = false;
   private closing = false;
   private saving = false;
-  private discardArmed = false;
+  private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
   private ctx: CanvasRenderingContext2D | null = null;
   private toolButtons = new Map<ToolId, HTMLButtonElement>();
@@ -62,6 +108,7 @@ export class ScreenshotEditor extends Modal {
   private stage!: HTMLDivElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
+  private unsavedBadge!: HTMLSpanElement;
   private undoButton!: HTMLButtonElement;
   private saveButton!: HTMLButtonElement;
 
@@ -74,17 +121,25 @@ export class ScreenshotEditor extends Modal {
     this.opened = true;
     this.modalEl.addClass('editable-screenshots-modal');
     this.titleEl.setText(t.editorTitle(this.file.name));
+    this.unsavedBadge = this.titleEl.createSpan({ cls: 'editable-screenshots-unsaved', text: t.unsavedBadge });
     const { contentEl } = this;
-    const toolbar = contentEl.createDiv({ cls: 'editable-screenshots-toolbar', attr: { role: 'toolbar', 'aria-label': t.tools } });
-    const button = (parent: HTMLElement, label: string, { icon, keys, cls = '' }: { icon?: string; keys?: string | null; cls?: string }) => {
+    // The tools and Undo, which work on the image, on the left; Cancel and Save, which end the editing, on the right.
+    // Shortcuts are in the tooltips, so the labels stay short.
+    const toolbar = contentEl.createDiv({ cls: 'editable-screenshots-toolbar' });
+    const button = (parent: HTMLElement, label: string,
+      { icon, keys, ariaKeys, cls = '' }: { icon?: string; keys?: string | null; ariaKeys?: string | null; cls?: string }) => {
       const element = parent.createEl('button', { cls: `editable-screenshots-button ${cls}`.trim(), attr: { type: 'button' } });
       if (icon) setIcon(element.createSpan({ cls: 'editable-screenshots-icon', attr: { 'aria-hidden': 'true' } }), icon);
       element.createSpan({ text: label });
-      if (keys) element.createEl('kbd', { cls: 'editable-screenshots-key', text: keys });
+      if (keys) setTooltip(element, `${label} (${keys})`, { placement: 'bottom' });
+      if (ariaKeys) element.setAttribute('aria-keyshortcuts', ariaKeys);
       return element;
     };
+    const toolGroup = toolbar.createDiv({ cls: 'editable-screenshots-tools', attr: { role: 'toolbar', 'aria-label': t.tools } });
     for (const tool of tools) {
-      const element = button(toolbar, tool.label(t), { icon: tool.icon, keys: toolKeys(t, tool) });
+      const element = button(toolGroup, tool.label(t), {
+        icon: tool.icon, keys: toolKeys(t, tool), ariaKeys: toolAriaKeys(tool), cls: 'editable-screenshots-tool',
+      });
       element.setAttribute('aria-pressed', 'false');
       element.addEventListener('click', () => {
         this.setTool(tool.id);
@@ -93,11 +148,11 @@ export class ScreenshotEditor extends Modal {
       this.toolButtons.set(tool.id, element);
       if (tool.id === 'step') this.setUpStepButton(element);
     }
+    this.undoButton = button(toolbar, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode), ariaKeys: ariaShortcut(undoCode) });
     const actions = toolbar.createDiv({ cls: 'editable-screenshots-actions' });
-    this.undoButton = button(actions, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode) });
     this.undoButton.addEventListener('click', () => this.undo());
-    button(actions, t.cancel, {}).addEventListener('click', () => this.dismiss());
-    this.saveButton = button(actions, t.save, { keys: shortcutLabel(t, saveCode), cls: 'mod-cta' });
+    button(actions, t.cancel, {}).addEventListener('click', () => this.close());
+    this.saveButton = button(actions, t.save, { keys: shortcutLabel(t, saveCode), ariaKeys: ariaShortcut(saveCode), cls: 'mod-cta' });
     this.saveButton.addEventListener('click', () => void this.save());
 
     this.stage = contentEl.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
@@ -132,8 +187,9 @@ export class ScreenshotEditor extends Modal {
     this.shot = shot;
     this.state = shot.state;
     this.initial = JSON.stringify(this.state);
+    this.burned = new Set(shot.burnedAreas ? shot.burnedAreas.split(';') : []);
     this.ctx = this.canvas.getContext('2d');
-    this.setTool('select');
+    this.setTool(this.state.marks.length ? 'select' : lastDrawingTool);
     this.updateControls();
     this.stage.focus();
   }
@@ -156,6 +212,7 @@ export class ScreenshotEditor extends Modal {
 
   private setTool(id: ToolId): void {
     this.tool = id;
+    if (id !== 'select' && id !== 'crop') lastDrawingTool = id;
     this.draft = null;
     this.cropDraft = null;
     if (id !== 'select' && id !== 'step') this.selected = null;
@@ -169,13 +226,15 @@ export class ScreenshotEditor extends Modal {
     if (!this.state) return;
     const { t } = this;
     const tool = tools.find(({ id }) => id === this.tool)!;
-    const hint = tool.id === 'step' ? t.toolStepHint(stepNumbers(this.state.marks).size + 1) : tool.hint(t);
+    let hint = tool.id === 'step' ? t.toolStepHint(stepNumbers(this.state.marks).size + 1) : tool.hint(t);
+    if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
     this.status.setText(`${tool.label(t)}: ${hint}`);
   }
 
   private updateControls(): void {
     this.undoButton.disabled = !this.history.length;
     this.saveButton.disabled = !this.state || this.saving;
+    this.unsavedBadge.toggle(this.isDirty());
   }
 
   private point(event: MouseEvent): Point {
@@ -193,7 +252,6 @@ export class ScreenshotEditor extends Modal {
   }
 
   private changed(): void {
-    this.discardArmed = false;
     this.updateControls();
     this.showHint();
     this.render();
@@ -211,10 +269,17 @@ export class ScreenshotEditor extends Modal {
   private deleteSelected(): void {
     const mark = this.selected;
     if (!mark || !this.state) return;
+    const area = mark.type === 'pixelate' ? pixelationArea(mark) : null;
     this.commit(() => {
       this.state!.marks.splice(this.state!.marks.indexOf(mark), 1);
       this.selected = null;
     });
+    this.noteBurnedArea(area);
+  }
+
+  // Moving or deleting a pixelation that is burned into the Original cannot bring back the clear pixels it covered.
+  private noteBurnedArea(area: string | null): void {
+    if (area && this.burned.has(area)) this.status.setText(this.t.burnedAreaStays);
   }
 
   private onKey = (event: KeyboardEvent): void => {
@@ -253,7 +318,8 @@ export class ScreenshotEditor extends Modal {
       const hit = hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), point, this.unit());
       if (hit && (this.tool === 'select' || hit.type === 'step')) {
         this.selected = hit;
-        this.drag = { kind: 'move', mark: hit, last: point, before: JSON.stringify(this.state), moved: false };
+        const from = hit.type === 'pixelate' ? pixelationArea(hit) : null;
+        this.drag = { kind: 'move', mark: hit, last: point, before: JSON.stringify(this.state), from, moved: false };
       } else if (this.tool === 'select') {
         this.selected = null;
       } else {
@@ -294,6 +360,7 @@ export class ScreenshotEditor extends Modal {
         roundMark(drag.mark);
         this.history.push(drag.before);
         this.changed();
+        if (drag.mark.type === 'pixelate' && pixelationArea(drag.mark) !== drag.from) this.noteBurnedArea(drag.from);
       }
       return;
     }
@@ -478,26 +545,36 @@ export class ScreenshotEditor extends Modal {
     }
   }
 
-  // Escape and a click beside the dialog land here: first leave the tool, then ask before discarding.
+  // Obsidian calls this for Escape instead of close(): Escape first ends a drag, then leaves the tool, and only then
+  // closes. The ✕, a click beside the dialog and Cancel go straight to close().
+  onEscapeKey(event: KeyboardEvent): void {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    if (this.state && this.drag) this.onPointerCancel();
+    else if (this.state && this.tool !== 'select') this.setTool('select');
+    else this.close();
+  }
+
+  // Every way out of the editor except Save lands here, and asks before discarding unsaved changes.
   override close(): void {
     if (this.closing || !this.state) {
       super.close();
       return;
     }
-    if (this.drag) {
-      this.onPointerCancel();
+    if (this.saving || this.unsavedPrompt) return;
+    if (this.drag) this.onPointerCancel();
+    if (!this.isDirty()) {
+      super.close();
       return;
     }
-    if (this.tool !== 'select') {
-      this.setTool('select');
-      return;
-    }
-    if (this.isDirty() && !this.discardArmed) {
-      this.discardArmed = true;
-      this.status.setText(this.t.unsaved(shortcutLabel(this.t, saveCode)));
-      return;
-    }
-    super.close();
+    this.unsavedPrompt = new UnsavedModal(this.app, this.t, this.file.name, (choice) => {
+      this.unsavedPrompt = null;
+      if (!this.opened) return;
+      if (choice === 'save') void this.save();
+      else if (choice === 'discard') this.dismiss();
+      else this.stage.focus();
+    });
+    this.unsavedPrompt.open();
   }
 
   dismiss(): void {
@@ -507,6 +584,7 @@ export class ScreenshotEditor extends Modal {
 
   override onClose(): void {
     this.opened = false;
+    this.unsavedPrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
     this.shot?.image.close();
     this.contentEl.empty();

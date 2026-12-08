@@ -239,6 +239,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         Object.assign(this.settings, { stepSize: size, stepColour: fill, stepInkColour: ink });
         await this.saveSettings();
       },
+      pixelation: () => this.settings.pixelation,
       onClosed: () => { this.editor = null; },
     });
     this.editor.open();

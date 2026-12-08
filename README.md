@@ -4,6 +4,14 @@ Mark up screenshots in Obsidian with **step markers**, **highlights**, **arrows*
 
 The note embeds an ordinary image with the marks drawn in, so it looks the same on GitHub, in exports and on devices without the plugin.
 
+![Clicking the pen on an embedded screenshot, deleting step marker 1 so the others renumber, moving a highlight, deleting an arrow and saving: the embed in the note updates at once](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/demo.gif)
+
+## Install
+
+In Obsidian, open **Settings → Community plugins → Browse**, search for **Editable Screenshots**, then install and enable it. It is also listed in the [community plugin directory](https://community.obsidian.md/plugins/editable-screenshots).
+
+Requires Obsidian 1.13 or later, on desktop.
+
 ## How it works
 
 When you save an edited screenshot for the first time, the plugin keeps two files in a folder beside the image:
@@ -44,12 +52,14 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 
 Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next; the dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
 
+While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
+
 PNG, JPEG and WebP images are supported.
 
 ## Settings
 
 - **Folder for Originals**: the name of the folder created beside each edited image. The default is `_originals`. A name starting with a dot, such as `.original`, hides the folder in Obsidian, but **Obsidian Sync doesn't sync hidden folders**, so the marks wouldn't be editable on your other devices. When you change the name, the plugin offers to move the Originals you already have.
-- **Pixelation**: **Secure** burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, but the area it covered stays coarse. **Reversible** keeps the clear pixels in the Original, so a pixelation can be removed without a trace. New installations start with Secure; installations that already had Originals before 0.4 keep Reversible. Switching to Secure offers to burn in the pixelation of existing Originals, which can't be undone.
+- **Pixelation**: **Secure** burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, but the area it covered stays coarse. **Reversible** keeps the clear pixels in the Original, so a pixelation can be removed without a trace. New installations start with Secure; installations that already had Originals before 0.4 keep Reversible. Switching to Secure offers to burn in the pixelation of existing Originals, which can't be undone. The editor's Pixelate hint says which mode is on, and the status line says so when moving or deleting a burned-in pixelation leaves its area coarse.
 - **Show edit button on hover**: a pen appears on an embedded screenshot under the pointer and opens the editor. On by default. Screenshots smaller than 48 px on a side don't get one.
 - **Open editor after pasting an image**: pasting a single image into a note saves it as an attachment and opens the editor. Off by default.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
@@ -60,7 +70,6 @@ The interface follows Obsidian's language: German or English.
 
 ## Limits
 
-- Desktop only.
 - A rename outside Obsidian is only recognised when the image's bytes are unchanged. A tool that re-encodes the image breaks the match, and the image counts as changed in another program.
 - Screenshots saved before 0.4 have no fingerprint yet. Until they are saved again, they can't be found after an outside rename, and changes made to them in another program aren't detected.
 - An image edited before it had an Original, for example one marked up in another tool, becomes its own Original the first time you open it. Its old marks can't be moved.

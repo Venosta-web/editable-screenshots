@@ -143,9 +143,14 @@ export function pixelations(state: Annotations): PixelateMark[] {
   return state.marks.filter((mark): mark is PixelateMark => mark.type === 'pixelate');
 }
 
+// The area one pixelation hides, as a comparable value.
+export function pixelationArea(mark: PixelateMark): string {
+  return `${mark.x},${mark.y},${mark.w},${mark.h}`;
+}
+
 // The areas the pixelation of these marks hides, as one comparable value whatever the order of the marks.
 export function pixelationKey(state: Annotations): string {
-  return pixelations(state).map((mark) => `${mark.x},${mark.y},${mark.w},${mark.h}`).sort().join(';');
+  return pixelations(state).map(pixelationArea).sort().join(';');
 }
 
 // A mark outside the crop is kept but not drawn, so widening the crop brings it back.
