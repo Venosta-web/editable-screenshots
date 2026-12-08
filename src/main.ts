@@ -3,6 +3,7 @@ import {
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { ScreenshotEditor, type Shot } from './editor';
+import { refreshImages } from './embeds';
 import {
   baseName, isInOriginalsFolder, originalPaths, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName,
   screenshotBaseName, screenshotTypes,
@@ -21,6 +22,7 @@ interface EditContext {
 export default class EditableScreenshots extends Plugin implements SettingsHost {
   override settings!: Settings;
   private editor: ScreenshotEditor | null = null;
+  // One per open window, popouts included: its keys are every window the plugin watches.
   private readonly editButtons = new Map<Document, EditButton>();
   // While Originals move to a new folder, the vault events those moves cause are not ours to follow.
   private movingOriginals = false;
@@ -57,6 +59,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (!this.movingOriginals && this.isScreenshot(file) && !isInOriginalsFolder(oldPath, this.settings.originalsFolder)) {
         void this.moveOriginal(oldPath, file.path);
       }
+    }));
+    // Obsidian does not redraw an embedded image when its file changes, so a saved Screenshot would keep
+    // its old pixels in every open note. The event comes after the file's mtime is updated.
+    this.registerEvent(this.app.vault.on('modify', (file) => {
+      if (this.isScreenshot(file)) refreshImages(this.editButtons.keys(), this.app.vault.getResourcePath(file));
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
       if (!this.movingOriginals && this.isScreenshot(file)) void this.removeOriginal(file.path);
