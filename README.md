@@ -90,7 +90,13 @@ npm run dev       # rebuild on change
 
 Copy `main.js`, `manifest.json` and `styles.css` to `<vault>/.obsidian/plugins/editable-screenshots/` to try it.
 
-To release, run `npm version <x.y.z>` and push the tag. The release workflow builds the plugin and attaches the three files to a draft GitHub release.
+## Releasing
+
+1. On a branch, run `npm version <x.y.z> --no-git-tag-version`. It updates `package.json`, `manifest.json` and `versions.json`. Commit, open a PR, merge it.
+2. Tag the merge commit on `main` and push the tag: `git tag <x.y.z> && git push origin <x.y.z>` (no `v` prefix: Obsidian looks the release up by the bare version).
+3. The release workflow builds the plugin and publishes the GitHub release with `main.js`, `manifest.json` and `styles.css` attached and generated notes. Edit highlights into the notes afterwards if you like.
+
+Never create the release by hand in GitHub's "Draft a new release" form: that makes a second release for the tag without the files, and Obsidian reports the files as missing.
 
 ## License
 
