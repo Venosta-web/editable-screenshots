@@ -39,3 +39,8 @@ language of Obsidian's interface. The README discloses the download.
 - No vault content leaves the device. The only network use is downloading Language data from this repository's
   releases, so it complies with the team vault's plugin policy.
 - Each release must carry the Language data files and their hashes. A release without them breaks first use.
+  `language-data.mjs` writes the hashes into `src/ocr/languageFiles.ts` and stages the files for the release
+  workflow, and a test checks the hashes against the installed `@tesseract.js-data` packages.
+- Tesseract.js 7.0.0 starts the engine with the data, instead of the code, of a language passed as `{ code, data }`.
+  The plugin fixes that one spot in the bundled worker script. A test fails if the script no longer contains it,
+  so an upgrade can't silently break recognition.

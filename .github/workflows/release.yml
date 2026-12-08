@@ -31,6 +31,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # The plugin downloads Language data from its own release and checks it against the hashes in
+      # src/ocr/languageFiles.ts, which `npm test` has just compared with these files (ADR 0006).
+      - run: node language-data.mjs stage language-data
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
@@ -38,10 +41,11 @@ jobs:
             main.js
             manifest.json
             styles.css
+            language-data/*.traineddata.gz
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag main.js manifest.json styles.css
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag main.js manifest.json styles.css language-data/*.traineddata.gz
       - name: Check the published release
         env:
           GH_TOKEN: ${{ github.token }}

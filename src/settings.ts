@@ -1,9 +1,11 @@
 import {
-  App, Modal, Notice, PluginSettingTab, Setting, type ColorComponent, type Plugin, type SettingDefinition,
-  type SettingDefinitionItem,
+  App, FuzzySuggestModal, Modal, Notice, PluginSettingTab, Setting, TFolder, getLanguage, type ColorComponent, type Plugin,
+  type SettingDefinition, type SettingDefinitionItem,
 } from 'obsidian';
 import { validFolderName } from './files';
 import { strings, type Strings } from './i18n';
+import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
+import { tidyFolders, wholeVault } from './ocr/scope';
 import { altLabel, deleteKeys, menuKeys, redoCode, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
 import { defaultStepStyle, isColour, isStepSize, stepSizes, type StepSize, type StepStyle } from './stepStyle';
 
@@ -22,6 +24,12 @@ export interface Settings {
   stepInkColour: string;
   /** Whether pixelation is burned into the Original as well. */
   pixelation: Pixelation;
+  /** Image text recognition (ADR 0005): off until the user turns it on. */
+  imageText: boolean;
+  /** Notes in these folders get Image text sections; `/` is the whole vault. */
+  indexedFolders: string[];
+  /** The language read besides English. */
+  imageTextLanguage: SecondLanguage;
 }
 
 export const defaultSettings: Settings = {
@@ -36,6 +44,9 @@ export const defaultSettings: Settings = {
   stepInkColour: defaultStepStyle.ink,
   // Only for new installs: an install that already has Originals keeps Reversible pixelation (ADR 0003).
   pixelation: 'secure',
+  imageText: false,
+  indexedFolders: [],
+  imageTextLanguage: 'auto',
 };
 
 const isPixelation = (value: unknown): value is Pixelation => value === 'secure' || value === 'reversible';
@@ -71,6 +82,11 @@ export function readSettings(data: unknown): Settings {
     stepColour: text('stepColour'),
     stepInkColour: text('stepInkColour'),
     pixelation: storedPixelation(data) ?? defaultSettings.pixelation,
+    imageText: typeof stored.imageText === 'boolean' ? stored.imageText : defaultSettings.imageText,
+    indexedFolders: Array.isArray(stored.indexedFolders)
+      ? tidyFolders(stored.indexedFolders.filter((folder): folder is string => typeof folder === 'string'))
+      : [],
+    imageTextLanguage: isSecondLanguage(stored.imageTextLanguage) ? stored.imageTextLanguage : defaultSettings.imageTextLanguage,
   };
 }
 
@@ -82,6 +98,32 @@ export interface SettingsHost extends Plugin {
   /** Originals whose pixelation is not burned in yet. */
   findClearOriginals(): Promise<string[]>;
   burnInOriginals(marksPaths: string[]): Promise<void>;
+  /** Whether this device is an Indexing device. Kept per device, not in the synced settings. */
+  indexingHere(): boolean;
+  setIndexingHere(on: boolean): void;
+  indexImages(): Promise<void>;
+  removeImageText(): Promise<void>;
+  importLanguageData(): void;
+}
+
+// Picks a folder of the vault, or the whole vault, to index.
+class FolderModal extends FuzzySuggestModal<TFolder> {
+  constructor(app: App, private readonly t: Strings, private readonly chosen: (folder: string) => void) {
+    super(app);
+    this.setPlaceholder(t.chooseFolder);
+  }
+
+  override getItems(): TFolder[] {
+    return this.app.vault.getAllFolders(true);
+  }
+
+  override getItemText(folder: TFolder): string {
+    return folder.isRoot() ? this.t.wholeVault : folder.path;
+  }
+
+  override onChooseItem(folder: TFolder): void {
+    this.chosen(folder.isRoot() ? wholeVault : folder.path);
+  }
 }
 
 // Offers to burn the pixelation of existing Originals in when Secure pixelation is turned on.
@@ -140,10 +182,11 @@ class MoveOriginalsModal extends Modal {
   }
 }
 
-type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted';
+type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted' | 'imageText';
 type ColourKey = 'markColour' | 'stepColour' | 'stepInkColour';
 
-const isToggleKey = (key: string): key is ToggleKey => key === 'editButton' || key === 'openOnPaste' || key === 'renamePasted';
+const isToggleKey = (key: string): key is ToggleKey => key === 'editButton' || key === 'openOnPaste' || key === 'renamePasted'
+  || key === 'imageText';
 
 // Declared rather than drawn (Obsidian 1.13+), so every row shows up in Obsidian's settings search.
 export class SettingsTab extends PluginSettingTab {
@@ -171,6 +214,7 @@ export class SettingsTab extends PluginSettingTab {
         heading: t.settingsNotes,
         items: [{ name: t.settingEditButton, desc: t.settingEditButtonDesc, control: { type: 'toggle', key: 'editButton' } }],
       },
+      { type: 'group', heading: t.settingsImageText, items: this.imageTextSettings(t) },
       {
         type: 'group',
         heading: t.settingsPaste,
@@ -204,6 +248,8 @@ export class SettingsTab extends PluginSettingTab {
   override getControlValue(key: string): unknown {
     if (key === 'pixelation') return this.plugin.settings.pixelation;
     if (key === 'stepSize') return this.plugin.settings.stepSize;
+    if (key === 'imageTextLanguage') return this.plugin.settings.imageTextLanguage;
+    if (key === 'indexHere') return this.plugin.indexingHere();
     return isToggleKey(key) ? this.plugin.settings[key] : undefined;
   }
 
@@ -216,6 +262,16 @@ export class SettingsTab extends PluginSettingTab {
       if (!isStepSize(value)) return;
       this.plugin.settings.stepSize = value;
       await this.plugin.saveSettings();
+      return;
+    }
+    if (key === 'imageTextLanguage') {
+      if (!isSecondLanguage(value)) return;
+      this.plugin.settings.imageTextLanguage = value;
+      await this.plugin.saveSettings();
+      return;
+    }
+    if (key === 'indexHere') {
+      if (typeof value === 'boolean') this.plugin.setIndexingHere(value);
       return;
     }
     if (!isToggleKey(key) || typeof value !== 'boolean') return;
@@ -263,6 +319,76 @@ export class SettingsTab extends PluginSettingTab {
             await plugin.saveSettings();
             picker?.setValue(defaultSettings[key]);
           }));
+      },
+    };
+  }
+
+  private imageTextSettings(t: Strings): SettingDefinition[] {
+    const auto = languageForInterface(getLanguage());
+    const languages: Record<string, string> = {
+      auto: t.languageAuto(auto && auto !== 'eng' ? ocrLanguages.find(({ code }) => code === auto)?.name ?? null : null),
+      none: t.languageNone,
+    };
+    for (const { code, name } of ocrLanguages) if (code !== 'eng') languages[code] = name;
+    return [
+      { name: t.settingImageText, desc: t.settingImageTextDesc, control: { type: 'toggle', key: 'imageText' } },
+      this.foldersSetting(t),
+      {
+        name: t.settingImageTextLanguage,
+        desc: t.settingImageTextLanguageDesc,
+        control: { type: 'dropdown', key: 'imageTextLanguage', options: languages },
+      },
+      { name: t.settingIndexHere, desc: t.settingIndexHereDesc, control: { type: 'toggle', key: 'indexHere' } },
+      {
+        name: t.settingImageTextActions,
+        desc: t.settingImageTextActionsDesc,
+        render: (setting) => {
+          setting.setName(t.settingImageTextActions).setDesc(t.settingImageTextActionsDesc)
+            .addButton((button) => button.setButtonText(t.indexImages).setCta().onClick(() => void this.plugin.indexImages()))
+            .addButton((button) => button.setButtonText(t.removeImageText).onClick(() => void this.plugin.removeImageText()));
+        },
+      },
+      {
+        name: t.settingLanguageData,
+        desc: t.settingLanguageDataDesc,
+        render: (setting) => {
+          setting.setName(t.settingLanguageData).setDesc(t.settingLanguageDataDesc)
+            .addButton((button) => button.setButtonText(t.importLanguageData).onClick(() => this.plugin.importLanguageData()));
+        },
+      },
+    ];
+  }
+
+  // The Indexed folders, each with a remove button, and a button that adds one.
+  private foldersSetting(t: Strings): SettingDefinition {
+    const { plugin } = this;
+    return {
+      name: t.settingIndexedFolders,
+      desc: t.settingIndexedFoldersDesc,
+      render: (setting) => {
+        const list = setting.descEl.createDiv({ cls: 'editable-screenshots-folders' });
+        const draw = () => {
+          list.empty();
+          const folders = plugin.settings.indexedFolders;
+          if (!folders.length) list.createDiv({ cls: 'editable-screenshots-folders-none', text: t.settingIndexedFoldersNone });
+          for (const folder of folders) {
+            new Setting(list).setName(folder === wholeVault ? t.wholeVault : folder)
+              .addExtraButton((button) => button.setIcon('x').setTooltip(t.removeFolder).onClick(async () => {
+                plugin.settings.indexedFolders = folders.filter((other) => other !== folder);
+                await plugin.saveSettings();
+                draw();
+              }));
+          }
+        };
+        setting.setName(t.settingIndexedFolders).setDesc(t.settingIndexedFoldersDesc);
+        setting.descEl.appendChild(list);
+        draw();
+        setting.addButton((button) => button.setButtonText(t.addFolder).onClick(() => {
+          new FolderModal(this.app, t, (folder) => {
+            plugin.settings.indexedFolders = tidyFolders([...plugin.settings.indexedFolders, folder]);
+            void plugin.saveSettings().then(draw);
+          }).open();
+        }));
       },
     };
   }

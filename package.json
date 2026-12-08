@@ -13,6 +13,18 @@
   },
   "license": "MIT",
   "devDependencies": {
+    "@tesseract.js-data/ces": "1.0.0",
+    "@tesseract.js-data/dan": "1.0.0",
+    "@tesseract.js-data/deu": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/fra": "1.0.0",
+    "@tesseract.js-data/ita": "1.0.0",
+    "@tesseract.js-data/nld": "1.0.0",
+    "@tesseract.js-data/pol": "1.0.0",
+    "@tesseract.js-data/por": "1.0.0",
+    "@tesseract.js-data/rus": "1.0.0",
+    "@tesseract.js-data/spa": "1.0.0",
+    "@tesseract.js-data/swe": "1.0.0",
     "@types/node": "^22.0.0",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
@@ -22,5 +34,8 @@
     "typescript": "~5.9.0",
     "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "tesseract.js": "7.0.0"
   }
 }

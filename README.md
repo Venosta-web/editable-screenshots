@@ -61,6 +61,34 @@ While the editor holds changes that aren't saved, **Unsaved changes** shows besi
 
 PNG, JPEG and WebP images are supported.
 
+## Text in screenshots
+
+Obsidian's search can't read the text inside an image. With **Recognize text in screenshots** turned on, the plugin reads the text in screenshots embedded in notes in the folders you choose, and writes it into a collapsed **Image text** section beneath each embed:
+
+```markdown
+![[QNAP – Speicherpool erstellen.webp]]
+
+> [!image-text]- Image text
+> <!-- fingerprint: 3f9a…c21e languages: eng+deu -->
+> Speicherpool erstellen
+```
+
+Searching for an error message or a dialog title then finds the note that shows the screenshot. The text is part of the note, so it syncs, shows up in Git and is found by other search tools too. It is off by default.
+
+1. Turn on **Recognize text in screenshots** and add your **Indexed folders**. A folder counts for the notes in it, wherever their images are stored.
+2. Run **Index embedded images** from the settings or the command palette. It says how many notes it will change before it writes anything, and shows its progress in the status bar. **Stop indexing** stops it.
+3. From then on, a note's image text follows along: saving a screenshot in the editor, a change by another program and a new embed (for example a pasted screenshot) update the sections of the notes concerned. Ordinary typing changes nothing. When a screenshot hasn't changed, its text isn't read again, so devices that sync the same vault don't overwrite each other.
+
+The text comes from the screenshot as the note shows it, with its marks and crop, never from its Original, so text you pixelated stays hidden. A screenshot embedded twice in one note gets one section, beneath its first embed. Removing an embed removes its section. **Remove image text from all notes** takes every section out again. The plugin rewrites these sections whenever it needs to, so don't edit them by hand.
+
+Recognition reads English, plus a **Second language** (by default the language of Obsidian's interface): German, French, Spanish, Italian, Dutch, Portuguese, Polish, Czech, Danish, Swedish or Russian. Turn off **Index on this device** on a device that shouldn't read images. It still receives the text through sync.
+
+### Network use and privacy
+
+OCR runs on your device with [Tesseract](https://github.com/tesseract-ocr/tesseract) compiled to WebAssembly ([Tesseract.js](https://github.com/naptha/tesseract.js)), which is part of the plugin. Neither images nor notes leave your device.
+
+The first time the plugin reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the plugin's own [GitHub releases](https://github.com/Venosta-web/editable-screenshots/releases), checks it against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. On a device without internet access, download the `.traineddata.gz` files from the release of your installed version and use **Import language data file**.
+
 ## Settings
 
 - **Folder for Originals**: the name of the folder created beside each edited image. The default is `_originals`. A name starting with a dot, such as `.original`, hides the folder in Obsidian, but **Obsidian Sync doesn't sync hidden folders**, so the marks wouldn't be editable on your other devices. When you change the name, the plugin offers to move the Originals you already have.
@@ -70,6 +98,7 @@ PNG, JPEG and WebP images are supported.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
 - **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
 - **Highlights and arrows**: their colour.
+- **Text in screenshots**: whether to recognize text, the **Indexed folders**, the **Second language**, and whether this device indexes. See [Text in screenshots](#text-in-screenshots).
 
 The interface follows Obsidian's language: German or English.
 
@@ -103,3 +132,5 @@ Never create the release by hand in GitHub's "Draft a new release" form: that ma
 ## License
 
 MIT
+
+Text recognition bundles [Tesseract.js](https://github.com/naptha/tesseract.js) and [Tesseract.js-core](https://github.com/naptha/tesseract.js-core) (Apache License 2.0), and its releases attach language data from [tessdata](https://github.com/tesseract-ocr/tessdata_best) (Apache License 2.0).

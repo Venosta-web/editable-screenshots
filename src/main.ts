@@ -14,6 +14,8 @@ import { strings, type Strings } from './i18n';
 import {
   emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, serializeAnnotations, type Annotations,
 } from './marks';
+import { ImageTextIndexer } from './ocr/indexer';
+import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
 import { burnPixelation, renderShot, themeFont, type MarkStyle } from './render';
 import { SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type Settings, type SettingsHost } from './settings';
 
@@ -22,6 +24,8 @@ import { SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type S
 const deleteGrace = 5000;
 // How old the index of Fingerprints may get before a miss rebuilds it.
 const indexMaxAge = 10_000;
+// Per device, not in the synced settings: whether this device is an Indexing device.
+const indexingHereKey = 'editable-screenshots-indexing-here';
 
 type OutsideEditChoice = 'keep' | 'restore';
 
@@ -89,12 +93,35 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private readonly pastedFiles = new Set<string>();
   // Marks JSON by Fingerprint, for finding the Original of a renamed Screenshot or a Screenshot copy.
   private originalIndex: { built: number; entries: Map<string, string> } | null = null;
+  private imageText!: ImageTextIndexer;
+  private indexingRun: Promise<void> | null = null;
 
   override async onload(): Promise<void> {
     const data: unknown = await this.loadData();
     this.settings = readSettings(data);
     this.addSettingTab(new SettingsTab(this.app, this));
     const t = strings();
+    this.imageText = new ImageTextIndexer({
+      app: this.app,
+      indexing: () => this.settings.imageText && this.indexingHere(),
+      indexedFolders: () => this.settings.indexedFolders,
+      secondLanguage: () => this.settings.imageTextLanguage,
+      isScreenshot: (file): file is TFile => this.isScreenshot(file instanceof TFile ? file : null),
+      mimeType: (file) => this.mimeType(file),
+    }, this.manifest.version);
+    this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
+    this.addCommand({
+      id: 'stop-indexing',
+      name: t.stopIndexing,
+      checkCallback: (checking) => {
+        if (!this.indexingRun) return false;
+        if (!checking) this.imageText.cancel();
+        return true;
+      },
+    });
+    this.addCommand({ id: 'remove-image-text', name: t.removeImageText, callback: () => void this.removeImageText() });
+    this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => this.importLanguageData() });
+    this.registerEvent(this.app.metadataCache.on('changed', (file, _data, cache) => this.imageText.noteChanged(file, cache)));
 
     this.addCommand({
       id: 'edit-screenshot',
@@ -120,6 +147,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.editButtons.delete(win.doc);
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+      if (file instanceof TFile) this.imageText.noteRenamed(file, oldPath);
       if (!this.movingOriginals && this.isScreenshot(file) && !isInOriginalsFolder(oldPath, this.settings.originalsFolder)) {
         void this.moveOriginal(oldPath, file.path);
       }
@@ -127,7 +155,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     // Obsidian does not redraw an embedded image when its file changes, so a saved Screenshot would keep
     // its old pixels in every open note. The event comes after the file's mtime is updated.
     this.registerEvent(this.app.vault.on('modify', (file) => {
-      if (this.isScreenshot(file)) refreshImages(this.editButtons.keys(), this.app.vault.getResourcePath(file));
+      if (!this.isScreenshot(file)) return;
+      refreshImages(this.editButtons.keys(), this.app.vault.getResourcePath(file));
+      // Saved in the editor, changed outside it, or arrived through sync: its text may have changed too.
+      this.imageText.screenshotChanged(file);
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
       if (!this.movingOriginals && this.isScreenshot(file)) void this.holdOriginal(file.path);
@@ -140,8 +171,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         for (const [path, time] of this.recentCreates) if (now - time > deleteGrace) this.recentCreates.delete(path);
         this.recentCreates.set(file.path, now);
         if (this.heldOriginals.size) void this.claimHeldOriginal(file);
+        this.imageText.screenshotChanged(file);
       }));
       if (storedPixelation(data) === null) void this.choosePixelation();
+      this.imageText.learnEmbeds();
     });
   }
 
@@ -154,6 +187,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   override onunload(): void {
     this.editor?.dismiss();
+    void this.imageText.destroy();
     // A held Original stays where it is; pairing by Fingerprint still finds it later.
     for (const held of this.heldOriginals.values()) window.clearTimeout(held.timer);
     this.heldOriginals.clear();
@@ -179,6 +213,71 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  // Stored as text: Obsidian drops a stored `false` and would read it back as unset.
+  indexingHere(): boolean {
+    return this.app.loadLocalStorage(indexingHereKey) !== 'off';
+  }
+
+  setIndexingHere(on: boolean): void {
+    this.app.saveLocalStorage(indexingHereKey, on ? 'on' : 'off');
+  }
+
+  // The Index command (ADR 0005): says how many notes change before it writes, then reads them one by one.
+  async indexImages(): Promise<void> {
+    const t = strings();
+    if (this.indexingRun) {
+      new Notice(t.alreadyIndexing);
+      return;
+    }
+    if (!this.settings.imageText) return void new Notice(t.imageTextOff);
+    if (!this.settings.indexedFolders.length) return void new Notice(t.noIndexedFolders);
+    if (!this.indexingHere()) return void new Notice(t.indexingElsewhere);
+    const notes = await this.imageText.notesToUpdate();
+    if (!notes.length) return void new Notice(t.nothingToIndex);
+    if (!(await confirm(this.app, t, t.indexTitle, t.indexBody(notes.length), t.indexConfirm))) return;
+    const status = this.addStatusBarItem();
+    this.indexingRun = (async () => {
+      const missing = !(await this.imageText.hasLanguages());
+      const downloading = missing ? new Notice(t.languageDownloading, 0) : null;
+      try {
+        await this.imageText.prepareLanguages();
+        downloading?.hide();
+        const { changed, failed } = await this.imageText.update(notes, ({ done, total }) => {
+          status.setText(t.indexing(Math.min(done + 1, total), total));
+        });
+        new Notice(this.imageText.wasCancelled ? t.indexStopped : t.indexDone(changed));
+        if (failed) new Notice(t.indexFailed(failed));
+      } catch (error) {
+        downloading?.hide();
+        const message = languageErrorMessage(t, error);
+        if (!message) console.error('Editable Screenshots: indexing failed', error);
+        new Notice(message ?? t.indexFailed(notes.length));
+      } finally {
+        status.remove();
+        this.indexingRun = null;
+      }
+    })();
+    await this.indexingRun;
+  }
+
+  async removeImageText(): Promise<void> {
+    const t = strings();
+    const notes = await this.imageText.notesWithImageText();
+    if (!notes.length) return void new Notice(t.nothingToRemove);
+    if (!(await confirm(this.app, t, t.removeTitle, t.removeBody(notes.length), t.removeConfirm, true))) return;
+    new Notice(t.removeDone(await this.imageText.remove(notes)));
+  }
+
+  // For a device that can't download: the file from this version's GitHub release, picked by hand.
+  importLanguageData(): void {
+    const t = strings();
+    void pickFile('.gz').then(async (bytes) => {
+      if (!bytes) return;
+      const code = await this.imageText.languageStore.import(bytes);
+      new Notice(code ? t.importDone(languageName(code)) : t.importUnknown);
+    });
   }
 
   private style(): MarkStyle {
