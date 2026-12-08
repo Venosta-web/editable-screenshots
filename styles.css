@@ -82,6 +82,13 @@
   color: var(--text-normal);
 }
 
+/* The tray rules above clear Obsidian's box-shadow focus ring, so the tools draw it back, pressed or not. */
+.editable-screenshots-tools .editable-screenshots-tool:focus-visible {
+  box-shadow: 0 0 0 3px var(--background-modifier-border-focus);
+  /* Box shadows vanish in forced-colors mode; a transparent outline shows there instead. */
+  outline: 2px solid transparent;
+}
+
 .editable-screenshots-tool[aria-pressed="true"] .editable-screenshots-icon {
   color: var(--interactive-accent);
 }
