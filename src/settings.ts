@@ -4,7 +4,7 @@ import {
 } from 'obsidian';
 import { validFolderName } from './files';
 import { strings, type Strings } from './i18n';
-import { deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
+import { altLabel, deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
 
 export type Pixelation = 'secure' | 'reversible';
 
@@ -262,6 +262,10 @@ export class SettingsTab extends PluginSettingTab {
     rows.push(
       row(t.shortcutSelect, [t.keyEscape]),
       row(t.shortcutUndo, [shortcutLabel(t, undoCode)]),
+      row(t.shortcutCycle, [t.keyTab, `${t.keyShift}+${t.keyTab}`]),
+      row(t.shortcutMove, [t.keyArrows]),
+      row(t.shortcutResize, [`${altLabel(t)}+${t.keyArrows}`]),
+      row(t.shortcutPlace, [t.keySpace]),
       row(t.shortcutDelete, deleteKeys.map((key) => (key === 'Delete' ? t.keyDelete : t.keyBackspace))),
       row(t.shortcutSave, [shortcutLabel(t, saveCode), t.keyEnter]),
     );
