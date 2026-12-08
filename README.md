@@ -96,6 +96,8 @@ Copy `main.js`, `manifest.json` and `styles.css` to `<vault>/.obsidian/plugins/e
 2. Tag the merge commit on `main` and push the tag: `git tag <x.y.z> && git push origin <x.y.z>` (no `v` prefix: Obsidian looks the release up by the bare version).
 3. The release workflow builds the plugin and publishes the GitHub release with `main.js`, `manifest.json` and `styles.css` attached and generated notes. Edit highlights into the notes afterwards if you like.
 
+The release workflow refuses a tag that doesn't match the version in `manifest.json`, `package.json` and `versions.json`. Once it has published, it checks the result. The **Release check** workflow runs the same check (`scripts/check-release.sh`) daily and whenever a release is created, edited or deleted. It fails if the release for the `manifest.json` version is missing, duplicated, not Latest, or lacks its files. Run it locally with `scripts/check-release.sh Venosta-web/editable-screenshots`.
+
 Never create the release by hand in GitHub's "Draft a new release" form: that makes a second release for the tag without the files, and Obsidian reports the files as missing.
 
 ## License
