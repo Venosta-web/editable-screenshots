@@ -98,8 +98,8 @@
 /* The Edit button: fixed to the window over the top-right corner of the embedded screenshot under the pointer. */
 .editable-screenshots-edit-button {
   position: fixed;
-  top: calc(var(--editable-screenshots-top, 0px) + 6px);
-  right: calc(var(--editable-screenshots-right, 0px) + 6px);
+  top: var(--editable-screenshots-top, 0px);
+  right: var(--editable-screenshots-right, 0px);
   z-index: var(--layer-popover);
   width: 24px;
   height: 24px;
