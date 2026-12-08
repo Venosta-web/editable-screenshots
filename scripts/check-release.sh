@@ -52,8 +52,9 @@ if [ "$count" -eq 1 ]; then
 
   # Language data (ADR 0006): the plugin downloads <code>.traineddata.gz from the release of its own version and
   # rejects a file whose SHA-256 differs from the one pinned in src/ocr/languageFiles.ts at that version's tag.
+  # Versions before text recognition have no such file; gh prints the 404 body, so keep the output only on success.
   pins=$(gh api "repos/$repo/contents/src/ocr/languageFiles.ts?ref=$version" \
-    -H 'Accept: application/vnd.github.raw' 2>/dev/null || true)
+    -H 'Accept: application/vnd.github.raw' 2>/dev/null) || pins=""
   if [ -n "$pins" ]; then
     languages=0
     while read -r code sha; do
