@@ -1,11 +1,13 @@
 // The marks of one screenshot, kept in the JSON file beside its Original. Coordinates are pixels of the
 // Original, so moving the crop never moves a mark. Nothing here touches Obsidian or the DOM.
+import { defaultStepStyle, isColour, isStepSize, stepRadii, type StepStyle } from './stepStyle';
 
 export interface Point { x: number; y: number }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Size { width: number; height: number }
 
-export interface StepMark { type: 'step'; x: number; y: number }
+// Each Step marker keeps its own Step style (ADR 0004).
+export interface StepMark extends StepStyle { type: 'step'; x: number; y: number }
 export interface ArrowMark { type: 'arrow'; x1: number; y1: number; x2: number; y2: number }
 export interface HighlightMark extends Rect { type: 'highlight' }
 export interface PixelateMark extends Rect { type: 'pixelate' }
@@ -31,8 +33,11 @@ export const markFields: Record<MarkType, string[]> = {
 // A screenshot rarely shows wider than a reading column. Marks are sized for that width, so they look the
 // same in the note whatever the screen resolution was.
 export const referenceWidth = 640;
-// Step marker radius at the reference width.
-export const stepRadius = 14;
+
+// The radius of a Step marker in pixels of the Original.
+export function stepRadius(mark: StepMark, unit: number): number {
+  return stepRadii[mark.size] * unit;
+}
 
 export function emptyAnnotations(): Annotations {
   return { version: 1, crop: null, marks: [] };
@@ -72,8 +77,9 @@ function isMarkType(value: unknown): value is MarkType {
 }
 
 // Reads the JSON beside an Original. Anything it does not understand is dropped instead of failing,
-// so a damaged file still opens with the marks that survived.
-export function readAnnotations(text: string, image: Size): Annotations {
+// so a damaged file still opens with the marks that survived. A Step marker without a Step style of its own,
+// saved before 0.4, gets `fallback` and keeps it from then on.
+export function readAnnotations(text: string, image: Size, fallback: StepStyle = defaultStepStyle): Annotations {
   const state = emptyAnnotations();
   let data: unknown;
   try {
@@ -94,9 +100,14 @@ export function readAnnotations(text: string, image: Size): Annotations {
     if (!isMarkType(type)) continue;
     const fields = markFields[type];
     const values = mark as Record<string, unknown>;
-    if (fields.every((key) => finite(values[key]))) {
-      state.marks.push(Object.fromEntries([['type', type], ...fields.map((key) => [key, values[key]])]) as Mark);
+    if (!fields.every((key) => finite(values[key]))) continue;
+    const read = Object.fromEntries([['type', type], ...fields.map((key) => [key, values[key]])]) as Mark;
+    if (read.type === 'step') {
+      read.size = isStepSize(values.size) ? values.size : fallback.size;
+      read.fill = isColour(values.fill) ? values.fill : fallback.fill;
+      read.ink = isColour(values.ink) ? values.ink : fallback.ink;
     }
+    state.marks.push(read);
   }
   return state;
 }
@@ -154,7 +165,7 @@ export function stepNumbers(marks: Mark[]): Map<Mark, number> {
 
 export function markBounds(mark: Mark, unit: number): Rect {
   if (mark.type === 'step') {
-    const radius = stepRadius * unit;
+    const radius = stepRadius(mark, unit);
     return { x: mark.x - radius, y: mark.y - radius, w: radius * 2, h: radius * 2 };
   }
   if (mark.type === 'arrow') return rectBetween({ x: mark.x1, y: mark.y1 }, { x: mark.x2, y: mark.y2 });
@@ -168,7 +179,7 @@ export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null 
     for (const mark of [...marks].reverse()) {
       if (mark.type !== type) continue;
       if (mark.type === 'step') {
-        if (Math.hypot(point.x - mark.x, point.y - mark.y) <= stepRadius * unit + reach / 2) return mark;
+        if (Math.hypot(point.x - mark.x, point.y - mark.y) <= stepRadius(mark, unit) + reach / 2) return mark;
         continue;
       }
       if (mark.type === 'arrow') {

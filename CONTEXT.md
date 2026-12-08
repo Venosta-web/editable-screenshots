@@ -38,7 +38,15 @@ An editable annotation on a Screenshot. Step markers, highlights, arrows and pix
 _Avoid_: Annotation, markup
 
 **Step marker**:
-A numbered mark that identifies a step in a Screenshot. Its number reflects its place in the sequence of step markers.
+A numbered mark that identifies a step in a Screenshot. Its number reflects its place in the sequence of step markers. Each one keeps its own Step style.
+
+**Step style**:
+The size and the two colours of a Step marker: the fill of the circle and the ink of its number and ring. Size is Small, Medium or Large, and it grows with the width of the Crop. Colours come as a pair, picked from a fixed palette or chosen freely (custom).
+_Avoid_: Theme, appearance
+
+**Default step style**:
+The Step style a new Step marker gets when it is placed. Changing it never changes Step markers already placed, and changing a placed Step marker never changes it.
+_Avoid_: Last used style
 
 **Highlight**:
 A rectangular outline around an area of the Screenshot, with the interior left unfilled.

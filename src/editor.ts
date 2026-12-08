@@ -1,14 +1,18 @@
 // The Screenshot editor: a modal with tool buttons, the image and a one-line hint for the current tool.
-import { App, Modal, Notice, setIcon, type TFile } from 'obsidian';
+import { App, Menu, Modal, Notice, setIcon, setTooltip, type TFile } from 'obsidian';
 import { strings, type Strings } from './i18n';
 import {
-  isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
+  isMenuKey, isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
 } from './keys';
 import {
   clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, rectBetween, roundMark, shotUnit, stepNumbers,
-  type Annotations, type Mark, type Point, type Rect,
+  type Annotations, type Mark, type Point, type Rect, type StepMark,
 } from './marks';
 import { drawCropFrame, drawShot, type MarkStyle } from './render';
+import { StepColoursModal } from './stepColours';
+import {
+  paletteEntry, sameStepStyle, stepPalette, stepSizes, stepStyleOf, type StepColours, type StepStyle,
+} from './stepStyle';
 
 export interface Shot {
   /** The bytes of the Original, or of the image itself when it has none yet. */
@@ -24,6 +28,9 @@ export interface EditorHost {
   load(file: TFile): Promise<Shot>;
   save(file: TFile, shot: Shot, state: Annotations, unchanged: boolean): Promise<void>;
   style(): MarkStyle;
+  /** The Default step style. */
+  stepStyle(): StepStyle;
+  setStepStyle(style: StepStyle): Promise<void>;
   onClosed(): void;
 }
 
@@ -51,6 +58,7 @@ export class ScreenshotEditor extends Modal {
   private frame = 0;
   private ctx: CanvasRenderingContext2D | null = null;
   private toolButtons = new Map<ToolId, HTMLButtonElement>();
+  private stepDot: HTMLSpanElement | null = null;
   private stage!: HTMLDivElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
@@ -83,6 +91,7 @@ export class ScreenshotEditor extends Modal {
         this.stage.focus();
       });
       this.toolButtons.set(tool.id, element);
+      if (tool.id === 'step') this.setUpStepButton(element);
     }
     const actions = toolbar.createDiv({ cls: 'editable-screenshots-actions' });
     this.undoButton = button(actions, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode) });
@@ -100,6 +109,7 @@ export class ScreenshotEditor extends Modal {
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.status.setText(t.loading);
     this.updateControls();
     void this.start();
@@ -168,7 +178,7 @@ export class ScreenshotEditor extends Modal {
     this.saveButton.disabled = !this.state || this.saving;
   }
 
-  private point(event: PointerEvent): Point {
+  private point(event: MouseEvent): Point {
     const rect = this.canvas.getBoundingClientRect();
     const view = this.view();
     const x = view.x + (event.clientX - rect.left) * (view.w / rect.width);
@@ -219,8 +229,14 @@ export class ScreenshotEditor extends Modal {
       event.stopPropagation();
       return;
     }
-    if (hasOtherModifier(event)) return;
     const target = event.target as HTMLElement | null;
+    if (isMenuKey(event) && this.selected?.type === 'step' && target?.tagName !== 'BUTTON') {
+      this.openMarkMenuAtMark(this.selected);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (hasOtherModifier(event)) return;
     if (deleteKeys.includes(event.key) && this.selected) this.deleteSelected();
     else if (event.key === 'Enter' && target?.tagName !== 'BUTTON') void this.save();
     else return;
@@ -241,7 +257,7 @@ export class ScreenshotEditor extends Modal {
       } else if (this.tool === 'select') {
         this.selected = null;
       } else {
-        const mark: Mark = { type: 'step', x: Math.round(point.x), y: Math.round(point.y) };
+        const mark: Mark = { type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...stepStyleOf(this.host.stepStyle()) };
         this.commit(() => this.state!.marks.push(mark));
         this.selected = mark;
       }
@@ -304,6 +320,104 @@ export class ScreenshotEditor extends Modal {
     this.selected = null;
     this.render();
   };
+
+  // Right-clicking a Step marker selects it and opens its menu, with any tool but Crop.
+  private onContextMenu = (event: MouseEvent): void => {
+    if (!this.state || this.drag || this.tool === 'crop') return;
+    const crop = cropOf(this.state, this.image);
+    const hit = hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), this.point(event), this.unit());
+    if (hit?.type !== 'step') return;
+    event.preventDefault();
+    this.selected = hit;
+    this.render();
+    this.markMenu(hit).showAtMouseEvent(event);
+  };
+
+  // Shift+F10 or the Menu key: the menu of the selected Step marker, opened at the marker.
+  private openMarkMenuAtMark(mark: StepMark): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const view = this.view();
+    const x = rect.left + (mark.x - view.x) * (rect.width / view.w);
+    const y = rect.top + (mark.y - view.y) * (rect.height / view.h);
+    this.markMenu(mark).showAtPosition({ x, y }, this.canvas.ownerDocument);
+  }
+
+  private markMenu(mark: StepMark): Menu {
+    const { t } = this;
+    const menu = new Menu();
+    const label = String(stepNumbers(this.state!.marks).get(mark) ?? '');
+    this.addStyleItems(menu, mark, label, (change) => this.restyle([mark], change));
+    menu.addSeparator();
+    const steps = this.state!.marks.filter((other): other is StepMark => other.type === 'step');
+    menu.addItem((item) => item.setTitle(t.applyToAll).setIcon('copy-check')
+      .setDisabled(steps.every((other) => sameStepStyle(other, mark)))
+      .onClick(() => this.restyle(steps, stepStyleOf(mark))));
+    menu.addItem((item) => item.setTitle(t.useAsDefault).setIcon('pin')
+      .setDisabled(sameStepStyle(mark, this.host.stepStyle()))
+      .onClick(() => void this.setDefaultStepStyle(stepStyleOf(mark))));
+    menu.addSeparator();
+    menu.addItem((item) => item.setTitle(t.deleteMark).setIcon('trash-2').setWarning(true).onClick(() => {
+      this.selected = mark;
+      this.deleteSelected();
+    }));
+    return menu;
+  }
+
+  // The Size and Colour sections, shared by the menu of a Step marker and the one of the Step marker button.
+  private addStyleItems(menu: Menu, current: StepStyle, label: string, apply: (change: Partial<StepStyle>) => void): void {
+    const { t } = this;
+    menu.addItem((item) => item.setTitle(t.menuSize).setIsLabel(true));
+    for (const size of stepSizes) {
+      menu.addItem((item) => item.setTitle(t.stepSizeName[size]).setChecked(current.size === size).onClick(() => apply({ size })));
+    }
+    menu.addSeparator();
+    menu.addItem((item) => item.setTitle(t.menuColour).setIsLabel(true));
+    const chosen = paletteEntry(current);
+    for (const { id, colours } of stepPalette) {
+      menu.addItem((item) => item.setTitle(swatchTitle(t.paletteName[id], colours)).setChecked(chosen === id)
+        .onClick(() => apply({ ...colours })));
+    }
+    menu.addItem((item) => item.setTitle(swatchTitle(t.colourCustom, chosen ? null : current)).setChecked(!chosen)
+      .onClick(() => {
+        const preview = { size: current.size, label, font: this.host.style().font };
+        new StepColoursModal(this.app, t, current, preview, (colours: StepColours | null) => {
+          if (colours) apply(colours);
+        }).open();
+      }));
+  }
+
+  private restyle(marks: StepMark[], change: Partial<StepStyle>): void {
+    if (!this.state) return;
+    const targets = marks.filter((mark) => this.state!.marks.includes(mark) && !sameStepStyle(mark, { ...mark, ...change }));
+    if (!targets.length) return;
+    this.commit(() => { for (const mark of targets) Object.assign(mark, change); });
+  }
+
+  private setUpStepButton(element: HTMLButtonElement): void {
+    this.stepDot = element.createSpan({ cls: 'editable-screenshots-step-dot', attr: { 'aria-hidden': 'true' } });
+    this.updateStepDot();
+    setTooltip(element, this.t.stepButtonTip);
+    element.addEventListener('contextmenu', (event) => {
+      if (!this.state) return;
+      event.preventDefault();
+      this.setTool('step');
+      const current = this.host.stepStyle();
+      const next = String(stepNumbers(this.state.marks).size + 1);
+      const menu = new Menu();
+      this.addStyleItems(menu, current, next, (change) => void this.setDefaultStepStyle({ ...this.host.stepStyle(), ...change }));
+      menu.showAtMouseEvent(event);
+    });
+  }
+
+  private async setDefaultStepStyle(style: StepStyle): Promise<void> {
+    await this.host.setStepStyle(style);
+    this.updateStepDot();
+  }
+
+  private updateStepDot(): void {
+    const { fill, ink } = this.host.stepStyle();
+    this.stepDot?.setCssProps({ '--editable-screenshots-fill': fill, '--editable-screenshots-ink': ink });
+  }
 
   private shape(start: Point, end: Point): Shape {
     if (this.tool === 'arrow') {
@@ -398,4 +512,14 @@ export class ScreenshotEditor extends Modal {
     this.contentEl.empty();
     this.host.onClosed();
   }
+}
+
+// A menu title with a small Step marker swatch in front, or just the text without colours.
+function swatchTitle(text: string, colours: StepColours | null): DocumentFragment {
+  const fragment = createFragment();
+  const swatch = fragment.createSpan({ cls: 'editable-screenshots-swatch', attr: { 'aria-hidden': 'true' } });
+  if (colours) swatch.setCssProps({ '--editable-screenshots-fill': colours.fill, '--editable-screenshots-ink': colours.ink });
+  else swatch.addClass('is-empty');
+  fragment.appendText(text);
+  return fragment;
 }

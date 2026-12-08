@@ -1,16 +1,31 @@
 // Interface text follows Obsidian's language: German for `de`, English otherwise.
 import { getLanguage } from 'obsidian';
+import type { PaletteId, StepSize } from './stepStyle';
 
 const en = {
   editScreenshot: 'Edit screenshot',
   editorTitle: (name: string) => `Edit screenshot · ${name}`,
   tools: 'Tools',
   toolSelect: 'Select',
-  toolSelectHint: 'Click a mark and drag it to move it. Delete removes the selected mark.',
+  toolSelectHint: 'Click a mark and drag it to move it. Delete removes the selected mark. Right-click a step marker to change its size and colour.',
   toolHighlight: 'Highlight',
   toolHighlightHint: 'Drag a rectangle around the area that matters.',
   toolStep: 'Step marker',
-  toolStepHint: (next: number) => `Each click places the next number, ${next} comes next. Drag an existing number to move it.`,
+  toolStepHint: (next: number) => `Each click places the next number, ${next} comes next. Drag a number to move it. `
+    + 'Right-click a number, or this tool’s button, to change size and colour.',
+  stepButtonTip: 'Right-click to choose size and colour of new step markers',
+  menuSize: 'Size',
+  menuColour: 'Colour',
+  stepSizeName: { small: 'Small', medium: 'Medium', large: 'Large' } as Record<StepSize, string>,
+  paletteName: { red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', blue: 'Blue', black: 'Black' } as Record<PaletteId, string>,
+  colourCustom: 'Custom …',
+  applyToAll: 'Apply to all step markers',
+  useAsDefault: 'Use for new step markers',
+  deleteMark: 'Delete',
+  customTitle: 'Step marker colours',
+  customFill: 'Circle',
+  customInk: 'Number and outline',
+  apply: 'Apply',
   toolArrow: 'Arrow',
   toolArrowHint: 'Drag from the start to the tip to point at a small target.',
   toolPixelate: 'Pixelate',
@@ -79,16 +94,20 @@ const en = {
   settingRename: 'Name images after note and heading',
   settingRenameDesc: 'Pasted images are named “<Note title> – <Heading>” after the nearest heading above them, instead of “Pasted image …”.',
 
-  settingsColours: 'Colours',
-  settingMarkColour: 'Highlights and arrows',
-  settingStepColour: 'Step markers',
-  settingStepInkColour: 'Step marker numbers and outline',
+  settingsSteps: 'Step markers',
+  settingStepSize: 'Size',
+  settingStepColour: 'Colour',
+  settingStepInkColour: 'Number and outline',
+  settingStepDesc: 'For step markers placed from now on. Placed ones keep theirs: right-click one in the editor to change it.',
+  settingsColours: 'Highlights and arrows',
+  settingMarkColour: 'Colour',
   settingColourDesc: 'Applies to images saved from now on.',
   reset: 'Restore default',
 
   settingsShortcuts: 'Shortcuts in the editor',
   shortcutSelect: 'Back to Select, or close the editor',
   shortcutUndo: 'Undo the last change',
+  shortcutMenu: 'Size and colour of the selected step marker',
   shortcutDelete: 'Delete the selected mark',
   shortcutSave: 'Save and close',
 
@@ -98,6 +117,7 @@ const en = {
   keyBackspace: 'Backspace',
   keyEnter: 'Enter',
   keyEscape: 'Esc',
+  keyMenu: 'Menu',
 };
 
 export type Strings = typeof en;
@@ -107,11 +127,25 @@ const de: Strings = {
   editorTitle: (name) => `Screenshot bearbeiten · ${name}`,
   tools: 'Werkzeuge',
   toolSelect: 'Auswählen',
-  toolSelectHint: 'Markierung anklicken und ziehen, um sie zu verschieben. Entf löscht die gewählte Markierung.',
+  toolSelectHint: 'Markierung anklicken und ziehen, um sie zu verschieben. Entf löscht die gewählte Markierung. Rechtsklick auf eine Schrittmarkierung ändert Größe und Farbe.',
   toolHighlight: 'Hervorhebung',
   toolHighlightHint: 'Ein Rechteck um den Bereich ziehen, auf den es ankommt.',
   toolStep: 'Schrittmarkierung',
-  toolStepHint: (next) => `Jeder Klick setzt die nächste Nummer, als Nächstes die ${next}. Eine vorhandene Nummer lässt sich ziehen.`,
+  toolStepHint: (next) => `Jeder Klick setzt die nächste Nummer, als Nächstes die ${next}. Eine Nummer lässt sich ziehen. `
+    + 'Rechtsklick auf eine Nummer oder auf die Schaltfläche dieses Werkzeugs ändert Größe und Farbe.',
+  stepButtonTip: 'Rechtsklick wählt Größe und Farbe neuer Schrittmarkierungen',
+  menuSize: 'Größe',
+  menuColour: 'Farbe',
+  stepSizeName: { small: 'Klein', medium: 'Mittel', large: 'Groß' },
+  paletteName: { red: 'Rot', orange: 'Orange', yellow: 'Gelb', green: 'Grün', blue: 'Blau', black: 'Schwarz' },
+  colourCustom: 'Eigene …',
+  applyToAll: 'Auf alle Schrittmarkierungen anwenden',
+  useAsDefault: 'Für neue Schrittmarkierungen verwenden',
+  deleteMark: 'Löschen',
+  customTitle: 'Farben der Schrittmarkierung',
+  customFill: 'Kreis',
+  customInk: 'Nummer und Rand',
+  apply: 'Übernehmen',
   toolArrow: 'Pfeil',
   toolArrowHint: 'Vom Anfang zur Spitze ziehen, um auf ein kleines Ziel zu zeigen.',
   toolPixelate: 'Verpixeln',
@@ -182,16 +216,20 @@ const de: Strings = {
   settingRename: 'Bilder nach Notiz und Überschrift benennen',
   settingRenameDesc: 'Eingefügte Bilder heißen „<Notiztitel> – <Überschrift>“ nach der nächsten Überschrift darüber statt „Pasted image …“.',
 
-  settingsColours: 'Farben',
-  settingMarkColour: 'Hervorhebungen und Pfeile',
-  settingStepColour: 'Schrittmarkierungen',
-  settingStepInkColour: 'Nummer und Rand der Schrittmarkierungen',
+  settingsSteps: 'Schrittmarkierungen',
+  settingStepSize: 'Größe',
+  settingStepColour: 'Farbe',
+  settingStepInkColour: 'Nummer und Rand',
+  settingStepDesc: 'Für Schrittmarkierungen, die ab jetzt gesetzt werden. Gesetzte behalten ihre: Ein Rechtsklick im Editor ändert sie.',
+  settingsColours: 'Hervorhebungen und Pfeile',
+  settingMarkColour: 'Farbe',
   settingColourDesc: 'Gilt für Bilder, die ab jetzt gespeichert werden.',
   reset: 'Standard wiederherstellen',
 
   settingsShortcuts: 'Tastenkürzel im Editor',
   shortcutSelect: 'Zum Auswahlwerkzeug zurückkehren oder Editor schließen',
   shortcutUndo: 'Letzte Änderung rückgängig machen',
+  shortcutMenu: 'Größe und Farbe der gewählten Schrittmarkierung',
   shortcutDelete: 'Markierung löschen',
   shortcutSave: 'Speichern und schließen',
 
@@ -201,6 +239,7 @@ const de: Strings = {
   keyBackspace: 'Rücktaste',
   keyEnter: 'Eingabe',
   keyEscape: 'Esc',
+  keyMenu: 'Menü',
 };
 
 export function stringsFor(language: string): Strings {

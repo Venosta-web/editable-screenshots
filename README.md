@@ -40,8 +40,9 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 | Save and close | Ctrl/Cmd+S or Enter |
 | Delete the selected mark | Delete or Backspace |
 | Back to Select, or close | Esc |
+| Size and colour of the selected step marker | Shift+F10 or the Menu key |
 
-Step markers are numbered in the order you place them. Deleting one closes the gap. A mark outside the crop is kept and comes back when you widen the crop.
+Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next; the dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
 
 PNG, JPEG and WebP images are supported.
 
@@ -52,7 +53,8 @@ PNG, JPEG and WebP images are supported.
 - **Show edit button on hover**: a pen appears on an embedded screenshot under the pointer and opens the editor. On by default. Screenshots smaller than 48 px on a side don't get one.
 - **Open editor after pasting an image**: pasting a single image into a note saves it as an attachment and opens the editor. Off by default.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
-- **Colours** of highlights and arrows, step markers, and step marker numbers. Step numbers use your theme's interface font.
+- **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
+- **Highlights and arrows**: their colour.
 
 The interface follows Obsidian's language: German or English.
 
