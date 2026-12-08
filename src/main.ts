@@ -38,9 +38,14 @@ class OutsideEditModal extends Modal {
     const { t } = this;
     this.titleEl.setText(t.outsideTitle);
     this.contentEl.createEl('p', { text: t.outsideBody(this.name) });
+    let keep: HTMLButtonElement | undefined;
     new Setting(this.contentEl)
       .addButton((button) => button.setButtonText(t.outsideRestore).onClick(() => this.finish('restore')))
-      .addButton((button) => button.setButtonText(t.outsideKeep).setCta().onClick(() => this.finish('keep')));
+      .addButton((button) => {
+        keep = button.setButtonText(t.outsideKeep).setCta().onClick(() => this.finish('keep')).buttonEl;
+      });
+    // Enter takes the safe default: Obsidian would otherwise focus the first button, which discards the changes.
+    window.setTimeout(() => keep?.focus(), 0);
   }
 
   private finish(choice: OutsideEditChoice): void {

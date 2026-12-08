@@ -51,8 +51,8 @@ const en = {
   moveConflicts: (count: number) => `${count} ${count === 1 ? 'file' : 'files'} already existed in the new folder and stayed where they were.`,
   moveFailed: 'Some Originals could not be moved. See the developer console.',
   settingPixelation: 'Pixelation',
-  settingPixelationDesc: 'Secure burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, '
-    + 'but the area it covered stays coarse. Reversible keeps the clear pixels in the Original, so pixelation can be removed without a trace.',
+  settingPixelationDesc: '“Secure” burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, '
+    + 'but the area it covered stays coarse. “Reversible” keeps the clear pixels in the Original, so pixelation can be removed without a trace.',
   pixelationSecure: 'Secure',
   pixelationReversible: 'Reversible',
   burnTitle: 'Burn in existing pixelation?',
@@ -64,7 +64,8 @@ const en = {
   burnFailed: 'Some Originals could not be changed. See the developer console.',
   outsideTitle: 'Changed outside the editor',
   outsideBody: (name: string) => `“${name}” was changed by another program after it was last saved here. `
-    + 'Keep those changes and mark up the image as it is now, dropping the old marks? Or restore it from its Original with its marks, discarding the changes?',
+    + 'Keep the changes to mark up the image as it is now; its old marks are dropped. '
+    + 'Or restore it from its Original with its marks; the changes are discarded.',
   outsideKeep: 'Keep the changes',
   outsideRestore: 'Restore from the Original',
 
@@ -153,8 +154,8 @@ const de: Strings = {
     : `${count} Dateien lagen bereits im neuen Ordner. Die alten Originale blieben, wo sie waren.`,
   moveFailed: 'Einige Originale konnten nicht verschoben werden. Details stehen in der Entwicklerkonsole.',
   settingPixelation: 'Verpixeln',
-  settingPixelationDesc: 'Sicher verpixelt auch das Original, sodass die verdeckten Daten nirgends erhalten bleiben. Eine Verpixelung lässt sich weiter verschieben, '
-    + 'die zuvor verdeckte Fläche bleibt aber grob. Umkehrbar behält die klaren Pixel im Original, sodass sich eine Verpixelung spurlos entfernen lässt.',
+  settingPixelationDesc: '„Sicher“ verpixelt auch das Original, sodass die verdeckten Daten nirgends erhalten bleiben. Eine Verpixelung lässt sich weiter verschieben, '
+    + 'die zuvor verdeckte Fläche bleibt aber grob. „Umkehrbar“ behält die klaren Pixel im Original, sodass sich eine Verpixelung spurlos entfernen lässt.',
   pixelationSecure: 'Sicher',
   pixelationReversible: 'Umkehrbar',
   burnTitle: 'Vorhandene Verpixelungen einbrennen?',
@@ -165,8 +166,9 @@ const de: Strings = {
   burnDone: (count) => `Verpixelung in ${count} ${count === 1 ? 'Original' : 'Originale'} eingebrannt.`,
   burnFailed: 'Einige Originale konnten nicht geändert werden. Details stehen in der Entwicklerkonsole.',
   outsideTitle: 'Außerhalb des Editors geändert',
-  outsideBody: (name) => `„${name}“ wurde nach dem letzten Speichern hier von einem anderen Programm geändert. `
-    + 'Die Änderungen behalten und das Bild im jetzigen Zustand markieren, ohne die alten Markierungen? Oder es aus dem Original mit seinen Markierungen wiederherstellen und die Änderungen verwerfen?',
+  outsideBody: (name) => `„${name}“ wurde seit dem letzten Speichern hier von einem anderen Programm geändert. `
+    + 'Behältst du die Änderungen, bearbeitest du das Bild im jetzigen Zustand weiter; die alten Markierungen entfallen. '
+    + 'Stellst du es aus dem Original wieder her, bleiben seine Markierungen erhalten; die Änderungen gehen verloren.',
   outsideKeep: 'Änderungen behalten',
   outsideRestore: 'Aus dem Original wiederherstellen',
 
