@@ -55,7 +55,8 @@ export class EditButton {
   handleOver(event: MouseEvent): void {
     const target = event.target;
     if (target === this.button || this.button.contains(target as Node)) return;
-    const image = target instanceof HTMLImageElement ? target : null;
+    // Checked by tag name rather than instanceof, which misses an image of a popout window before Obsidian 1.16.
+    const image = (target as Element | null)?.tagName === 'IMG' ? target as HTMLImageElement : null;
     if (image === this.image) return;
     const shot = image ? this.screenshotUnder(image) : null;
     if (!image || !shot) {

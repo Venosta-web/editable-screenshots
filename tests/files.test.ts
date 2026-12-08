@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fileNamePart, isInOriginalsFolder, isScreenshotPath, originalPaths, pastedImageName, screenshotBaseName,
+  fileNamePart, isInOriginalsFolder, isScreenshotPath, originalPaths, pastedImageBaseName, pastedImageName, screenshotBaseName,
   validFolderName,
 } from '../src/files';
+
+describe('pastedImageBaseName', () => {
+  it('stamps the local time the way Obsidian names a pasted image', () => {
+    expect(pastedImageBaseName(new Date(2026, 0, 5, 7, 3, 9))).toBe('Pasted image 20260105070309');
+  });
+  it('is recognised as a pasted image name', () => {
+    expect(pastedImageName.test(pastedImageBaseName(new Date()))).toBe(true);
+  });
+});
 
 describe('originalPaths', () => {
   it('puts the Original and its marks in a folder beside the image', () => {

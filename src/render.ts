@@ -26,7 +26,7 @@ function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: num
     const block = Math.max(8, Math.round(10 * unit));
     const { x, y, w, h } = mark;
     if (w >= 1 && h >= 1) {
-      const small = ctx.canvas.ownerDocument.createElement('canvas');
+      const small = ctx.canvas.ownerDocument.createEl('canvas');
       small.width = Math.max(1, Math.ceil(w / block));
       small.height = Math.max(1, Math.ceil(h / block));
       const smallCtx = small.getContext('2d');
@@ -127,7 +127,7 @@ export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: numbe
 // The flattened image the note embeds: the crop with every visible mark drawn in.
 export async function renderShot(doc: Document, image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
   const crop = cropOf(state, image);
-  const canvas = doc.createElement('canvas');
+  const canvas = doc.createEl('canvas');
   canvas.width = crop.w;
   canvas.height = crop.h;
   const ctx = canvas.getContext('2d');

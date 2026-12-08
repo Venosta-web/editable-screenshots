@@ -91,21 +91,7 @@
   color: var(--text-warning);
 }
 
-.editable-screenshots-shortcuts > div {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--size-4-4);
-  padding: var(--size-4-1) 0;
-  border-top: 1px solid var(--background-modifier-border);
-}
-
-.editable-screenshots-shortcuts dt {
-  color: var(--text-normal);
-}
-
-.editable-screenshots-shortcuts dd {
-  margin: 0;
-  display: flex;
+.editable-screenshots-keys {
   gap: var(--size-4-1);
 }
 
