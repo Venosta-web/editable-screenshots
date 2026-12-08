@@ -2,10 +2,11 @@
 import { App, Modal, Notice, setIcon, type TFile } from 'obsidian';
 import { strings, type Strings } from './i18n';
 import {
-  isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
+  arrowSteps, isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, rectBetween, roundMark, shotUnit, stepNumbers,
+  clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, placedMark, rectBetween, resizeMark, roundMark, shotUnit,
+  stepNumbers,
   type Annotations, type Mark, type Point, type Rect,
 } from './marks';
 import { drawCropFrame, drawShot, type MarkStyle } from './render';
@@ -39,6 +40,8 @@ export class ScreenshotEditor extends Modal {
   private history: string[] = [];
   private selected: Mark | null = null;
   private drag: Drag | null = null;
+  /** The mark being moved or resized from the keyboard: a run of arrow keys on it is undone in one step. */
+  private nudged: Mark | null = null;
   private draft: Mark | null = null;
   private cropDraft: Rect | null = null;
   private shot: Shot | null = null;
@@ -146,6 +149,7 @@ export class ScreenshotEditor extends Modal {
 
   private setTool(id: ToolId): void {
     this.tool = id;
+    this.nudged = null;
     this.draft = null;
     this.cropDraft = null;
     if (id !== 'select' && id !== 'step') this.selected = null;
@@ -160,7 +164,8 @@ export class ScreenshotEditor extends Modal {
     const { t } = this;
     const tool = tools.find(({ id }) => id === this.tool)!;
     const hint = tool.id === 'step' ? t.toolStepHint(stepNumbers(this.state.marks).size + 1) : tool.hint(t);
-    this.status.setText(`${tool.label(t)}: ${hint}`);
+    const keys = tool.id === 'select' ? t.selectKeysHint : tool.id === 'crop' ? '' : t.placeKeysHint;
+    this.status.setText(`${tool.label(t)}: ${hint} ${keys}`.trim());
   }
 
   private updateControls(): void {
@@ -177,6 +182,7 @@ export class ScreenshotEditor extends Modal {
   }
 
   private commit(change: () => void): void {
+    this.nudged = null;
     this.history.push(JSON.stringify(this.state));
     change();
     this.changed();
@@ -193,6 +199,7 @@ export class ScreenshotEditor extends Modal {
     if (!this.state || !this.history.length) return;
     this.state = JSON.parse(this.history.pop()!) as Annotations;
     this.selected = null;
+    this.nudged = null;
     this.drag = null;
     this.draft = null;
     this.changed();
@@ -219,6 +226,11 @@ export class ScreenshotEditor extends Modal {
       event.stopPropagation();
       return;
     }
+    if (event.target === this.stage && this.onStageKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (hasOtherModifier(event)) return;
     const target = event.target as HTMLElement | null;
     if (deleteKeys.includes(event.key) && this.selected) this.deleteSelected();
@@ -228,8 +240,71 @@ export class ScreenshotEditor extends Modal {
     event.stopPropagation();
   };
 
+  // Marking without a pointer, while the image has focus. Returns whether the key was used.
+  private onStageKey(event: KeyboardEvent): boolean {
+    const { ctrlKey, metaKey, altKey, shiftKey } = event;
+    if (ctrlKey || metaKey) return false;
+    if (event.key === 'Tab' && !altKey) return this.selectNext(shiftKey ? -1 : 1);
+    const step = arrowSteps[event.key];
+    if (step && this.selected) {
+      this.nudge(this.selected, step[0], step[1], altKey, shiftKey);
+      return true;
+    }
+    if (event.key === ' ' && !altKey && !shiftKey) return this.place();
+    return false;
+  }
+
+  // Tab and Shift+Tab walk through the visible marks in the order they were made; past the last one, focus leaves the image.
+  private selectNext(direction: 1 | -1): boolean {
+    const crop = cropOf(this.state!, this.image);
+    const marks = this.state!.marks.filter((mark) => markVisible(mark, crop));
+    const current = this.selected ? marks.indexOf(this.selected) : -1;
+    const next = current === -1 ? (direction === 1 ? 0 : marks.length - 1) : current + direction;
+    const mark = marks[next];
+    this.selected = mark ?? null;
+    this.nudged = null;
+    this.render();
+    if (!mark) {
+      this.showHint();
+      return false;
+    }
+    this.status.setText(this.t.markSelected(this.markLabel(mark), next + 1, marks.length));
+    return true;
+  }
+
+  private nudge(mark: Mark, dx: number, dy: number, resize: boolean, far: boolean): void {
+    if (mark.type === 'step' && resize) return;
+    if (this.nudged !== mark) {
+      this.history.push(JSON.stringify(this.state));
+      this.nudged = mark;
+    }
+    const distance = (far ? 10 : 1) * this.unit();
+    if (resize) resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
+    else moveMark(mark, dx * distance, dy * distance);
+    roundMark(mark);
+    this.updateControls();
+    this.render();
+  }
+
+  // Space places a mark of the current tool in the middle of the image and selects it, ready for the arrow keys.
+  private place(): boolean {
+    if (this.tool === 'select' || this.tool === 'crop') return false;
+    const mark = placedMark(this.tool, cropOf(this.state!, this.image));
+    this.commit(() => this.state!.marks.push(mark));
+    this.selected = mark;
+    this.render();
+    this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+    return true;
+  }
+
+  private markLabel(mark: Mark): string {
+    const label = tools.find(({ id }) => id === mark.type)!.label(this.t);
+    return mark.type === 'step' ? `${label} ${stepNumbers(this.state!.marks).get(mark) ?? ''}`.trim() : label;
+  }
+
   private onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 || !this.state || this.drag) return;
+    this.nudged = null;
     this.stage.focus();
     const point = this.point(event);
     if (this.tool === 'select' || this.tool === 'step') {

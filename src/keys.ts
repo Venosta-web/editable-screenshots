@@ -35,6 +35,14 @@ export function hasOtherModifier(event: KeyboardEvent): boolean {
   return event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
 }
 
+export const arrowSteps: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+};
+
+export function altLabel(t: Strings): string {
+  return Platform.isMacOS ? '⌥' : t.keyAlt;
+}
+
 export function modLabel(t: Strings): string {
   return Platform.isMacOS ? '⌘' : t.keyCtrl;
 }

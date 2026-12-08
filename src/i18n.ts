@@ -32,6 +32,11 @@ const en = {
     : `${count} marks lie outside the crop. They are kept and come back when the crop includes them again.`,
   moveOriginalFailed: (name: string) => `The Original of “${name}” could not be moved along.`,
   imageLabel: (name: string) => `Screenshot ${name}`,
+  selectKeysHint: 'Tab selects a mark, arrow keys move it.',
+  placeKeysHint: 'Space places one.',
+  markSelected: (mark: string, index: number, count: number) =>
+    `${mark} ${index} of ${count} selected. Arrow keys move it, Alt+arrow keys resize it, Delete removes it.`,
+  markPlaced: (mark: string) => `${mark} placed and selected. Arrow keys move it, Alt+arrow keys resize it.`,
   renderFailed: 'The image could not be created.',
 
   settingsOriginals: 'Originals',
@@ -91,6 +96,10 @@ const en = {
   shortcutUndo: 'Undo the last change',
   shortcutDelete: 'Delete the selected mark',
   shortcutSave: 'Save and close',
+  shortcutCycle: 'Select the next or previous mark',
+  shortcutMove: 'Move the selected mark (Shift: further)',
+  shortcutResize: 'Resize the selected mark, or move an arrow’s tip',
+  shortcutPlace: 'Place a mark with the current tool',
 
   keyCtrl: 'Ctrl',
   keyShift: 'Shift',
@@ -98,6 +107,10 @@ const en = {
   keyBackspace: 'Backspace',
   keyEnter: 'Enter',
   keyEscape: 'Esc',
+  keyTab: 'Tab',
+  keyArrows: 'Arrow keys',
+  keyAlt: 'Alt',
+  keySpace: 'Space',
 };
 
 export type Strings = typeof en;
@@ -133,6 +146,11 @@ const de: Strings = {
     : `${count} Markierungen liegen außerhalb des Ausschnitts. Sie bleiben erhalten und erscheinen wieder, wenn der Ausschnitt sie einschließt.`,
   moveOriginalFailed: (name) => `Das Original von „${name}“ konnte nicht mitverschoben werden.`,
   imageLabel: (name) => `Screenshot ${name}`,
+  selectKeysHint: 'Tab wählt eine Markierung, die Pfeiltasten verschieben sie.',
+  placeKeysHint: 'Leertaste setzt eine.',
+  markSelected: (mark, index, count) =>
+    `${mark} ${index} von ${count} gewählt. Pfeiltasten verschieben sie, Alt+Pfeiltasten ändern die Größe, Entf löscht sie.`,
+  markPlaced: (mark) => `${mark} gesetzt und gewählt. Pfeiltasten verschieben sie, Alt+Pfeiltasten ändern die Größe.`,
   renderFailed: 'Das Bild konnte nicht erzeugt werden.',
 
   settingsOriginals: 'Originale',
@@ -194,6 +212,10 @@ const de: Strings = {
   shortcutUndo: 'Letzte Änderung rückgängig machen',
   shortcutDelete: 'Markierung löschen',
   shortcutSave: 'Speichern und schließen',
+  shortcutCycle: 'Nächste oder vorige Markierung wählen',
+  shortcutMove: 'Gewählte Markierung verschieben (Umschalt: weiter)',
+  shortcutResize: 'Größe der gewählten Markierung ändern oder Pfeilspitze verschieben',
+  shortcutPlace: 'Markierung mit dem aktuellen Werkzeug setzen',
 
   keyCtrl: 'Strg',
   keyShift: 'Umschalt',
@@ -201,6 +223,10 @@ const de: Strings = {
   keyBackspace: 'Rücktaste',
   keyEnter: 'Eingabe',
   keyEscape: 'Esc',
+  keyTab: 'Tab',
+  keyArrows: 'Pfeiltasten',
+  keyAlt: 'Alt',
+  keySpace: 'Leertaste',
 };
 
 export function stringsFor(language: string): Strings {
