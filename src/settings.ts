@@ -9,6 +9,7 @@ import { deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode } from '
 export interface Settings {
   /** Name of the folder beside each edited image that keeps its Original and marks. */
   originalsFolder: string;
+  editButton: boolean;
   openOnPaste: boolean;
   renamePasted: boolean;
   markColour: string;
@@ -19,6 +20,7 @@ export interface Settings {
 export const defaultSettings: Settings = {
   // Visible by default: Obsidian Sync skips folders that start with a dot.
   originalsFolder: '_originals',
+  editButton: true,
   openOnPaste: false,
   renamePasted: false,
   markColour: '#e03131',
@@ -34,13 +36,14 @@ export function readSettings(data: unknown): Settings {
     const value = stored[key];
     return typeof value === 'string' && colour.test(value) ? value : defaultSettings[key];
   };
-  const flag = (key: 'openOnPaste' | 'renamePasted') => {
+  const flag = (key: 'editButton' | 'openOnPaste' | 'renamePasted') => {
     const value = stored[key];
     return typeof value === 'boolean' ? value : defaultSettings[key];
   };
   const folder = stored.originalsFolder;
   return {
     originalsFolder: typeof folder === 'string' && validFolderName(folder) ? folder : defaultSettings.originalsFolder,
+    editButton: flag('editButton'),
     openOnPaste: flag('openOnPaste'),
     renamePasted: flag('renamePasted'),
     markColour: text('markColour'),
@@ -86,10 +89,10 @@ class MoveOriginalsModal extends Modal {
   }
 }
 
-type ToggleKey = 'openOnPaste' | 'renamePasted';
+type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted';
 type ColourKey = 'markColour' | 'stepColour' | 'stepInkColour';
 
-const isToggleKey = (key: string): key is ToggleKey => key === 'openOnPaste' || key === 'renamePasted';
+const isToggleKey = (key: string): key is ToggleKey => key === 'editButton' || key === 'openOnPaste' || key === 'renamePasted';
 
 // Declared rather than drawn (Obsidian 1.13+), so every row shows up in Obsidian's settings search.
 export class SettingsTab extends PluginSettingTab {
@@ -101,6 +104,11 @@ export class SettingsTab extends PluginSettingTab {
     const t = strings();
     return [
       { type: 'group', heading: t.settingsOriginals, items: [this.folderSetting(t)] },
+      {
+        type: 'group',
+        heading: t.settingsNotes,
+        items: [{ name: t.settingEditButton, desc: t.settingEditButtonDesc, control: { type: 'toggle', key: 'editButton' } }],
+      },
       {
         type: 'group',
         heading: t.settingsPaste,

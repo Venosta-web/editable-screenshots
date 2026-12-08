@@ -51,6 +51,10 @@ const en = {
   moveConflicts: (count: number) => `${count} ${count === 1 ? 'file' : 'files'} already existed in the new folder and stayed where they were.`,
   moveFailed: 'Some Originals could not be moved. See the developer console.',
 
+  settingsNotes: 'In notes',
+  settingEditButton: 'Show edit button on hover',
+  settingEditButtonDesc: 'Show a pen on an embedded screenshot under the pointer. Click it to open the editor.',
+
   settingsPaste: 'Pasting',
   settingOpenOnPaste: 'Open editor after pasting an image',
   settingOpenOnPasteDesc: 'Pasting a single image into a note saves it as an attachment and opens the editor right away.',
@@ -131,6 +135,10 @@ const de: Strings = {
     ? '1 Datei lag bereits im neuen Ordner. Das alte Original blieb, wo es war.'
     : `${count} Dateien lagen bereits im neuen Ordner. Die alten Originale blieben, wo sie waren.`,
   moveFailed: 'Einige Originale konnten nicht verschoben werden. Details stehen in der Entwicklerkonsole.',
+
+  settingsNotes: 'In Notizen',
+  settingEditButton: 'Bearbeiten-Schaltfläche beim Darüberfahren zeigen',
+  settingEditButtonDesc: 'Zeigt einen Stift auf einem eingebetteten Screenshot unter dem Mauszeiger. Ein Klick darauf öffnet den Editor.',
 
   settingsPaste: 'Einfügen',
   settingOpenOnPaste: 'Editor nach dem Einfügen eines Bildes öffnen',
