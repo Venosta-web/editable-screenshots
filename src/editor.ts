@@ -6,10 +6,11 @@ import {
   type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, rectBetween, roundMark, shotUnit, stepNumbers,
+  clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, pixelationArea, rectBetween, roundMark, shotUnit, stepNumbers,
   type Annotations, type Mark, type Point, type Rect,
 } from './marks';
 import { drawCropFrame, drawShot, type MarkStyle } from './render';
+import type { Pixelation } from './settings';
 
 export interface Shot {
   /** The bytes of the Original, or of the image itself when it has none yet. */
@@ -25,11 +26,13 @@ export interface EditorHost {
   load(file: TFile): Promise<Shot>;
   save(file: TFile, shot: Shot, state: Annotations, unchanged: boolean): Promise<void>;
   style(): MarkStyle;
+  /** How pixelation is kept: burned into the Original on save, or only in the Screenshot. */
+  pixelation(): Pixelation;
   onClosed(): void;
 }
 
 type Drag =
-  | { kind: 'move'; mark: Mark; last: Point; before: string; moved: boolean }
+  | { kind: 'move'; mark: Mark; last: Point; before: string; from: string | null; moved: boolean }
   | { kind: 'draw'; start: Point };
 
 type Shape = Mark | ({ type: 'crop' } & Rect);
@@ -85,6 +88,8 @@ export class ScreenshotEditor extends Modal {
   private shot: Shot | null = null;
   private state: Annotations | null = null;
   private initial = '';
+  /** The pixelation areas already burned into the Original: moving or deleting one leaves the area coarse. */
+  private burned = new Set<string>();
   private opened = false;
   private closing = false;
   private saving = false;
@@ -172,6 +177,7 @@ export class ScreenshotEditor extends Modal {
     this.shot = shot;
     this.state = shot.state;
     this.initial = JSON.stringify(this.state);
+    this.burned = new Set(shot.burnedAreas ? shot.burnedAreas.split(';') : []);
     this.ctx = this.canvas.getContext('2d');
     this.setTool(this.state.marks.length ? 'select' : lastDrawingTool);
     this.updateControls();
@@ -210,7 +216,8 @@ export class ScreenshotEditor extends Modal {
     if (!this.state) return;
     const { t } = this;
     const tool = tools.find(({ id }) => id === this.tool)!;
-    const hint = tool.id === 'step' ? t.toolStepHint(stepNumbers(this.state.marks).size + 1) : tool.hint(t);
+    let hint = tool.id === 'step' ? t.toolStepHint(stepNumbers(this.state.marks).size + 1) : tool.hint(t);
+    if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
     this.status.setText(`${tool.label(t)}: ${hint}`);
   }
 
@@ -252,10 +259,17 @@ export class ScreenshotEditor extends Modal {
   private deleteSelected(): void {
     const mark = this.selected;
     if (!mark || !this.state) return;
+    const area = mark.type === 'pixelate' ? pixelationArea(mark) : null;
     this.commit(() => {
       this.state!.marks.splice(this.state!.marks.indexOf(mark), 1);
       this.selected = null;
     });
+    this.noteBurnedArea(area);
+  }
+
+  // Moving or deleting a pixelation that is burned into the Original cannot bring back the clear pixels it covered.
+  private noteBurnedArea(area: string | null): void {
+    if (area && this.burned.has(area)) this.status.setText(this.t.burnedAreaStays);
   }
 
   private onKey = (event: KeyboardEvent): void => {
@@ -288,7 +302,8 @@ export class ScreenshotEditor extends Modal {
       const hit = hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), point, this.unit());
       if (hit && (this.tool === 'select' || hit.type === 'step')) {
         this.selected = hit;
-        this.drag = { kind: 'move', mark: hit, last: point, before: JSON.stringify(this.state), moved: false };
+        const from = hit.type === 'pixelate' ? pixelationArea(hit) : null;
+        this.drag = { kind: 'move', mark: hit, last: point, before: JSON.stringify(this.state), from, moved: false };
       } else if (this.tool === 'select') {
         this.selected = null;
       } else {
@@ -329,6 +344,7 @@ export class ScreenshotEditor extends Modal {
         roundMark(drag.mark);
         this.history.push(drag.before);
         this.changed();
+        if (drag.mark.type === 'pixelate' && pixelationArea(drag.mark) !== drag.from) this.noteBurnedArea(drag.from);
       }
       return;
     }
