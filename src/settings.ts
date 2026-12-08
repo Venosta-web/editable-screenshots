@@ -1,4 +1,7 @@
-import { App, Modal, Notice, PluginSettingTab, Setting, type Plugin } from 'obsidian';
+import {
+  App, Modal, Notice, PluginSettingTab, Setting, type ColorComponent, type Plugin, type SettingDefinition,
+  type SettingDefinitionItem,
+} from 'obsidian';
 import { validFolderName } from './files';
 import { strings, type Strings } from './i18n';
 import { deleteKeys, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
@@ -83,70 +86,118 @@ class MoveOriginalsModal extends Modal {
   }
 }
 
+type ToggleKey = 'openOnPaste' | 'renamePasted';
+type ColourKey = 'markColour' | 'stepColour' | 'stepInkColour';
+
+const isToggleKey = (key: string): key is ToggleKey => key === 'openOnPaste' || key === 'renamePasted';
+
+// Declared rather than drawn (Obsidian 1.13+), so every row shows up in Obsidian's settings search.
 export class SettingsTab extends PluginSettingTab {
   constructor(app: App, private readonly plugin: SettingsHost) {
     super(app, plugin);
   }
 
-  override display(): void {
+  override getSettingDefinitions(): SettingDefinitionItem[] {
     const t = strings();
-    const { containerEl, plugin } = this;
-    containerEl.empty();
+    return [
+      { type: 'group', heading: t.settingsOriginals, items: [this.folderSetting(t)] },
+      {
+        type: 'group',
+        heading: t.settingsPaste,
+        items: [
+          { name: t.settingOpenOnPaste, desc: t.settingOpenOnPasteDesc, control: { type: 'toggle', key: 'openOnPaste' } },
+          { name: t.settingRename, desc: t.settingRenameDesc, control: { type: 'toggle', key: 'renamePasted' } },
+        ],
+      },
+      {
+        type: 'group',
+        heading: t.settingsColours,
+        items: [
+          this.colourSetting(t, t.settingMarkColour, 'markColour'),
+          this.colourSetting(t, t.settingStepColour, 'stepColour'),
+          this.colourSetting(t, t.settingStepInkColour, 'stepInkColour'),
+        ],
+      },
+      { type: 'group', heading: t.settingsShortcuts, items: this.shortcutSettings(t) },
+    ];
+  }
 
-    new Setting(containerEl).setName(t.settingsOriginals).setHeading();
-    let folderInput = plugin.settings.originalsFolder;
-    const folder = new Setting(containerEl).setName(t.settingFolder).setDesc(t.settingFolderDesc);
-    folder.descEl.createDiv({ cls: 'editable-screenshots-warning', text: t.settingFolderWarning });
-    folder
-      .addText((text) => text.setPlaceholder(defaultSettings.originalsFolder).setValue(folderInput)
-        .onChange((value) => { folderInput = value; }))
-      .addButton((button) => button.setButtonText(t.settingFolderApply).onClick(() => void this.applyFolder(t, folderInput)));
+  override getControlValue(key: string): unknown {
+    return isToggleKey(key) ? this.plugin.settings[key] : undefined;
+  }
 
-    new Setting(containerEl).setName(t.settingsPaste).setHeading();
-    new Setting(containerEl).setName(t.settingOpenOnPaste).setDesc(t.settingOpenOnPasteDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.openOnPaste).onChange(async (value) => {
-        plugin.settings.openOnPaste = value;
-        await plugin.saveSettings();
-      }));
-    new Setting(containerEl).setName(t.settingRename).setDesc(t.settingRenameDesc)
-      .addToggle((toggle) => toggle.setValue(plugin.settings.renamePasted).onChange(async (value) => {
-        plugin.settings.renamePasted = value;
-        await plugin.saveSettings();
-      }));
+  override async setControlValue(key: string, value: unknown): Promise<void> {
+    if (!isToggleKey(key) || typeof value !== 'boolean') return;
+    this.plugin.settings[key] = value;
+    await this.plugin.saveSettings();
+  }
 
-    new Setting(containerEl).setName(t.settingsColours).setHeading();
-    const colourSetting = (name: string, key: 'markColour' | 'stepColour' | 'stepInkColour') => {
-      new Setting(containerEl).setName(name).setDesc(t.settingColourDesc)
-        .addColorPicker((picker) => picker.setValue(plugin.settings[key]).onChange(async (value) => {
-          plugin.settings[key] = value;
-          await plugin.saveSettings();
-        }))
-        .addExtraButton((button) => button.setIcon('rotate-ccw').setTooltip(t.reset).onClick(async () => {
-          plugin.settings[key] = defaultSettings[key];
-          await plugin.saveSettings();
-          this.display();
-        }));
+  // A text field and an Apply button: renaming the folder may move Originals, so it waits for a click.
+  private folderSetting(t: Strings): SettingDefinition {
+    const desc = () => {
+      const fragment = createFragment();
+      fragment.appendText(t.settingFolderDesc);
+      fragment.createDiv({ cls: 'editable-screenshots-warning', text: t.settingFolderWarning });
+      return fragment;
     };
-    colourSetting(t.settingMarkColour, 'markColour');
-    colourSetting(t.settingStepColour, 'stepColour');
-    colourSetting(t.settingStepInkColour, 'stepInkColour');
-
-    new Setting(containerEl).setName(t.settingsShortcuts).setHeading();
-    const list = containerEl.createEl('dl', { cls: 'editable-screenshots-shortcuts' });
-    const row = (label: string, keys: string[]) => {
-      const item = list.createDiv();
-      item.createEl('dt', { text: label });
-      const bindings = item.createEl('dd');
-      for (const key of keys) bindings.createEl('kbd', { text: key });
+    return {
+      name: t.settingFolder,
+      desc: desc(),
+      render: (setting) => {
+        let folderInput = this.plugin.settings.originalsFolder;
+        setting.setName(t.settingFolder).setDesc(desc())
+          .addText((text) => text.setPlaceholder(defaultSettings.originalsFolder).setValue(folderInput)
+            .onChange((value) => { folderInput = value; }))
+          .addButton((button) => button.setButtonText(t.settingFolderApply).onClick(() => void this.applyFolder(t, folderInput)));
+      },
     };
+  }
+
+  private colourSetting(t: Strings, name: string, key: ColourKey): SettingDefinition {
+    const { plugin } = this;
+    return {
+      name,
+      desc: t.settingColourDesc,
+      render: (setting) => {
+        let picker: ColorComponent | undefined;
+        setting.setName(name).setDesc(t.settingColourDesc)
+          .addColorPicker((component) => {
+            picker = component.setValue(plugin.settings[key]).onChange(async (value) => {
+              plugin.settings[key] = value;
+              await plugin.saveSettings();
+            });
+          })
+          .addExtraButton((button) => button.setIcon('rotate-ccw').setTooltip(t.reset).onClick(async () => {
+            plugin.settings[key] = defaultSettings[key];
+            await plugin.saveSettings();
+            picker?.setValue(defaultSettings[key]);
+          }));
+      },
+    };
+  }
+
+  // One row per shortcut, so searching for "undo" or "arrow" finds its key.
+  private shortcutSettings(t: Strings): SettingDefinition[] {
+    const row = (name: string, keys: string[]): SettingDefinition => ({
+      name,
+      render: (setting) => {
+        setting.setName(name);
+        setting.controlEl.addClass('editable-screenshots-keys');
+        for (const key of keys) setting.controlEl.createEl('kbd', { text: key });
+      },
+    });
+    const rows: SettingDefinition[] = [];
     for (const tool of tools) {
       const keys = toolKeys(t, tool);
-      if (tool.id !== 'select' && keys) row(tool.label(t), [keys]);
+      if (tool.id !== 'select' && keys) rows.push(row(tool.label(t), [keys]));
     }
-    row(t.shortcutSelect, [t.keyEscape]);
-    row(t.shortcutUndo, [shortcutLabel(t, undoCode)]);
-    row(t.shortcutDelete, deleteKeys.map((key) => (key === 'Delete' ? t.keyDelete : t.keyBackspace)));
-    row(t.shortcutSave, [shortcutLabel(t, saveCode), t.keyEnter]);
+    rows.push(
+      row(t.shortcutSelect, [t.keyEscape]),
+      row(t.shortcutUndo, [shortcutLabel(t, undoCode)]),
+      row(t.shortcutDelete, deleteKeys.map((key) => (key === 'Delete' ? t.keyDelete : t.keyBackspace))),
+      row(t.shortcutSave, [shortcutLabel(t, saveCode), t.keyEnter]),
+    );
+    return rows;
   }
 
   private async applyFolder(t: Strings, name: string): Promise<void> {
@@ -166,6 +217,5 @@ export class SettingsTab extends PluginSettingTab {
       : false;
     if (move === null) return;
     await plugin.changeOriginalsFolder(name, move);
-    this.display();
   }
 }
