@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampRect, placedMark, resizeMark, emptyAnnotations, hitMark, markVisible, moveMark, pixelationKey, readAnnotations, readRecord,
-  markBounds, serializeAnnotations, shotUnit, stepNumbers, type Annotations, type Mark, type StepMark,
+  clampRect, dragHandle, handleAt, markHandles, placedMark, rectHandles, resizeMark, resizeRect, emptyAnnotations, hitMark,
+  markVisible, moveMark, pixelationKey, readAnnotations, readRecord, markBounds,
+  serializeAnnotations, shotUnit, stepNumbers, type Annotations, type Mark, type StepMark,
 } from '../src/marks';
 import { defaultStepStyle, type StepStyle } from '../src/stepStyle';
 
@@ -185,6 +186,32 @@ describe('pixelationKey', () => {
   it('changes when a pixelation moves', () => {
     const moved: Mark = { ...a, x: 2 };
     expect(pixelationKey({ version: 1, crop: null, marks: [a] })).not.toBe(pixelationKey({ version: 1, crop: null, marks: [moved] }));
+  });
+});
+
+describe('handles', () => {
+  const rect = { x: 100, y: 100, w: 200, h: 100 };
+
+  it('finds the nearest handle within reach', () => {
+    expect(handleAt(rectHandles(rect), { x: 303, y: 198 }, 8)).toBe('se');
+    expect(handleAt(rectHandles(rect), { x: 200, y: 96 }, 8)).toBe('n');
+    expect(handleAt(rectHandles(rect), { x: 200, y: 150 }, 8)).toBeNull();
+  });
+
+  it('moves only the edges a handle stands for', () => {
+    expect(resizeRect(rect, 'e', { x: 400, y: 999 }, 10)).toEqual({ x: 100, y: 100, w: 300, h: 100 });
+    expect(resizeRect(rect, 'nw', { x: 50, y: 80 }, 10)).toEqual({ x: 50, y: 80, w: 250, h: 120 });
+  });
+
+  it('stops an edge short of the opposite one instead of flipping', () => {
+    expect(resizeRect(rect, 'w', { x: 900, y: 0 }, 10)).toEqual({ x: 290, y: 100, w: 10, h: 100 });
+  });
+
+  it('drags the ends of an arrow and has none for a step marker', () => {
+    const arrow = { type: 'arrow' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    dragHandle(arrow, 'end', { x: 50, y: 60 }, 10);
+    expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 50, y2: 60 });
+    expect(markHandles(step(1, 1))).toEqual([]);
   });
 });
 

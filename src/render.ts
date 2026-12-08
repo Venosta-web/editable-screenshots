@@ -1,7 +1,7 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
 import {
-  cropOf, markBounds, markOrder, markVisible, shotUnit, stepNumbers, stepRadius,
-  type Annotations, type Mark, type Rect,
+  cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
+  type Annotations, type HandlePoint, type Mark, type Rect,
 } from './marks';
 import type { StepColours } from './stepStyle';
 
@@ -20,6 +20,22 @@ export interface DrawOptions {
 }
 
 type Canvas2D = CanvasRenderingContext2D;
+
+// White grips with a dark rim, so they show on light and dark screenshots alike. Arrow ends are round.
+function drawHandles(ctx: Canvas2D, handles: HandlePoint[], unit: number): void {
+  const size = 8 * unit;
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1.5 * unit;
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#000000';
+  for (const { handle, x, y } of handles) {
+    ctx.beginPath();
+    if (handle === 'start' || handle === 'end') ctx.arc(x, y, size / 2 + unit, 0, Math.PI * 2);
+    else ctx.rect(x - size / 2, y - size / 2, size, size);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
 
 function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: number, number: number | undefined, style: MarkStyle) {
   ctx.save();
@@ -112,6 +128,7 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
       ctx.lineDashOffset = offset;
       ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.w + pad * 2, bounds.h + pad * 2);
     }
+    drawHandles(ctx, markHandles(selected), unit);
   }
   ctx.restore();
 }
@@ -128,6 +145,7 @@ export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: numbe
   ctx.lineWidth = 1.5 * unit;
   ctx.setLineDash([6 * unit, 4 * unit]);
   ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+  drawHandles(ctx, rectHandles(rect), unit);
   ctx.restore();
 }
 

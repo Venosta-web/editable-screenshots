@@ -24,6 +24,8 @@ export const tools: Tool[] = [
 ];
 
 export const undoCode = 'KeyZ';
+// Redo is Ctrl/Cmd+Shift+Z, or Ctrl/Cmd+Y.
+export const redoCode = 'KeyY';
 export const saveCode = 'KeyS';
 export const deleteKeys = ['Delete', 'Backspace'];
 

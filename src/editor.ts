@@ -2,13 +2,13 @@
 import { App, Menu, Modal, Notice, Setting, setIcon, setTooltip, type TFile } from 'obsidian';
 import { strings, type Strings } from './i18n';
 import {
-  ariaShortcut, arrowSteps, isMenuKey, isMod, hasOtherModifier, deleteKeys, saveCode, shortcutLabel, toolAriaKeys, toolKeys, tools,
-  undoCode, type ToolId,
+  ariaShortcut, arrowSteps, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode, shortcutLabel, toolAriaKeys, toolKeys,
+  tools, undoCode, type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, fullCrop, hitMark, markVisible, moveMark, pixelationArea, placedMark, rectBetween, resizeMark,
-  roundMark, shotUnit, stepNumbers,
-  type Annotations, type Mark, type Point, type Rect, type StepMark,
+  clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, markHandles, markVisible, moveMark, pixelationArea, placedMark,
+  rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
+  type Annotations, type Handle, type Mark, type Point, type Rect, type StepMark,
 } from './marks';
 import { drawCropFrame, drawShot, type MarkStyle } from './render';
 import type { Pixelation } from './settings';
@@ -41,7 +41,14 @@ export interface EditorHost {
 
 type Drag =
   | { kind: 'move'; mark: Mark; last: Point; before: string; from: string | null; moved: boolean }
+  | { kind: 'resize'; mark: Mark; handle: Handle; before: string; from: string | null; moved: boolean }
+  | { kind: 'crop'; handle: Handle; from: Rect }
   | { kind: 'draw'; start: Point };
+
+// The pointer shape over a handle or a mark that can be dragged, as the stage's data-hover attribute.
+const handleCursors: Record<Handle, string> = {
+  nw: 'nwse', se: 'nwse', ne: 'nesw', sw: 'nesw', n: 'ns', s: 'ns', e: 'ew', w: 'ew', start: 'move', end: 'move',
+};
 
 type Shape = Mark | ({ type: 'crop' } & Rect);
 
@@ -89,6 +96,8 @@ export class ScreenshotEditor extends Modal {
   private readonly t: Strings = strings();
   private tool: ToolId = 'select';
   private history: string[] = [];
+  /** States undone since the last change, for Redo. */
+  private future: string[] = [];
   private selected: Mark | null = null;
   private drag: Drag | null = null;
   /** The mark being moved or resized from the keyboard: a run of arrow keys on it is undone in one step. */
@@ -113,6 +122,7 @@ export class ScreenshotEditor extends Modal {
   private status!: HTMLDivElement;
   private unsavedBadge!: HTMLSpanElement;
   private undoButton!: HTMLButtonElement;
+  private redoButton!: HTMLButtonElement;
   private saveButton!: HTMLButtonElement;
 
   constructor(app: App, private readonly file: TFile, private readonly host: EditorHost) {
@@ -152,6 +162,10 @@ export class ScreenshotEditor extends Modal {
       if (tool.id === 'step') this.setUpStepButton(element);
     }
     this.undoButton = button(toolbar, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode), ariaKeys: ariaShortcut(undoCode) });
+    this.redoButton = button(toolbar, t.redo, {
+      icon: 'redo-2', keys: shortcutLabel(t, undoCode, true), ariaKeys: ariaShortcut(undoCode, true),
+    });
+    this.redoButton.addEventListener('click', () => this.redo());
     const actions = toolbar.createDiv({ cls: 'editable-screenshots-actions' });
     this.undoButton.addEventListener('click', () => this.undo());
     button(actions, t.cancel, {}).addEventListener('click', () => this.close());
@@ -165,6 +179,7 @@ export class ScreenshotEditor extends Modal {
     this.modalEl.addEventListener('keydown', this.onKey);
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
+    this.canvas.addEventListener('pointerleave', () => { delete this.stage.dataset.hover; });
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
@@ -239,6 +254,7 @@ export class ScreenshotEditor extends Modal {
 
   private updateControls(): void {
     this.undoButton.disabled = !this.history.length;
+    this.redoButton.disabled = !this.future.length;
     this.saveButton.disabled = !this.state || this.saving;
     this.unsavedBadge.toggle(this.isDirty());
   }
@@ -253,9 +269,15 @@ export class ScreenshotEditor extends Modal {
 
   private commit(change: () => void): void {
     this.nudged = null;
-    this.history.push(JSON.stringify(this.state));
+    this.record(JSON.stringify(this.state));
     change();
     this.changed();
+  }
+
+  // Remembers the state before a change for Undo. A new change ends what Redo could bring back.
+  private record(before: string): void {
+    this.history.push(before);
+    this.future = [];
   }
 
   private changed(): void {
@@ -266,7 +288,19 @@ export class ScreenshotEditor extends Modal {
 
   private undo(): void {
     if (!this.state || !this.history.length) return;
+    this.future.push(JSON.stringify(this.state));
     this.state = JSON.parse(this.history.pop()!) as Annotations;
+    this.selected = null;
+    this.nudged = null;
+    this.drag = null;
+    this.draft = null;
+    this.changed();
+  }
+
+  private redo(): void {
+    if (!this.state || !this.future.length) return;
+    this.history.push(JSON.stringify(this.state));
+    this.state = JSON.parse(this.future.pop()!) as Annotations;
     this.selected = null;
     this.nudged = null;
     this.drag = null;
@@ -296,6 +330,7 @@ export class ScreenshotEditor extends Modal {
       const tool = tools.find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
       if (tool) this.setTool(tool.id);
       else if (event.code === undoCode && !event.shiftKey) this.undo();
+      else if ((event.code === undoCode && event.shiftKey) || (event.code === redoCode && !event.shiftKey)) this.redo();
       else if (event.code === saveCode && !event.shiftKey) void this.save();
       else return;
       event.preventDefault();
@@ -357,7 +392,7 @@ export class ScreenshotEditor extends Modal {
   private nudge(mark: Mark, dx: number, dy: number, resize: boolean, far: boolean): void {
     if (mark.type === 'step' && resize) return;
     if (this.nudged !== mark) {
-      this.history.push(JSON.stringify(this.state));
+      this.record(JSON.stringify(this.state));
       this.nudged = mark;
     }
     const distance = (far ? 10 : 1) * this.unit();
@@ -389,7 +424,16 @@ export class ScreenshotEditor extends Modal {
     this.nudged = null;
     this.stage.focus();
     const point = this.point(event);
-    if (this.tool === 'select' || this.tool === 'step') {
+    const reach = 7 * this.unit();
+    // The selected mark's handles work in every tool but Crop, so a mark placed with Space can be resized right away.
+    const markHandle = this.tool !== 'crop' && this.selected ? handleAt(markHandles(this.selected), point, reach) : null;
+    const cropHandle = this.tool === 'crop' ? handleAt(rectHandles(cropOf(this.state, this.image)), point, reach) : null;
+    if (markHandle && this.selected) {
+      const from = this.selected.type === 'pixelate' ? pixelationArea(this.selected) : null;
+      this.drag = { kind: 'resize', mark: this.selected, handle: markHandle, before: JSON.stringify(this.state), from, moved: false };
+    } else if (cropHandle) {
+      this.drag = { kind: 'crop', handle: cropHandle, from: cropOf(this.state, this.image) };
+    } else if (this.tool === 'select' || this.tool === 'step') {
       const crop = cropOf(this.state, this.image);
       const hit = hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), point, this.unit());
       if (hit && (this.tool === 'select' || hit.type === 'step')) {
@@ -412,9 +456,17 @@ export class ScreenshotEditor extends Modal {
 
   private onPointerMove = (event: PointerEvent): void => {
     const { drag } = this;
-    if (!drag) return;
     const point = this.point(event);
-    if (drag.kind === 'move') {
+    if (!drag) {
+      this.updateHover(point);
+      return;
+    }
+    if (drag.kind === 'resize') {
+      dragHandle(drag.mark, drag.handle, point, 4 * this.unit());
+      drag.moved = true;
+    } else if (drag.kind === 'crop') {
+      this.cropDraft = clampRect(resizeRect(drag.from, drag.handle, point, 8 * this.unit()), this.image);
+    } else if (drag.kind === 'move') {
       moveMark(drag.mark, point.x - drag.last.x, point.y - drag.last.y);
       drag.last = point;
       drag.moved = true;
@@ -431,13 +483,20 @@ export class ScreenshotEditor extends Modal {
     if (!drag || !this.state) return;
     this.drag = null;
     if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
-    if (drag.kind === 'move') {
+    if (drag.kind === 'move' || drag.kind === 'resize') {
       if (drag.moved) {
         roundMark(drag.mark);
-        this.history.push(drag.before);
+        this.record(drag.before);
         this.changed();
         if (drag.mark.type === 'pixelate' && pixelationArea(drag.mark) !== drag.from) this.noteBurnedArea(drag.from);
       }
+      return;
+    }
+    if (drag.kind === 'crop') {
+      const rect = this.cropDraft;
+      this.cropDraft = null;
+      if (rect) this.applyCrop({ x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) }, true);
+      else this.render();
       return;
     }
     const shape = this.shape(drag.start, this.point(event));
@@ -449,6 +508,7 @@ export class ScreenshotEditor extends Modal {
       : shape.type !== 'step' && shape.w >= minimum && shape.h >= minimum;
     if (!big) {
       this.render();
+      this.status.setText(shape.type === 'arrow' ? this.t.tooShort : this.t.tooSmall);
       return;
     }
     if (shape.type === 'crop') this.applyCrop(shape);
@@ -456,7 +516,8 @@ export class ScreenshotEditor extends Modal {
   };
 
   private onPointerCancel = (): void => {
-    if (this.drag?.kind === 'move' && this.drag.moved) this.state = JSON.parse(this.drag.before) as Annotations;
+    const drag = this.drag;
+    if ((drag?.kind === 'move' || drag?.kind === 'resize') && drag.moved) this.state = JSON.parse(drag.before) as Annotations;
     this.drag = null;
     this.draft = null;
     this.cropDraft = null;
@@ -562,6 +623,26 @@ export class ScreenshotEditor extends Modal {
     this.stepDot?.setCssProps({ '--editable-screenshots-fill': fill, '--editable-screenshots-ink': ink });
   }
 
+  // Shows what a press would grab: a handle to resize, a mark to move, or nothing beyond the tool's own pointer.
+  private updateHover(point: Point): void {
+    if (!this.state) return;
+    const reach = 7 * this.unit();
+    let hover: string | null = null;
+    if (this.tool === 'crop') {
+      const handle = handleAt(rectHandles(cropOf(this.state, this.image)), point, reach);
+      hover = handle ? handleCursors[handle] : null;
+    } else {
+      const handle = this.selected ? handleAt(markHandles(this.selected), point, reach) : null;
+      const crop = cropOf(this.state, this.image);
+      const grabs = this.tool === 'select' || this.tool === 'step';
+      const hit = handle || !grabs ? null : hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), point, this.unit());
+      if (handle) hover = handleCursors[handle];
+      else if (hit && (this.tool === 'select' || hit.type === 'step')) hover = 'move';
+    }
+    if (hover) this.stage.dataset.hover = hover;
+    else delete this.stage.dataset.hover;
+  }
+
   private shape(start: Point, end: Point): Shape {
     if (this.tool === 'arrow') {
       return { type: 'arrow', x1: Math.round(start.x), y1: Math.round(start.y), x2: Math.round(end.x), y2: Math.round(end.y) };
@@ -571,10 +652,11 @@ export class ScreenshotEditor extends Modal {
     return { type: this.tool === 'pixelate' ? 'pixelate' : 'highlight', ...rect };
   }
 
-  private applyCrop({ x, y, w, h }: Rect): void {
+  // A drawn crop ends the Crop tool; adjusting one by its handles keeps it, so the next edge can follow.
+  private applyCrop({ x, y, w, h }: Rect, keepTool = false): void {
     const whole = x === 0 && y === 0 && w === this.image.width && h === this.image.height;
     this.commit(() => { this.state!.crop = whole ? null : { x, y, w, h }; });
-    this.setTool('select');
+    if (!keepTool) this.setTool('select');
     const crop = cropOf(this.state!, this.image);
     const hidden = this.state!.marks.filter((mark) => !markVisible(mark, crop)).length;
     if (hidden) new Notice(this.t.hiddenMarks(hidden));
