@@ -17,6 +17,26 @@
   gap: var(--size-4-2);
 }
 
+/* Beside the title while the editor holds changes that aren't saved yet. */
+.editable-screenshots-unsaved {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  margin-inline-start: var(--size-4-3);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-normal);
+  vertical-align: middle;
+}
+
+.editable-screenshots-unsaved::before {
+  content: "";
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background-color: var(--interactive-accent);
+}
+
 /* Tools and Undo on the left, Cancel and Save on the right. Only Save carries the accent. */
 .editable-screenshots-toolbar {
   display: flex;
