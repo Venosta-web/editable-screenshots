@@ -119,6 +119,8 @@ npm run dev       # rebuild on change
 
 Copy `main.js`, `manifest.json` and `styles.css` to `<vault>/.obsidian/plugins/editable-screenshots/` to try it.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report bugs and open pull requests.
+
 ## Releasing
 
 1. On a branch, run `npm version <x.y.z> --no-git-tag-version`. It updates `package.json`, `manifest.json` and `versions.json`. Commit, open a PR, merge it.
