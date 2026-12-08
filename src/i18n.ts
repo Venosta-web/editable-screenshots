@@ -147,7 +147,7 @@ const en = {
   settingImageText: 'Recognize text in screenshots',
   settingImageTextDesc: 'Reads the text in screenshots embedded in notes in the indexed folders and writes it into a collapsed '
     + '“Image text” section beneath each embed, so Obsidian’s search finds the note. OCR runs on this device. Language data is '
-    + 'downloaded once from this plugin’s GitHub releases; no image or note leaves the device.',
+    + 'downloaded once from this plugin’s GitHub repository; no image or note leaves the device.',
   settingIndexedFolders: 'Indexed folders',
   settingIndexedFoldersDesc: 'Notes in these folders, and in folders inside them, get image text. Where the images are stored doesn’t matter.',
   settingIndexedFoldersNone: 'No folder yet: nothing is indexed.',
@@ -164,7 +164,7 @@ const en = {
   settingImageTextActions: 'Index and clean up',
   settingImageTextActionsDesc: 'Indexing first says how many notes it will change. Removing takes every image text section out of every note.',
   settingLanguageData: 'Language data on this device',
-  settingLanguageDataDesc: 'Downloaded when first needed. On a device without internet access, import the .traineddata.gz files from this version’s GitHub release instead.',
+  settingLanguageDataDesc: 'Downloaded when first needed. On a device without internet access, import the .traineddata.gz files from the “Language data” release on this plugin’s GitHub page instead.',
   indexImages: 'Index embedded images',
   removeImageText: 'Remove image text from all notes',
   importLanguageData: 'Import language data file',
@@ -193,7 +193,7 @@ const en = {
     + 'or import the file with “Import language data file”.',
   languageMismatch: (name: string) => `The downloaded language data for ${name} doesn’t match this version of the plugin, so it wasn’t used.`,
   importDone: (name: string) => `Language data for ${name} is ready on this device.`,
-  importUnknown: 'This file isn’t language data this version of the plugin knows. Use a .traineddata.gz file from this version’s GitHub release.',
+  importUnknown: 'This file isn’t language data this version of the plugin knows. Use a .traineddata.gz file from the “Language data” release on this plugin’s GitHub page.',
 };
 
 export type Strings = typeof en;
@@ -345,7 +345,7 @@ const de: Strings = {
   settingImageText: 'Text in Screenshots erkennen',
   settingImageTextDesc: 'Liest den Text in Screenshots, die in Notizen der indizierten Ordner eingebettet sind, und schreibt ihn in einen '
     + 'eingeklappten Abschnitt „Image text“ unter jede Einbettung, damit die Obsidian-Suche die Notiz findet. Die Texterkennung läuft auf diesem Gerät. '
-    + 'Sprachdaten werden einmal aus den GitHub-Releases dieses Plugins geladen; kein Bild und keine Notiz verlässt das Gerät.',
+    + 'Sprachdaten werden einmal aus dem GitHub-Repository dieses Plugins geladen; kein Bild und keine Notiz verlässt das Gerät.',
   settingIndexedFolders: 'Indizierte Ordner',
   settingIndexedFoldersDesc: 'Notizen in diesen Ordnern und ihren Unterordnern erhalten Bildtext. Wo die Bilder liegen, spielt keine Rolle.',
   settingIndexedFoldersNone: 'Noch kein Ordner: Es wird nichts indiziert.',
@@ -362,7 +362,7 @@ const de: Strings = {
   settingImageTextActions: 'Indizieren und aufräumen',
   settingImageTextActionsDesc: 'Vor dem Indizieren steht fest, wie viele Notizen sich ändern. Entfernen nimmt alle Bildtext-Abschnitte aus allen Notizen.',
   settingLanguageData: 'Sprachdaten auf diesem Gerät',
-  settingLanguageDataDesc: 'Werden beim ersten Bedarf geladen. Auf einem Gerät ohne Internetzugang stattdessen die .traineddata.gz-Dateien aus dem GitHub-Release dieser Version importieren.',
+  settingLanguageDataDesc: 'Werden beim ersten Bedarf geladen. Auf einem Gerät ohne Internetzugang stattdessen die .traineddata.gz-Dateien aus dem Release „Language data“ auf der GitHub-Seite dieses Plugins importieren.',
   indexImages: 'Eingebettete Bilder indizieren',
   removeImageText: 'Bildtext aus allen Notizen entfernen',
   importLanguageData: 'Sprachdaten-Datei importieren',
@@ -391,7 +391,7 @@ const de: Strings = {
     + 'oder importiere die Datei mit „Sprachdaten-Datei importieren“.',
   languageMismatch: (name) => `Die geladenen Sprachdaten für ${name} passen nicht zu dieser Plugin-Version und wurden nicht verwendet.`,
   importDone: (name) => `Die Sprachdaten für ${name} sind auf diesem Gerät bereit.`,
-  importUnknown: 'Diese Datei sind keine Sprachdaten, die diese Plugin-Version kennt. Verwende eine .traineddata.gz-Datei aus dem GitHub-Release dieser Version.',
+  importUnknown: 'Diese Datei sind keine Sprachdaten, die diese Plugin-Version kennt. Verwende eine .traineddata.gz-Datei aus dem Release „Language data“ auf der GitHub-Seite dieses Plugins.',
 };
 
 export function stringsFor(language: string): Strings {
