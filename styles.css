@@ -124,6 +124,13 @@
   cursor: default;
 }
 
+/* Over a mark that can be dragged, or one of the handles of the selected mark or the crop. */
+.editable-screenshots-stage[data-hover="move"] canvas { cursor: move; }
+.editable-screenshots-stage[data-hover="nwse"] canvas { cursor: nwse-resize; }
+.editable-screenshots-stage[data-hover="nesw"] canvas { cursor: nesw-resize; }
+.editable-screenshots-stage[data-hover="ns"] canvas { cursor: ns-resize; }
+.editable-screenshots-stage[data-hover="ew"] canvas { cursor: ew-resize; }
+
 .editable-screenshots-status {
   min-height: 1.5em;
   color: var(--text-muted);

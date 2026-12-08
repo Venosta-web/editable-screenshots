@@ -45,6 +45,7 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 | Pixelate | Ctrl/Cmd+B |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
+| Redo | Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y |
 | Save and close | Ctrl/Cmd+S or Enter |
 | Select the next or previous mark | Tab, Shift+Tab |
 | Move the selected mark | Arrow keys (with Shift: further) |

@@ -193,6 +193,63 @@ export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null 
   return null;
 }
 
+// The grips of a selected mark or of the crop: corners and edge middles of a rectangle, both ends of an arrow.
+export type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'start' | 'end';
+export interface HandlePoint extends Point { handle: Handle }
+
+export function rectHandles({ x, y, w, h }: Rect): HandlePoint[] {
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  return [
+    { handle: 'nw', x, y }, { handle: 'n', x: cx, y }, { handle: 'ne', x: x + w, y }, { handle: 'e', x: x + w, y: cy },
+    { handle: 'se', x: x + w, y: y + h }, { handle: 's', x: cx, y: y + h }, { handle: 'sw', x, y: y + h }, { handle: 'w', x, y: cy },
+  ];
+}
+
+export function markHandles(mark: Mark): HandlePoint[] {
+  if (mark.type === 'step') return [];
+  if (mark.type === 'arrow') return [{ handle: 'start', x: mark.x1, y: mark.y1 }, { handle: 'end', x: mark.x2, y: mark.y2 }];
+  return rectHandles(mark);
+}
+
+// The handle nearest to a point, if one lies within reach.
+export function handleAt(handles: HandlePoint[], point: Point, reach: number): Handle | null {
+  let best: Handle | null = null;
+  let distance = reach;
+  for (const handle of handles) {
+    const d = Math.hypot(point.x - handle.x, point.y - handle.y);
+    if (d <= distance) {
+      best = handle.handle;
+      distance = d;
+    }
+  }
+  return best;
+}
+
+// Moves the edges a handle stands for to a point. An edge stops short of the opposite one, so the rectangle never flips.
+export function resizeRect(rect: Rect, handle: Handle, point: Point, minimum: number): Rect {
+  let left = rect.x;
+  let top = rect.y;
+  let right = rect.x + rect.w;
+  let bottom = rect.y + rect.h;
+  if (handle.includes('w')) left = Math.min(point.x, right - minimum);
+  if (handle.includes('e')) right = Math.max(point.x, left + minimum);
+  if (handle.startsWith('n')) top = Math.min(point.y, bottom - minimum);
+  if (handle.startsWith('s')) bottom = Math.max(point.y, top + minimum);
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+// Drags one handle of a mark to a point: an end of an arrow, or the edges of a rectangle.
+export function dragHandle(mark: Mark, handle: Handle, point: Point, minimum: number): void {
+  if (mark.type === 'step') return;
+  if (mark.type === 'arrow') {
+    if (handle === 'start') { mark.x1 = point.x; mark.y1 = point.y; }
+    if (handle === 'end') { mark.x2 = point.x; mark.y2 = point.y; }
+    return;
+  }
+  Object.assign(mark, resizeRect(mark, handle, point, minimum));
+}
+
 // Resizes a mark from the keyboard: a rectangle by its bottom-right corner, an arrow by its tip. A step marker keeps its size.
 export function resizeMark(mark: Mark, dx: number, dy: number, minimum: number): void {
   if (mark.type === 'arrow') {
