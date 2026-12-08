@@ -25,14 +25,19 @@ Write one collapsed callout directly beneath the first embed of each Screenshot 
 ![[QNAP – Speicherpool erstellen.webp]]
 
 > [!image-text]- Image text
-> <!-- fingerprint: <SHA-256 of the Screenshot> -->
+> <!-- fingerprint: <SHA-256 of the Screenshot> languages: <codes, such as eng+deu> -->
 > <Recognized text>
+
 ```
 
 - The plugin recognizes its sections only by the `image-text` callout type.
 - The title is always "Image text". It does not follow the interface language, because teammates with different
   languages would otherwise keep rewriting it.
-- When the Fingerprint still matches the Screenshot, the plugin skips OCR and writes nothing.
+- A blank line follows the section. Without it, a line right below would continue the callout and vanish into it
+  while it is collapsed.
+- The comment records the languages too: changing the Second language makes the text out of date.
+- Recognized text is escaped where it would otherwise become Markdown, such as a line starting with `#` or `-`.
+- When the Fingerprint and languages still match, the plugin skips OCR and writes nothing.
 - Writes go through `Vault.process` and change only Image text sections.
 - When an embed is removed, its section is removed too.
 

@@ -223,3 +223,17 @@
   width: 88px;
   height: 88px;
 }
+
+/* Indexed folders in the settings: one row per folder, inside the setting's description. */
+.editable-screenshots-folders {
+  margin-top: var(--size-4-2);
+}
+
+.editable-screenshots-folders .setting-item {
+  padding: var(--size-4-1) 0;
+  border-top: none;
+}
+
+.editable-screenshots-folders-none {
+  color: var(--text-faint);
+}
