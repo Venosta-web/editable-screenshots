@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   countImageText, embedLinks, embeddedScreenshots, escapeLine, imageTextSections, tidyText, withImageText, withoutImageText,
-  type ImageText,
-} from '../src/imageText';
+  type ImageText, joinFrameTexts } from '../src/imageText';
 
 // Every link that ends in an image extension is a Screenshot at `img/<link>`.
 const resolve = (link: string) => (/\.(png|jpe?g|webp)$/i.test(link) ? `img/${link.split('/').pop() ?? link}` : null);
@@ -139,5 +138,12 @@ describe('embeddedScreenshots', () => {
   it('lists each Screenshot once, ignoring the text inside sections', () => {
     const out = withImageText('![[a.png]]\n![[b.png]]\n![[a.png]]', resolve, () => text('![[c.png]]'));
     expect(embeddedScreenshots(out, resolve)).toEqual(['img/a.png', 'img/b.png']);
+  });
+});
+
+describe('joinFrameTexts', () => {
+  it('keeps Frame order, a blank line apart, and leaves out Frames without text', () => {
+    expect(joinFrameTexts(['Step one  \n', '', '\n\n', 'Step two\nNext'])).toBe('Step one\n\nStep two\nNext');
+    expect(joinFrameTexts(['', ''])).toBe('');
   });
 });

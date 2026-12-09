@@ -247,6 +247,11 @@ export function tidyText(text: string): string {
   return text.split('\n').map((line) => line.replace(/\s+$/, '')).join('\n').replace(/^\n+|\n+$/g, '');
 }
 
+/** The Recognized text of a Screenshot sequence: each Frame's, in Frame order, a blank line apart. Frames without text add nothing. */
+export function joinFrameTexts(texts: string[]): string {
+  return texts.map(tidyText).filter(Boolean).join('\n\n');
+}
+
 // Recognized text must stay text: a line must not start a heading, list or quote, nothing may open a link, embed,
 // tag, comment, math or HTML, and the section's own comment must not be closed early.
 export function escapeLine(line: string): string {

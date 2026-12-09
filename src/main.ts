@@ -124,6 +124,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       secondLanguage: () => this.settings.imageTextLanguage,
       isScreenshot: (file): file is TFile => this.isScreenshot(file instanceof TFile ? file : null),
       mimeType: (file) => this.mimeType(file),
+      isSequence: (file) => this.app.vault.adapter.exists(framesPaths(file.path, this.settings.originalsFolder).record),
     });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
     this.addCommand({
