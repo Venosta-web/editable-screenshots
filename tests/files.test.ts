@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fileNamePart, framesPaths, isInOriginalsFolder, isScreenshotPath, originalForMarks, originalPaths, pastedImageBaseName, pastedImageName,
+  fileNamePart, framesPaths, isInOriginalsFolder, isSequenceRecord, screenshotForFrames, isScreenshotPath, originalForMarks, originalPaths, pastedImageBaseName, pastedImageName,
   screenshotBaseName, screenshotForOriginal, validFolderName,
 } from '../src/files';
 
@@ -115,5 +115,18 @@ describe('framesPaths', () => {
     expect(isInOriginalsFolder('a/_originals/shot.frames/k3f9.png', '_originals')).toBe(true);
     expect(isInOriginalsFolder('a/shot.frames/k3f9.png', '_originals')).toBe(false);
     expect(isInOriginalsFolder('_originals/notes/x.png', '_originals')).toBe(false);
+  });
+});
+
+describe('screenshotForFrames', () => {
+  it('finds the Screenshot sequence a sequence.json belongs to', () => {
+    const { record } = framesPaths('Attachments/Setup.webp', '_originals');
+    expect(isSequenceRecord(record)).toBe(true);
+    expect(screenshotForFrames(record)).toBe('Attachments/Setup.webp');
+    expect(screenshotForFrames(framesPaths('Setup.webp', '_originals').record)).toBe('Setup.webp');
+  });
+  it('does not mistake a marks JSON for one', () => {
+    expect(isSequenceRecord('Attachments/_originals/sequence.json')).toBe(false);
+    expect(isSequenceRecord('Attachments/_originals/Setup.json')).toBe(false);
   });
 });

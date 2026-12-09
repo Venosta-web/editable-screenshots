@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Annotations, Mark } from '../src/marks';
-import { burnPixelation, drawShot, encodingQuality, renderShot, type MarkStyle } from '../src/render';
+import { burnPixelation, drawShot, encodingQuality, renderFrame, renderShot, type MarkStyle } from '../src/render';
 
 // Obsidian's `Node.createEl` appends the new element to the node it is called on. Called on a Document,
 // that is a second root element, which the DOM refuses. Its global `createEl` makes a detached element.
@@ -98,6 +98,36 @@ describe('burning pixelation into the Original', () => {
     expect(main?.calls[0]).toBe('drawImage(0,0)');
     expect(main?.calls).toContain('drawImage(0,0,10,6,10,10,100,60)');
     expect(main?.calls.some((call) => call.startsWith('strokeRect'))).toBe(false);
+  });
+});
+
+describe('rendering a Frame of a Screenshot sequence', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('fills the whole canvas, centres the crop and cuts off everything outside it', async () => {
+    const canvases: { canvas: ReturnType<typeof fakeCanvas>; calls: string[]; type?: string }[] = [];
+    vi.stubGlobal('createEl', () => {
+      const canvas = fakeCanvas();
+      const { ctx, calls } = fakeContext(canvas);
+      const entry: (typeof canvases)[number] = { canvas, calls };
+      canvas.getContext = () => ctx;
+      canvas.toBlob = (done: (blob: Blob) => void, type?: string) => {
+        entry.type = type;
+        done(new Blob(['webp']));
+      };
+      canvases.push(entry);
+      return canvas;
+    });
+    const cropped: Annotations = { version: 1, crop: { x: 50, y: 40, w: 200, h: 100 }, marks: [] };
+    const placement = { canvas: { width: 600, height: 400 }, offset: { x: 200, y: 150 }, firstStep: 4 };
+    await expect(renderFrame(image, cropped, style, placement, 'failed')).resolves.toBeInstanceOf(ArrayBuffer);
+    const [main] = canvases;
+    expect([main?.canvas.width, main?.canvas.height, main?.type]).toEqual([600, 400, 'image/webp']);
+    const clip = main?.calls.indexOf('clip()') ?? -1;
+    expect(main?.calls.slice(0, clip + 1)).toEqual(['translate(200,150)', 'beginPath()', 'rect(0,0,200,100)', 'clip()']);
+    expect(main?.calls).toContain('translate(-50,-40)');
   });
 });
 

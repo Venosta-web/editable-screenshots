@@ -59,9 +59,25 @@ export interface FramesPaths {
 
 // A folder of its own, which plugin versions without Screenshot sequences never read or rewrite (ADR 0012).
 export function framesPaths(imagePath: string, folderName: string): FramesPaths {
-  const { folder: originals } = originalPaths(imagePath, folderName);
-  const folder = `${originals}/${baseName(imagePath).replace(/\.[^.]+$/, '')}.frames`;
+  return framesPathsOf(originalPaths(imagePath, folderName));
+}
+
+// Beside the marks JSON, under the same name.
+export function framesPathsOf(paths: OriginalPaths): FramesPaths {
+  const folder = paths.marks.replace(/\.json$/, '.frames');
   return { folder, record: `${folder}/sequence.json` };
+}
+
+export function isSequenceRecord(path: string): boolean {
+  return baseName(path) === 'sequence.json' && baseName(parentPath(path)).endsWith('.frames');
+}
+
+// Where the Screenshot sequence of a `sequence.json` lives: beside the folder of Originals, always a WebP.
+export function screenshotForFrames(recordPath: string): string {
+  const frames = parentPath(recordPath);
+  const parent = parentPath(parentPath(frames));
+  const name = `${baseName(frames).replace(/\.frames$/, '')}.webp`;
+  return parent ? `${parent}/${name}` : name;
 }
 
 export function isScreenshotPath(path: string): boolean {

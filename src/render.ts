@@ -17,6 +17,8 @@ export interface DrawOptions {
   showHidden?: boolean;
   draft?: Mark | null;
   selected?: Mark | null;
+  /** The number of the first Step marker: in a Screenshot sequence, numbering continues across Frames. */
+  firstStep?: number;
 }
 
 type Canvas2D = CanvasRenderingContext2D;
@@ -104,10 +106,10 @@ export function drawStep(ctx: Canvas2D, x: number, y: number, radius: number, un
 }
 
 export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, style: MarkStyle, options: DrawOptions): void {
-  const { view, showHidden = false, draft = null, selected = null } = options;
+  const { view, showHidden = false, draft = null, selected = null, firstStep = 1 } = options;
   const crop = cropOf(state, image);
   const unit = shotUnit(crop.w);
-  const numbers = stepNumbers(state.marks);
+  const numbers = stepNumbers(state.marks, firstStep);
   const marks = state.marks.filter((mark) => showHidden || markVisible(mark, crop));
   if (draft) marks.push(draft);
   ctx.save();
@@ -157,6 +159,13 @@ export function encodingQuality(type: string): number {
   return type === 'image/webp' ? 1 : 0.92;
 }
 
+async function encode(canvas: HTMLCanvasElement, type: string, failure: string): Promise<ArrayBuffer> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
+  });
+  return blob.arrayBuffer();
+}
+
 // The flattened image the note embeds: the crop with every visible mark drawn in.
 export async function renderShot(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
   const crop = cropOf(state, image);
@@ -166,10 +175,44 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error(failure);
   drawShot(ctx, image, state, style, { view: crop });
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
-  });
-  return blob.arrayBuffer();
+  return encode(canvas, type, failure);
+}
+
+/**
+ * One Frame of a Screenshot sequence as a lossless still WebP the size of the whole canvas: its crop with every visible
+ * mark drawn in, at `offset`, on a transparent background (ADR 0012).
+ */
+export async function renderFrame(image: ImageBitmap, state: Annotations, style: MarkStyle, frame: FramePlacement, failure: string): Promise<ArrayBuffer> {
+  const canvas = createEl('canvas');
+  canvas.width = frame.canvas.width;
+  canvas.height = frame.canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error(failure);
+  const crop = cropOf(state, image);
+  ctx.translate(frame.offset.x, frame.offset.y);
+  // The canvas is larger than the crop, so it no longer cuts off the image and marks around it.
+  ctx.beginPath();
+  ctx.rect(0, 0, crop.w, crop.h);
+  ctx.clip();
+  drawShot(ctx, image, state, style, { view: crop, firstStep: frame.firstStep });
+  return encode(canvas, 'image/webp', failure);
+}
+
+export interface FramePlacement {
+  canvas: { width: number; height: number };
+  offset: { x: number; y: number };
+  firstStep: number;
+}
+
+// The image as it is, in another format: a Frame's Original kept as a Screenshot's Original of another type.
+export async function reencode(image: ImageBitmap, type: string, failure: string): Promise<ArrayBuffer> {
+  const canvas = createEl('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error(failure);
+  ctx.drawImage(image, 0, 0);
+  return encode(canvas, type, failure);
 }
 
 // The Original with every pixelation burned in, uncropped and without the other marks (Secure pixelation).
@@ -183,10 +226,7 @@ export async function burnPixelation(image: ImageBitmap, state: Annotations, sty
   const unit = shotUnit(cropOf(state, image).w);
   ctx.drawImage(image, 0, 0);
   for (const mark of state.marks) if (mark.type === 'pixelate') drawMark(ctx, image, mark, unit, undefined, style);
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
-  });
-  return blob.arrayBuffer();
+  return encode(canvas, type, failure);
 }
 
 // The theme's interface font, so step numbers match the rest of the vault.

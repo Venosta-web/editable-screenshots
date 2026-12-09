@@ -18,8 +18,12 @@ import {
 } from './stepStyle';
 
 export interface Shot {
+  /** The Frame's id in a Screenshot sequence, or null for a Screenshot's own Original. */
+  id: string | null;
   /** The bytes of the Original, or of the image itself when it has none yet. */
   bytes: ArrayBuffer;
+  /** The MIME type of `bytes`. */
+  type: string;
   image: ImageBitmap;
   hasOriginal: boolean;
   state: Annotations;
@@ -27,9 +31,17 @@ export interface Shot {
   burnedAreas: string | null;
 }
 
+/** What the editor works on: one Shot per Frame, a single one for a plain Screenshot. */
+export interface Shots {
+  frames: Shot[];
+  /** How long each Frame shows, in milliseconds. */
+  interval: number;
+}
+
 export interface EditorHost {
-  load(file: TFile): Promise<Shot>;
-  save(file: TFile, shot: Shot, state: Annotations, unchanged: boolean): Promise<void>;
+  load(file: TFile): Promise<Shots>;
+  /** `states` has the marks of each Frame, in the order of `shots.frames`. */
+  save(file: TFile, shots: Shots, states: Annotations[], unchanged: boolean): Promise<void>;
   style(): MarkStyle;
   /** The Default step style. */
   stepStyle(): StepStyle;
@@ -104,6 +116,8 @@ export class ScreenshotEditor extends Modal {
   private nudged: Mark | null = null;
   private draft: Mark | null = null;
   private cropDraft: Rect | null = null;
+  private shots: Shots | null = null;
+  // Until the editor shows more than one Frame, it edits the first and keeps the others as they are.
   private shot: Shot | null = null;
   private state: Annotations | null = null;
   private initial = '';
@@ -189,19 +203,22 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async start(): Promise<void> {
-    let shot: Shot;
+    let shots: Shots;
     try {
-      shot = await this.host.load(this.file);
+      shots = await this.host.load(this.file);
     } catch (error) {
       console.error('Editable Screenshots: the image could not be loaded', error);
       new Notice(this.t.openFailed);
       this.dismiss();
       return;
     }
-    if (!this.opened) {
-      shot.image.close();
+    const shot = shots.frames[0];
+    if (!this.opened || !shot) {
+      for (const frame of shots.frames) frame.image.close();
+      if (!shot) this.dismiss();
       return;
     }
+    this.shots = shots;
     this.shot = shot;
     this.state = shot.state;
     this.initial = JSON.stringify(this.state);
@@ -686,12 +703,13 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async save(): Promise<void> {
-    if (!this.state || !this.shot || this.saving) return;
+    if (!this.state || !this.shots || this.saving) return;
     this.saving = true;
     this.updateControls();
     this.status.setText(this.t.saving);
     try {
-      await this.host.save(this.file, this.shot, this.state, !this.isDirty());
+      const states = this.shots.frames.map((frame) => (frame === this.shot ? this.state! : frame.state));
+      await this.host.save(this.file, this.shots, states, !this.isDirty());
       this.dismiss();
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
@@ -744,7 +762,7 @@ export class ScreenshotEditor extends Modal {
     this.opened = false;
     this.unsavedPrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
-    this.shot?.image.close();
+    for (const frame of this.shots?.frames ?? []) frame.image.close();
     this.contentEl.empty();
     this.host.onClosed();
   }

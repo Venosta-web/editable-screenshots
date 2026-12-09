@@ -109,8 +109,14 @@ const en = {
   outsideBody: (name: string) => `“${name}” was changed by another program after it was last saved here. `
     + 'Keep the changes to mark up the image as it is now; its old marks are dropped. '
     + 'Or restore it from its Original with its marks; the changes are discarded.',
+  outsideBodyFrames: (name: string) => `“${name}” was changed after it was last saved here, by another program or by an `
+    + 'older version of this plugin, which keeps only the first Frame of a Screenshot sequence. '
+    + 'Keep the changes to mark up the image as it is now; its Frames are dropped. '
+    + 'Or restore it from its Frames with their marks; the changes are discarded.',
   outsideKeep: 'Keep the changes',
   outsideRestore: 'Restore from the Original',
+  outsideRestoreFrames: 'Restore from the Frames',
+  animatedRefused: 'Animated images can’t be edited. Only Screenshot sequences made in the editor can.',
 
   settingsNotes: 'In notes',
   settingEditButton: 'Show edit button on hover',
@@ -326,8 +332,14 @@ const de: Strings = {
   outsideBody: (name) => `„${name}“ wurde seit dem letzten Speichern hier von einem anderen Programm geändert. `
     + 'Behältst du die Änderungen, bearbeitest du das Bild im jetzigen Zustand weiter; die alten Markierungen entfallen. '
     + 'Stellst du es aus dem Original wieder her, bleiben seine Markierungen erhalten; die Änderungen gehen verloren.',
+  outsideBodyFrames: (name) => `„${name}“ wurde seit dem letzten Speichern hier geändert, von einem anderen Programm oder `
+    + 'einer älteren Version dieses Plugins, die von einer Screenshot-Sequenz nur das erste Einzelbild behält. '
+    + 'Behältst du die Änderungen, bearbeitest du das Bild im jetzigen Zustand weiter; die Einzelbilder entfallen. '
+    + 'Stellst du es aus den Einzelbildern wieder her, bleiben ihre Markierungen erhalten; die Änderungen gehen verloren.',
   outsideKeep: 'Änderungen behalten',
   outsideRestore: 'Aus dem Original wiederherstellen',
+  outsideRestoreFrames: 'Aus den Einzelbildern wiederherstellen',
+  animatedRefused: 'Animierte Bilder lassen sich nicht bearbeiten, nur im Editor erstellte Screenshot-Sequenzen.',
 
   settingsNotes: 'In Notizen',
   settingEditButton: 'Bearbeiten-Schaltfläche beim Darüberfahren zeigen',
