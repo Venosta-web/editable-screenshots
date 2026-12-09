@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultLineStyle } from '../src/lineStyle';
 import type { Annotations, Mark } from '../src/marks';
-import { burnPixelation, drawShot, encodingQuality, reencode, renderFrame, renderShot, type MarkStyle } from '../src/render';
+import { burnPixelation, drawLineMark, drawShot, encodingQuality, reencode, renderFrame, renderShot, type MarkStyle } from '../src/render';
 
 // Obsidian's `Node.createEl` appends the new element to the node it is called on. Called on a Document,
 // that is a second root element, which the DOM refuses. Its global `createEl` makes a detached element.
@@ -8,7 +9,7 @@ class HierarchyRequestError extends Error {
   override name = 'HierarchyRequestError';
 }
 
-const style: MarkStyle = { mark: '#e33', font: 'sans-serif' };
+const style: MarkStyle = { font: 'sans-serif' };
 const image = { width: 400, height: 300, close() {} } as unknown as ImageBitmap;
 
 // A 2D context that records what it draws and how deep its save stack goes.
@@ -52,7 +53,25 @@ const obsidianDocument = {
 
 const state = (marks: Mark[]): Annotations => ({ version: 1, crop: null, marks, textAreas: [] });
 const pixelate: Mark = { type: 'pixelate', x: 10, y: 10, w: 100, h: 60 };
-const highlight: Mark = { type: 'highlight', x: 200, y: 100, w: 80, h: 50 };
+const highlight: Mark = { type: 'highlight', x: 200, y: 100, w: 80, h: 50, ...defaultLineStyle };
+
+it('draws each line mark in its own colour and scales its stroke without moving its bounds or tip', () => {
+  const { ctx, calls } = fakeContext(fakeCanvas());
+  drawLineMark(ctx, { ...highlight, size: 'small', colour: '#1971c2' }, 1);
+  expect(ctx.strokeStyle).toBe('#1971c2');
+  expect(ctx.lineWidth).toBe(2);
+  expect(calls).toContain('strokeRect(200,100,80,50)');
+  drawLineMark(ctx, { type: 'arrow', x1: 10, y1: 30, x2: 110, y2: 30, size: 'medium', colour: '#2f9e44' }, 1);
+  expect(ctx.strokeStyle).toBe('#2f9e44');
+  expect(ctx.fillStyle).toBe('#2f9e44');
+  expect(ctx.lineWidth).toBe(3);
+  expect(calls).toContain('lineTo(98.8,30)');
+  calls.length = 0;
+  drawLineMark(ctx, { type: 'arrow', x1: 10, y1: 30, x2: 110, y2: 30, size: 'large', colour: '#2f9e44' }, 1);
+  expect(ctx.lineWidth).toBe(4.5);
+  expect(calls).toContain('moveTo(110,30)');
+  expect(calls).toContain('lineTo(94.6,30)');
+});
 
 describe('drawing a pixelated area', () => {
   beforeEach(() => {

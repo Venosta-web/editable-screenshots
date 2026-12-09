@@ -1,6 +1,6 @@
 // Where a Screenshot's Originals are kept: read, written, moved, paired and thrown away. A plain Screenshot keeps one
 // Original and its marks JSON; a Screenshot sequence keeps a folder with each Frame's Original and `sequence.json`
-// (ADR 0013). Callers ask for a Screenshot's Originals by its path and never need to know which kind it is. The
+// (ADR 0014). Callers ask for a Screenshot's Originals by its path and never need to know which kind it is. The
 // Screenshot itself, and anything else Obsidian should see change, goes through the host.
 import type { DataAdapter } from 'obsidian';
 import type { EditedFrame, ScreenshotFrames, Shot } from './editor';
@@ -46,6 +46,8 @@ export interface OriginalsHost {
   pixelation(): Pixelation;
   /** The Default step style, for Step markers saved without one. */
   stepStyle(): StepStyle;
+  /** The user's mark colour, for highlights and arrows saved without a colour of their own. */
+  markColour(): string;
   markStyle(): MarkStyle;
   /** The Screenshot itself, read and written through the Vault so Obsidian sees it change. */
   readScreenshot(path: string): Promise<ArrayBuffer>;
@@ -285,7 +287,7 @@ export class ScreenshotOriginals {
   private async sequence(): Promise<{ frames: FramesPaths; record: SequenceRecord } | null> {
     const frames = framesPaths(this.paths);
     if (!frames || !(await this.adapter.exists(frames.record))) return null;
-    const record = readSequence(await this.adapter.read(frames.record), this.host.stepStyle());
+    const record = readSequence(await this.adapter.read(frames.record), this.host.stepStyle(), this.host.markColour());
     return record ? { frames, record } : null;
   }
 
@@ -373,7 +375,7 @@ export class ScreenshotOriginals {
     let burnedAreas: string | null = null;
     if (hasOriginal && await adapter.exists(paths.marks)) {
       const text = await adapter.read(paths.marks);
-      state = readAnnotations(text, image, this.host.stepStyle());
+      state = readAnnotations(text, image, this.host.stepStyle(), this.host.markColour());
       if (readRecord(text).burned) burnedAreas = pixelationKey(state);
     }
     return { frames: [{ id: null, bytes, type, image, hasOriginal, state, burnedAreas }], interval: defaultInterval };
@@ -470,7 +472,7 @@ export class ScreenshotOriginals {
   }
 
   // A Screenshot sequence: each Frame's Original in the sequence's folder, the animated WebP, and `sequence.json` with
-  // its Fingerprint last (ADR 0002, 0013). Everything is rendered before anything is written, so a failed render
+  // its Fingerprint last (ADR 0002, 0014). Everything is rendered before anything is written, so a failed render
   // leaves the Screenshot as it was. A Screenshot that becomes one is then renamed to `.webp`, and its own Original
   // moves in as a Frame.
   private async writeSequence(edited: ScreenshotFrames<EditedFrame>): Promise<void> {
@@ -738,7 +740,7 @@ export class Originals {
     const image = await createImageBitmap(new Blob([await adapter.readBinary(original)], { type }));
     try {
       const text = await adapter.read(marks);
-      const state = readAnnotations(text, image, this.host.stepStyle());
+      const state = readAnnotations(text, image, this.host.stepStyle(), this.host.markColour());
       await adapter.writeBinary(original, await burnPixelation(image, state, this.host.markStyle(), type, strings().renderFailed));
       await adapter.write(marks, serializeAnnotations(state, { fingerprint: readRecord(text).fingerprint, burned: true }));
       return true;
@@ -750,7 +752,7 @@ export class Originals {
   // The Screenshot sequence itself does not change, so its Fingerprint stays.
   private async burnInFrames(recordPath: string, ids: Set<string>): Promise<number> {
     const { adapter } = this.store;
-    const sequence = readSequence(await adapter.read(recordPath), this.host.stepStyle());
+    const sequence = readSequence(await adapter.read(recordPath), this.host.stepStyle(), this.host.markColour());
     if (!sequence) return 0;
     const folder = parentPath(recordPath);
     let burned = 0;

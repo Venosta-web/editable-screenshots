@@ -1,5 +1,5 @@
 // Reads and writes the WebP container, and spots animated PNGs. The image data itself is never decoded or
-// encoded here: Chromium encodes each Frame, and this joins the results into one animated file (ADR 0013).
+// encoded here: Chromium encodes each Frame, and this joins the results into one animated file (ADR 0014).
 // Nothing here touches Obsidian or the DOM.
 
 export interface ImageSize { width: number; height: number }

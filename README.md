@@ -54,9 +54,11 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 | Place a mark with the current tool | Space |
 | Delete the selected mark | Delete or Backspace |
 | Back to Select, or close | Esc |
-| Size and colour of the selected step marker | Shift+F10 or the Menu key |
+| Size and colour of the selected step marker, highlight, or arrow | Shift+F10 or the Menu key |
 
 Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next; the dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
+
+Highlights and arrows also keep their own size and colour. Right-click a placed mark to edit it, apply its style to every mark of that kind on the screenshot, or use its style for new ones. Right-click the **Highlight** or **Arrow** button to edit that tool’s default. Size changes the thickness of a highlight outline or arrow shaft and the size of the arrowhead.
 
 While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
 
@@ -93,7 +95,7 @@ Obsidian's search can't read the text inside an image. With **Recognize text in 
 > Speicherpool erstellen
 ```
 
-Searching for an error message or a dialog title then finds the note that shows the screenshot. The text is part of the note, so it syncs, shows up in Git and is found by other search tools too. It is off by default.
+Searching for an error message or a dialog title then finds the note that shows the screenshot. The text is part of the note, so it syncs, shows up in Git and is found by other search tools too. Recognition is off by default. Reading view hides Image text sections by default. Turn on **Show image text in Reading view** to see them. They remain searchable either way and are available in Live Preview and Source mode.
 
 1. Turn on **Recognize text in screenshots** and add your **Indexed folders**. A folder counts for the notes in it, wherever their images are stored.
 2. Run **Index embedded images** from the settings or the command palette. It says how many notes it will change before it writes anything, and shows its progress in the status bar. **Stop indexing** stops it.
@@ -124,8 +126,8 @@ The plugin works with files only through Obsidian's API. It doesn't use Node's f
 - **Open editor after pasting an image**: pasting a single image into a note saves it as an attachment and opens the editor. Off by default.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
 - **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
-- **Highlights and arrows**: their colour.
-- **Text in screenshots**: whether to recognize text, the **Indexed folders**, the **Second language**, and whether this device indexes. See [Text in screenshots](#text-in-screenshots).
+- **Highlights** and **Arrows**: separate default sizes and colours for new marks.
+- **Text in screenshots** includes **Recognize text in screenshots**, **Show image text in Reading view**, **Indexed folders**, **Second language**, and whether this device indexes. See [Text in screenshots](#text-in-screenshots).
 - **Language data on this device**: **Import language data file**, for a device without internet access. Otherwise language data downloads when first needed. See [Network, files and privacy](#network-files-and-privacy).
 
 The interface follows Obsidian's language: German or English.

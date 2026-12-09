@@ -18,13 +18,15 @@ import { Originals, type RestoreSource } from './originals';
 import { themeFont, type MarkStyle } from './render';
 import { isAnimatedImage } from './webp';
 import {
-  SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type IndexingState, type LanguageData, type Settings, type SettingsHost,
+  SettingsTab, defaultLineStyleOf, defaultStepStyleOf, readSettings, storedPixelation, type IndexingState, type LanguageData,
+  type Settings, type SettingsHost,
 } from './settings';
 
 // Per device, not in the synced settings: whether this device is an Indexing device.
 const indexingHereKey = 'editable-screenshots-indexing-here';
 // The recognitionVersion this device last told the user about (ADR 0010).
 const recognitionNoticeKey = 'editable-screenshots-recognition-notice';
+const hideImageTextClass = 'editable-screenshots-hide-image-text';
 
 type OutsideEditChoice = 'keep' | 'restore';
 
@@ -138,6 +140,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.watchWindow(this.app.workspace.containerEl.doc);
     this.registerEvent(this.app.workspace.on('window-open', (win) => this.watchWindow(win.doc)));
     this.registerEvent(this.app.workspace.on('window-close', (win) => {
+      win.doc.body.classList.remove(hideImageTextClass);
       this.editButtons.get(win.doc)?.destroy();
       this.editButtons.delete(win.doc);
     }));
@@ -161,6 +164,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (!this.movingOriginals && this.isScreenshot(file)) void this.originals.hold(file.path);
     }));
     this.app.workspace.onLayoutReady(() => {
+      // Pop-outs may already be open when the plugin is enabled.
+      this.app.workspace.iterateAllLeaves((leaf) => this.watchWindow(leaf.view.containerEl.doc));
       // Obsidian reports every file as created while the vault loads, so only later ones count.
       this.registerEvent(this.app.vault.on('create', (file) => {
         if (!this.isScreenshot(file)) return;
@@ -193,7 +198,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.editor?.dismiss();
     void this.imageText.destroy();
     this.originals.dispose();
-    for (const button of this.editButtons.values()) button.destroy();
+    for (const [doc, button] of this.editButtons) {
+      doc.body.classList.remove(hideImageTextClass);
+      button.destroy();
+    }
     this.editButtons.clear();
   }
 
@@ -213,6 +221,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       folderName: () => this.settings.originalsFolder,
       pixelation: () => this.settings.pixelation,
       stepStyle: () => defaultStepStyleOf(this.settings),
+      markColour: () => this.settings.markColour,
       markStyle: () => this.style(),
       readScreenshot: (path) => vault.readBinary(fileAt(path)),
       writeScreenshot: (path, bytes) => vault.modifyBinary(fileAt(path), bytes),
@@ -229,8 +238,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     });
   }
 
-  // Right-click menu and Edit button for the embedded images of one window.
   private watchWindow(doc: Document): void {
+    if (this.editButtons.has(doc)) return;
+    this.updateImageTextVisibility(doc);
     this.registerDomEvent(doc, 'contextmenu', (event) => this.handleImageMenu(event));
     const button = new EditButton(doc, {
       enabled: () => this.settings.editButton && !this.editor,
@@ -246,7 +256,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   async saveSettings(): Promise<void> {
+    for (const doc of this.editButtons.keys()) this.updateImageTextVisibility(doc);
     await this.saveData(this.settings);
+  }
+
+  private updateImageTextVisibility(doc: Document): void {
+    doc.body.classList.toggle(hideImageTextClass, !this.settings.showImageTextInReadingView);
   }
 
   // Stored as text: Obsidian drops a stored `false` and would read it back as unset.
@@ -356,7 +371,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private style(): MarkStyle {
-    return { mark: this.settings.markColour, font: themeFont(activeDocument) };
+    return { font: themeFont(activeDocument) };
   }
 
   // An image the editor can open: not an Original itself.
@@ -430,6 +445,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       stepStyle: () => defaultStepStyleOf(this.settings),
       setStepStyle: async ({ size, fill, ink }) => {
         Object.assign(this.settings, { stepSize: size, stepColour: fill, stepInkColour: ink });
+        await this.saveSettings();
+      },
+      lineStyle: (tool) => defaultLineStyleOf(this.settings, tool),
+      setLineStyle: async (tool, { size, colour }) => {
+        this.settings[`${tool}Size`] = size;
+        this.settings[`${tool}Colour`] = colour;
         await this.saveSettings();
       },
       pixelation: () => this.settings.pixelation,

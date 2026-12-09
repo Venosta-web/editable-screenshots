@@ -6,6 +6,7 @@ import { fingerprintOf } from '../src/fingerprint';
 import { emptyAnnotations, serializeAnnotations, type Annotations } from '../src/marks';
 import { deleteGrace, Originals, type OriginalsAdapter, type OriginalsHost } from '../src/originals';
 import { readSequence, serializeSequence } from '../src/sequence';
+import { defaultLineStyle } from '../src/lineStyle';
 import { defaultStepStyle } from '../src/stepStyle';
 import { demuxFrames } from '../src/webp';
 
@@ -144,7 +145,8 @@ beforeEach(() => {
     folderName: () => '_originals',
     pixelation: () => 'reversible',
     stepStyle: () => defaultStepStyle,
-    markStyle: () => ({ mark: '#e33', font: 'sans-serif' }),
+    markColour: () => '#e33',
+    markStyle: () => ({ font: 'sans-serif' }),
     readScreenshot: (path) => adapter.readBinary(path),
     writeScreenshot: (path, data) => adapter.writeBinary(path, data),
     renameScreenshot: (path, target) => adapter.rename(path, target),
@@ -161,7 +163,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const marked = (): Annotations => ({ ...emptyAnnotations(), marks: [{ type: 'highlight', x: 1, y: 1, w: 2, h: 2 }] });
+const marked = (): Annotations => ({ ...emptyAnnotations(), marks: [{ type: 'highlight', x: 1, y: 1, w: 2, h: 2, ...defaultLineStyle }] });
 
 function shot(fields: Partial<Shot> = {}): Shot {
   return {
@@ -225,6 +227,14 @@ describe('a plain Screenshot', () => {
     const [fresh] = (await originals.of('new.png').load()).frames;
     expect(fresh).toMatchObject({ hasOriginal: false });
     expect(text(fresh!.bytes)).toBe('new');
+  });
+
+  it('gives a highlight saved without a colour the user\'s mark colour', async () => {
+    adapter.add('shot.png', bytes('rendered'));
+    adapter.add('_originals/shot.png', bytes('clear'));
+    adapter.add('_originals/shot.json', JSON.stringify({ crop: null, marks: [{ type: 'highlight', x: 1, y: 1, w: 2, h: 2 }] }));
+    const [frame] = (await originals.of('shot.png').load()).frames;
+    expect(frame!.state.marks[0]).toMatchObject({ type: 'highlight', colour: '#e33' });
   });
 
   it('reads no Text areas from marks an Outside edit has outdated', async () => {

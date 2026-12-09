@@ -63,6 +63,12 @@ _Avoid_: Box, frame
 **Arrow**:
 A mark that points from a start to a tip at a small target.
 
+**Line style**:
+The colour and size of a Highlight or Arrow. Size means the thickness of the Highlight outline or the thickness of the Arrow shaft and the size of its head.
+
+**Default line style**:
+The Line style a new Highlight or Arrow gets when placed. Each kind has its own default, and each placed mark keeps the style it already has.
+
 **Pixelation**:
 A mark that obscures part of a Screenshot by coarsening its pixels.
 _Avoid_: Blur, redaction
@@ -97,7 +103,7 @@ _Avoid_: Parent note, owning note
 A Screenshot with no Embedding note. Its text is not recognized, because no note exists for a search to lead to.
 
 **Image text section**:
-The collapsed section beneath the first embed of a Screenshot in an Embedding note. It holds the Screenshot's Recognized text, Fingerprint, Text areas and Recognition version.
+A section stored beneath the first embed of a Screenshot in an Embedding note. It holds the Screenshot's Recognized text, Fingerprint, Text areas and Recognition version. When shown, it appears collapsed by default.
 _Avoid_: OCR block, text callout
 
 **Pending recognition**:

@@ -4,6 +4,7 @@ import {
   clampInterval, defaultInterval, firstStepNumbers, fitToImage, maxInterval, minInterval, newFrameId, readSequence,
   frameTextAreas, sequenceLayout, serializeSequence, type SequenceRecord,
 } from '../src/sequence';
+import { defaultLineStyle } from '../src/lineStyle';
 import { defaultStepStyle } from '../src/stepStyle';
 
 const step = (x: number, y: number): StepMark => ({ type: 'step', x, y, ...defaultStepStyle });
@@ -136,7 +137,7 @@ describe('frameTextAreas', () => {
 describe('Step marker numbering across Frames', () => {
   it('continues from one Frame to the next', () => {
     const frames: Annotations[] = [
-      { version: 1, crop: null, marks: [step(0, 0), { type: 'highlight', x: 0, y: 0, w: 1, h: 1 }, step(1, 1)], textAreas: [] },
+      { version: 1, crop: null, marks: [step(0, 0), { type: 'highlight', x: 0, y: 0, w: 1, h: 1, ...defaultLineStyle }, step(1, 1)], textAreas: [] },
       emptyAnnotations(),
       { version: 1, crop: null, marks: [step(2, 2), step(3, 3)], textAreas: [] },
     ];

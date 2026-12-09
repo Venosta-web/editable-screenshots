@@ -362,7 +362,7 @@ export class ImageTextIndexer {
     return { changed, failed };
   }
 
-  // An animated image the plugin did not make is not a Screenshot, so its text is not read (ADR 0013).
+  // An animated image the plugin did not make is not a Screenshot, so its text is not read (ADR 0014).
   private async readable(file: TFile, bytes: ArrayBuffer): Promise<boolean> {
     return !isAnimatedImage(new Uint8Array(bytes)) || await this.host.isSequence(file);
   }

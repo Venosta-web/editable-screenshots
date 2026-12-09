@@ -1,5 +1,5 @@
 // A Screenshot sequence: its Frames, their order and the interval, kept in `sequence.json` in the sequence's own
-// folder beside the Originals (ADR 0013). Nothing here touches Obsidian or the DOM.
+// folder beside the Originals (ADR 0014). Nothing here touches Obsidian or the DOM.
 import { clampRect, readAnnotations, screenshotTextAreas, type Annotations, type Point, type Rect, type Size } from './marks';
 import { defaultStepStyle, type StepStyle } from './stepStyle';
 
@@ -43,7 +43,7 @@ const unbounded = { width: Infinity, height: Infinity };
  * Frame's own id with an image extension: the JSON never points outside the sequence's folder. Null when nothing
  * usable is left.
  */
-export function readSequence(text: string, fallback: StepStyle = defaultStepStyle): SequenceRecord | null {
+export function readSequence(text: string, fallback: StepStyle = defaultStepStyle, legacyLineColour?: string): SequenceRecord | null {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -60,7 +60,7 @@ export function readSequence(text: string, fallback: StepStyle = defaultStepStyl
     if (typeof id !== 'string' || !frameIdPattern.test(id) || ids.has(id)) continue;
     if (typeof original !== 'string' || originalPattern.exec(original)?.[1] !== id) continue;
     ids.add(id);
-    frames.push({ id, original, state: readAnnotations(JSON.stringify(frame), unbounded, fallback), burned: burned === true });
+    frames.push({ id, original, state: readAnnotations(JSON.stringify(frame), unbounded, fallback, legacyLineColour), burned: burned === true });
   }
   if (!frames.length) return null;
   const fingerprint = typeof record.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(record.fingerprint) ? record.fingerprint : null;
@@ -110,7 +110,7 @@ export interface SequenceLayout {
 
 /**
  * The one canvas an animated image has, from the size each Frame shows at (its crop). Smaller Frames are centred,
- * never scaled, so their text stays sharp and their Step markers keep their size (ADR 0013).
+ * never scaled, so their text stays sharp and their Step markers keep their size (ADR 0014).
  */
 export function sequenceLayout(frames: Size[]): SequenceLayout {
   const canvas = {

@@ -1,14 +1,12 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
 import {
   cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
-  type Annotations, type HandlePoint, type Item, type Mark, type Rect, type TextArea,
+  type Annotations, type HandlePoint, type Item, type LineMark, type Mark, type Rect, type TextArea,
 } from './marks';
+import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
 import type { StepColours } from './stepStyle';
 
-// What the marks do not keep themselves. Step markers carry their own Step style.
 export interface MarkStyle {
-  /** Highlights and arrows. */
-  mark: string;
   font: string;
 }
 
@@ -59,18 +57,27 @@ function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: num
         ctx.drawImage(small, 0, 0, small.width, small.height, x, y, w, h);
       }
     }
-  } else if (mark.type === 'highlight') {
-    ctx.strokeStyle = style.mark;
-    ctx.lineWidth = 3 * unit;
+  } else if (mark.type === 'highlight' || mark.type === 'arrow') {
+    drawLineMark(ctx, mark, unit);
+  } else if (mark.type === 'step') {
+    drawStep(ctx, mark.x, mark.y, stepRadius(mark, unit), unit, String(number ?? ''), mark, style.font);
+  }
+  ctx.restore();
+}
+
+// Draws a highlight or arrow on the screenshot and in the custom colour preview.
+export function drawLineMark(ctx: Canvas2D, mark: LineMark, unit: number): void {
+  ctx.save();
+  ctx.strokeStyle = mark.colour;
+  ctx.lineWidth = lineWidths[mark.size] * unit;
+  if (mark.type === 'highlight') {
     ctx.lineJoin = 'round';
     ctx.strokeRect(mark.x, mark.y, mark.w, mark.h);
-  } else if (mark.type === 'arrow') {
+  } else {
     const { x1, y1, x2, y2 } = mark;
     const angle = Math.atan2(y2 - y1, x2 - x1);
-    const head = Math.min(16 * unit, Math.hypot(x2 - x1, y2 - y1));
-    ctx.strokeStyle = style.mark;
-    ctx.fillStyle = style.mark;
-    ctx.lineWidth = 3 * unit;
+    const head = Math.min(arrowHeads[mark.size] * unit, Math.hypot(x2 - x1, y2 - y1));
+    ctx.fillStyle = mark.colour;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x1, y1);
@@ -78,12 +85,10 @@ function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: num
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(x2, y2);
-    ctx.lineTo(x2 - head * Math.cos(angle - 0.45), y2 - head * Math.sin(angle - 0.45));
-    ctx.lineTo(x2 - head * Math.cos(angle + 0.45), y2 - head * Math.sin(angle + 0.45));
+    ctx.lineTo(x2 - head * Math.cos(angle - arrowHeadAngle), y2 - head * Math.sin(angle - arrowHeadAngle));
+    ctx.lineTo(x2 - head * Math.cos(angle + arrowHeadAngle), y2 - head * Math.sin(angle + arrowHeadAngle));
     ctx.closePath();
     ctx.fill();
-  } else if (mark.type === 'step') {
-    drawStep(ctx, mark.x, mark.y, stepRadius(mark, unit), unit, String(number ?? ''), mark, style.font);
   }
   ctx.restore();
 }
@@ -216,7 +221,7 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
 
 /**
  * One Frame of a Screenshot sequence as a lossless still WebP the size of the whole canvas: its crop with every visible
- * mark drawn in, at `offset`, on a transparent background (ADR 0013).
+ * mark drawn in, at `offset`, on a transparent background (ADR 0014).
  */
 export async function renderFrame(image: ImageBitmap, state: Annotations, style: MarkStyle, frame: FramePlacement, failure: string): Promise<ArrayBuffer> {
   const { canvas, ctx } = newCanvas(frame.canvas.width, frame.canvas.height, failure);

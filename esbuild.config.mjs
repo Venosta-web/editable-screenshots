@@ -2,21 +2,21 @@ import esbuild from 'esbuild';
 import process from 'node:process';
 import { builtinModules, createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { fixedCore, nodeRequires } from './tesseract-core-fix.mjs';
+import { bundledTesseractFiles, fixedCore, nodeRequires } from './tesseract-core-fix.mjs';
 
 const production = process.argv[2] === 'production';
 
-// `import text from 'inline:<package file>'` bundles that file as a string. The OCR worker and its WASM core load
+// `import text from 'inline:<asset>'` bundles that file as a string. The OCR worker and its WASM core load
 // this way, because a community plugin must not download code after it is installed (ADR 0006). The core loses its
 // Node branches on the way in, so main.js never mentions `require("fs")` (ADR 0009).
 const require = createRequire(import.meta.url);
 const inlineText = {
   name: 'inline-text',
   setup(build) {
-    build.onResolve({ filter: /^inline:/ }, (args) => ({
-      path: require.resolve(args.path.slice('inline:'.length)),
-      namespace: 'inline-text',
-    }));
+    build.onResolve({ filter: /^inline:/ }, (args) => {
+      const asset = args.path.slice('inline:'.length);
+      return { path: require.resolve(bundledTesseractFiles[asset]), namespace: 'inline-text' };
+    });
     build.onLoad({ filter: /.*/, namespace: 'inline-text' }, async (args) => {
       const text = await readFile(args.path, 'utf8');
       return { contents: /tesseract-core[^/\\]*\.js$/.test(args.path) ? fixedCore(text) : text, loader: 'text' };
