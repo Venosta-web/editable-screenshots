@@ -157,6 +157,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
       if (file instanceof TFile) this.imageText.noteRenamed(file, oldPath);
+      if (this.isScreenshot(file)) this.imageText.screenshotRenamed(file, oldPath);
       if (!this.movingOriginals && this.isScreenshot(file) && !isInOriginalsFolder(oldPath, this.settings.originalsFolder)) {
         void this.moveOriginal(oldPath, file.path);
       }
@@ -286,20 +287,31 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     if (!(await confirm(this.app, t, t.indexTitle, t.indexBody(notes.length), t.indexConfirm))) return;
     const status = this.addStatusBarItem();
     this.indexingRun = (async () => {
-      const missing = !(await this.imageText.hasLanguages());
-      const downloading = missing ? new Notice(t.languageDownloading, 0) : null;
-      this.setIndexingState(missing ? { downloading: true } : { downloading: false, done: 0, total: notes.length });
+      let progress = { done: 0, total: notes.length };
+      let languageError: string | null = null;
+      const showProgress = ({ done, total }: typeof progress) => {
+        progress = { done, total };
+        status.setText(t.indexing(Math.min(done + 1, total), total));
+        this.setIndexingState({ downloading: false, done, total });
+      };
       try {
-        await this.imageText.prepareLanguages();
-        downloading?.hide();
-        const { changed, failed } = await this.imageText.update(notes, ({ done, total }) => {
-          status.setText(t.indexing(Math.min(done + 1, total), total));
-          this.setIndexingState({ downloading: false, done, total });
+        const { changed, failed } = await this.imageText.update(notes, showProgress, async () => {
+          const missing = !(await this.imageText.hasLanguages());
+          const downloading = missing ? new Notice(t.languageDownloading, 0) : null;
+          if (missing) this.setIndexingState({ downloading: true });
+          try {
+            await this.imageText.prepareLanguages();
+          } catch (error) {
+            languageError = languageErrorMessage(t, error);
+            throw error;
+          } finally {
+            downloading?.hide();
+            if (missing) showProgress(progress);
+          }
         });
         new Notice(this.imageText.wasCancelled ? t.indexStopped : t.indexDone(changed));
-        if (failed) new Notice(t.indexFailed(failed));
+        if (failed) new Notice(languageError ?? t.indexFailed(failed));
       } catch (error) {
-        downloading?.hide();
         const message = languageErrorMessage(t, error);
         if (!message) console.error('Editable Screenshots: indexing failed', error);
         new Notice(message ?? t.indexFailed(notes.length));

@@ -34,7 +34,12 @@ const settleDelay = 3000;
 // The OCR worker holds a lot of memory: it stops when nothing was read for this long.
 const idleTimeout = 60_000;
 // Stands in for Recognized text not read yet, when counting what would change.
-const pending: ImageText = { fingerprint: '', languages: '', areas: '', recognition: recognitionVersion, text: '\u0000' };
+const unread: ImageText = { fingerprint: '', languages: '', areas: '', recognition: recognitionVersion, text: '\u0000' };
+type RecognitionSource = Pick<ImageText, 'fingerprint' | 'areas'>;
+
+function sameSource(first: RecognitionSource, second: RecognitionSource): boolean {
+  return first.fingerprint === second.fingerprint && first.areas === second.areas;
+}
 
 export class ImageTextIndexer {
   private readonly engine = new OcrEngine();
@@ -42,6 +47,7 @@ export class ImageTextIndexer {
   // Recognized text by Fingerprint, languages and Text areas, so a Screenshot embedded in several notes is read once.
   private readonly recognized = new Map<string, string>();
   private readonly waiting = new Map<string, number>();
+  private readonly movedScreenshots = new Map<string, TFile>();
   // The Screenshots each note embeds, as last seen, so an edit that leaves them alone changes nothing.
   private readonly knownEmbeds = new Map<string, string>();
   private queue: Promise<void> = Promise.resolve();
@@ -108,15 +114,18 @@ export class ImageTextIndexer {
   }
 
   /** Brings the notes' sections up to date, one note after another. Resolves with how many notes changed. */
-  async update(notes: TFile[], onProgress: (progress: Progress) => void): Promise<{ changed: number; failed: number }> {
+  async update(
+    notes: TFile[], onProgress: (progress: Progress) => void, prepareRecognition?: () => Promise<void>,
+  ): Promise<{ changed: number; failed: number }> {
     this.cancelled = false;
     let changed = 0;
     let failed = 0;
-    await this.prepareLanguages();
+    let preparation: Promise<void> | undefined;
+    const prepare = prepareRecognition && (() => preparation ??= prepareRecognition());
     for (const [index, note] of notes.entries()) {
       if (this.cancelled) break;
       onProgress({ done: index, total: notes.length });
-      const result = await this.enqueue(() => this.updateNote(note, true));
+      const result = await this.enqueue(() => this.updateNote(note, true, prepare));
       if (result.changed) changed++;
       failed += result.failed;
     }
@@ -138,14 +147,14 @@ export class ImageTextIndexer {
     // An update waiting to run would put sections back.
     for (const timer of this.waiting.values()) window.clearTimeout(timer);
     this.waiting.clear();
-    let changed = 0;
-    for (const note of notes) {
-      const before = await this.host.app.vault.cachedRead(note);
-      if (before === withoutImageText(before)) continue;
-      await this.write(note, (current) => withoutImageText(current));
-      changed++;
-    }
-    return changed;
+    this.cancel();
+    return this.enqueue(async () => {
+      let changed = 0;
+      for (const note of notes) {
+        if (await this.write(note, withoutImageText)) changed++;
+      }
+      return changed;
+    });
   }
 
   /** A Screenshot changed or appeared: the notes in Indexed folders that embed it get their sections updated. */
@@ -185,6 +194,17 @@ export class ImageTextIndexer {
     if (known !== undefined) this.knownEmbeds.set(note.path, known);
   }
 
+  screenshotRenamed(file: TFile, oldPath: string): void {
+    this.movedScreenshots.set(oldPath, file);
+  }
+
+  private readonly movedPath: Resolve = (path) => {
+    const { vault } = this.host.app;
+    const file = this.movedScreenshots.get(path);
+    if (!file || vault.getFileByPath(path) || vault.getFileByPath(file.path) !== file) return null;
+    return file.path;
+  };
+
   private embedsOf(note: TFile, cache: CachedMetadata): string {
     const paths = new Set<string>();
     for (const embed of cache.embeds ?? []) {
@@ -208,11 +228,8 @@ export class ImageTextIndexer {
     this.waiting.set(note.path, window.setTimeout(() => {
       this.waiting.delete(note.path);
       void this.enqueue(async () => {
-        // Most edits leave the embeds alone: only a note whose sections no longer match gets read.
-        if (!(await this.needsUpdate(note, false))) return;
         try {
-          await this.prepareLanguages();
-          await this.updateNote(note, false);
+          if (await this.needsUpdate(note, false)) await this.updateNote(note, false);
         } catch (error) {
           console.error(`Editable Screenshots: the image text of ${note.path} could not be updated`, error);
         }
@@ -234,18 +251,26 @@ export class ImageTextIndexer {
     };
   }
 
-  // Whether a section can stay: read from the Screenshot as it is now, with these languages and Text areas, and,
-  // when older recognitions are to be refreshed, by the current one.
-  private isCurrent(section: ImageText | undefined, wanted: Omit<ImageText, 'recognition' | 'text'>, refreshOlder: boolean): section is ImageText {
-    return !!section && section.fingerprint === wanted.fingerprint && section.languages === wanted.languages
-      && section.areas === wanted.areas && (!refreshOlder || section.recognition >= recognitionVersion);
+  // The section to write without OCR. An undefined result means the Screenshot needs to be read.
+  private sectionWithoutRecognition(
+    section: ImageText | undefined, source: RecognitionSource, languages: string, refreshOlder: boolean,
+  ): ImageText | undefined {
+    if (!section) return undefined;
+    if (section.pending) return !refreshOlder || section.recognition > recognitionVersion ? section : undefined;
+    if (section.recognition > recognitionVersion) {
+      if (sameSource(section, source)) return section;
+      return { fingerprint: '', languages: '', areas: '', recognition: section.recognition, text: '', pending: true };
+    }
+    if (sameSource(section, source) && section.languages === languages
+      && (!refreshOlder || section.recognition === recognitionVersion)) return section;
+    return undefined;
   }
 
   // Whether the note's sections differ from what its embeds call for, counting unread text as different.
   private async needsUpdate(note: TFile, refreshOlder: boolean): Promise<boolean> {
     const text = await this.host.app.vault.cachedRead(note);
     const resolve = this.resolverFor(note);
-    const existing = imageTextSections(text, resolve);
+    const existing = imageTextSections(text, resolve, this.movedPath);
     const languages = this.languages().join('+');
     const current = new Map<string, ImageText>();
     for (const path of embeddedScreenshots(text, resolve)) {
@@ -254,35 +279,44 @@ export class ImageTextIndexer {
       if (!section || !file) continue;
       const fingerprint = await fingerprintOf(await this.host.app.vault.readBinary(file));
       const areas = textAreaKey(await this.host.textAreas(file, fingerprint));
-      if (this.isCurrent(section, { fingerprint, languages, areas }, refreshOlder)) current.set(path, section);
+      const retained = this.sectionWithoutRecognition(section, { fingerprint, areas }, languages, refreshOlder);
+      if (retained) current.set(path, retained);
     }
-    return withImageText(text, resolve, (path) => current.get(path) ?? pending) !== text;
+    return withImageText(text, resolve, (path) => current.get(path) ?? unread, this.movedPath) !== text;
   }
 
-  private async updateNote(note: TFile, refreshOlder: boolean): Promise<{ changed: boolean; failed: number }> {
+  private async updateNote(
+    note: TFile, refreshOlder: boolean, prepareRecognition?: () => Promise<void>,
+  ): Promise<{ changed: boolean; failed: number }> {
     const { vault } = this.host.app;
     const text = await vault.cachedRead(note);
     const resolve = this.resolverFor(note);
-    const existing = imageTextSections(text, resolve);
+    const existing = imageTextSections(text, resolve, this.movedPath);
     const codes = this.languages();
     const languages = codes.join('+');
     const contents = new Map<string, ImageText>();
+    const observed = new Map<string, RecognitionSource>();
     let failed = 0;
+    let read = false;
     for (const path of embeddedScreenshots(text, resolve)) {
       const file = vault.getFileByPath(path);
       if (!file) continue;
       const bytes = await vault.readBinary(file);
       const fingerprint = await fingerprintOf(bytes);
       const textAreas = await this.host.textAreas(file, fingerprint);
-      const areas = textAreaKey(textAreas);
+      const source = { fingerprint, areas: textAreaKey(textAreas) };
+      observed.set(path, source);
       const section = existing.get(path);
-      if (this.isCurrent(section, { fingerprint, languages, areas }, refreshOlder)) {
-        contents.set(path, section);
+      const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder);
+      if (retained) {
+        contents.set(path, retained);
         continue;
       }
       try {
+        read = true;
+        await prepareRecognition?.();
         const recognized = await this.recognize(bytes, this.host.mimeType(file), fingerprint, codes, textAreas);
-        contents.set(path, { fingerprint, languages, areas, recognition: recognitionVersion, text: recognized });
+        contents.set(path, { ...source, languages, recognition: recognitionVersion, text: recognized });
       } catch (error) {
         failed++;
         console.error(`Editable Screenshots: the text of ${path} could not be recognized`, error);
@@ -290,11 +324,29 @@ export class ImageTextIndexer {
         if (section) contents.set(path, section);
       }
     }
-    if (withImageText(text, resolve, (path) => contents.get(path) ?? null) === text) return { changed: false, failed };
-    // Written against the note as it is now: an embed added meanwhile gets its section on the next update.
-    await this.write(note, (current) => withImageText(current, resolve,
-      (path) => contents.get(path) ?? imageTextSections(current, resolve).get(path) ?? null));
-    return { changed: true, failed };
+    if (!read && withImageText(text, resolve, (path) => contents.get(path) ?? null, this.movedPath) === text) return { changed: false, failed };
+    // Recognition can take long enough for both the Screenshot and note to change. Check the image bytes again
+    // before comparing them with the latest section inside the write.
+    const sources = new Map<string, RecognitionSource>();
+    for (const path of observed.keys()) {
+      const file = vault.getFileByPath(path);
+      if (!file) continue;
+      const fingerprint = await fingerprintOf(await vault.readBinary(file));
+      sources.set(path, { fingerprint, areas: textAreaKey(await this.host.textAreas(file, fingerprint)) });
+    }
+    const changed = await this.write(note, (current) => {
+      const latest = imageTextSections(current, resolve, this.movedPath);
+      return withImageText(current, resolve, (path) => {
+        const section = latest.get(path);
+        const source = sources.get(path);
+        if (!source) return section ?? null;
+        const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder);
+        if (retained) return retained;
+        const before = observed.get(path);
+        return (before && sameSource(before, source) ? contents.get(path) : undefined) ?? section ?? null;
+      }, this.movedPath);
+    });
+    return { changed, failed };
   }
 
   private async recognize(bytes: ArrayBuffer, type: string, fingerprint: string, codes: string[], areas: Rect[] | null): Promise<string> {
@@ -315,7 +367,7 @@ export class ImageTextIndexer {
   }
 
   // A note open in an editor changes through the editor, so its cursor and unsaved typing stay; others atomically.
-  private async write(note: TFile, change: (current: string) => string): Promise<void> {
+  private async write(note: TFile, change: (current: string) => string): Promise<boolean> {
     const view = this.host.app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view)
       .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.file?.path === note.path
         && candidate.getMode() === 'source');
@@ -323,9 +375,16 @@ export class ImageTextIndexer {
       const { editor } = view;
       const current = editor.getValue();
       const edit = minimalChange(current, change(current));
-      if (edit) editor.replaceRange(edit.text, editor.offsetToPos(edit.start), editor.offsetToPos(edit.end));
-      return;
+      if (!edit) return false;
+      editor.replaceRange(edit.text, editor.offsetToPos(edit.start), editor.offsetToPos(edit.end));
+      return true;
     }
-    await this.host.app.vault.process(note, change);
+    let changed = false;
+    await this.host.app.vault.process(note, (current) => {
+      const updated = change(current);
+      changed = updated !== current;
+      return updated;
+    });
+    return changed;
   }
 }
