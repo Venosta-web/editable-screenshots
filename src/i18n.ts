@@ -163,6 +163,8 @@ const en = {
   settingImageTextDesc: 'Reads the text in screenshots embedded in notes in the indexed folders and writes it into a collapsed '
     + '“Image text” section beneath each embed, so Obsidian’s search finds the note. OCR runs on this device. Language data is '
     + 'downloaded once from this plugin’s GitHub repository; no image or note leaves the device.',
+  settingShowImageTextInReadingView: 'Show image text in Reading view',
+  settingShowImageTextInReadingViewDesc: 'Show the collapsed “Image text” sections beneath screenshots. The text is searchable either way.',
   settingIndexedFolders: 'Indexed folders',
   settingIndexedFoldersDesc: 'Notes in these folders, and in folders inside them, get image text. Where the images are stored doesn’t matter.',
   settingIndexedFoldersNone: 'No folder yet: nothing is indexed.',
@@ -382,6 +384,8 @@ const de: Strings = {
   settingImageTextDesc: 'Liest den Text in Screenshots, die in Notizen der indizierten Ordner eingebettet sind, und schreibt ihn in einen '
     + 'eingeklappten Abschnitt „Image text“ unter jede Einbettung, damit die Obsidian-Suche die Notiz findet. Die Texterkennung läuft auf diesem Gerät. '
     + 'Sprachdaten werden einmal aus dem GitHub-Repository dieses Plugins geladen; kein Bild und keine Notiz verlässt das Gerät.',
+  settingShowImageTextInReadingView: 'Bildtext in der Leseansicht anzeigen',
+  settingShowImageTextInReadingViewDesc: 'Zeigt die eingeklappten Abschnitte „Image text“ unter Screenshots an. Der Text ist in beiden Fällen durchsuchbar.',
   settingIndexedFolders: 'Indizierte Ordner',
   settingIndexedFoldersDesc: 'Notizen in diesen Ordnern und ihren Unterordnern erhalten Bildtext. Wo die Bilder liegen, spielt keine Rolle.',
   settingIndexedFoldersNone: 'Noch kein Ordner: Es wird nichts indiziert.',

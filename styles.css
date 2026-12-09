@@ -1,3 +1,7 @@
+.editable-screenshots-hide-image-text .markdown-reading-view .callout[data-callout="image-text"] {
+  display: none;
+}
+
 /* Editable Screenshots: the editor is a large modal with the tools on top, the image in the middle
    and a one-line hint for the current tool below. */
 .modal.editable-screenshots-modal {

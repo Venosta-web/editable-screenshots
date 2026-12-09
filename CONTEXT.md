@@ -89,7 +89,7 @@ _Avoid_: Parent note, owning note
 A Screenshot with no Embedding note. Its text is not recognized, because no note exists for a search to lead to.
 
 **Image text section**:
-The collapsed section beneath the first embed of a Screenshot in an Embedding note. It holds the Screenshot's Recognized text, Fingerprint, Text areas and Recognition version.
+A section stored beneath the first embed of a Screenshot in an Embedding note. It holds the Screenshot's Recognized text, Fingerprint, Text areas and Recognition version. When shown, it appears collapsed by default.
 _Avoid_: OCR block, text callout
 
 **Pending recognition**:

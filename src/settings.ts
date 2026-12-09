@@ -26,6 +26,7 @@ export interface Settings {
   pixelation: Pixelation;
   /** Image text recognition (ADR 0005): off until the user turns it on. */
   imageText: boolean;
+  showImageTextInReadingView: boolean;
   /** Notes in these folders get Image text sections; `/` is the whole vault. */
   indexedFolders: string[];
   /** The language read besides English. */
@@ -45,6 +46,7 @@ export const defaultSettings: Settings = {
   // Only for new installs: an install that already has Originals keeps Reversible pixelation (ADR 0003).
   pixelation: 'secure',
   imageText: false,
+  showImageTextInReadingView: false,
   indexedFolders: [],
   imageTextLanguage: 'auto',
 };
@@ -67,7 +69,7 @@ export function readSettings(data: unknown): Settings {
     const value = stored[key];
     return isColour(value) ? value : defaultSettings[key];
   };
-  const flag = (key: 'editButton' | 'openOnPaste' | 'renamePasted') => {
+  const flag = (key: ToggleKey) => {
     const value = stored[key];
     return typeof value === 'boolean' ? value : defaultSettings[key];
   };
@@ -82,7 +84,8 @@ export function readSettings(data: unknown): Settings {
     stepColour: text('stepColour'),
     stepInkColour: text('stepInkColour'),
     pixelation: storedPixelation(data) ?? defaultSettings.pixelation,
-    imageText: typeof stored.imageText === 'boolean' ? stored.imageText : defaultSettings.imageText,
+    imageText: flag('imageText'),
+    showImageTextInReadingView: flag('showImageTextInReadingView'),
     indexedFolders: Array.isArray(stored.indexedFolders)
       ? tidyFolders(stored.indexedFolders.filter((folder): folder is string => typeof folder === 'string'))
       : [],
@@ -203,11 +206,11 @@ class MoveOriginalsModal extends Modal {
   }
 }
 
-type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted' | 'imageText';
+type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted' | 'imageText' | 'showImageTextInReadingView';
 type ColourKey = 'markColour' | 'stepColour' | 'stepInkColour';
 
 const isToggleKey = (key: string): key is ToggleKey => key === 'editButton' || key === 'openOnPaste' || key === 'renamePasted'
-  || key === 'imageText';
+  || key === 'imageText' || key === 'showImageTextInReadingView';
 
 // Declared rather than drawn (Obsidian 1.13+), so every row shows up in Obsidian's settings search.
 export class SettingsTab extends PluginSettingTab {
@@ -393,10 +396,15 @@ export class SettingsTab extends PluginSettingTab {
       none: t.languageNone,
     };
     for (const { code, name } of ocrLanguages) if (code !== 'eng') languages[code] = name;
-    // The rows below the toggle only matter while recognition is on; removing image text stays reachable when it is off.
+    // Display and removal also apply to existing Image text sections while recognition is off.
     const on = () => this.plugin.settings.imageText;
     return [
       { name: t.settingImageText, desc: t.settingImageTextDesc, control: { type: 'toggle', key: 'imageText' } },
+      {
+        name: t.settingShowImageTextInReadingView,
+        desc: t.settingShowImageTextInReadingViewDesc,
+        control: { type: 'toggle', key: 'showImageTextInReadingView' },
+      },
       { ...this.foldersSetting(t), visible: on },
       {
         name: t.settingImageTextLanguage,
