@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fileNamePart, framesPaths, isInOriginalsFolder, isSequenceRecord, screenshotForFrames, isScreenshotPath, originalForMarks, originalPaths, pastedImageBaseName, pastedImageName,
+  fileNamePart, framesPaths, imageType, isInOriginalsFolder, originalPathsForFrames, sequencePathFor, sequenceRecordIn, isSequenceRecord, screenshotForFrames, isScreenshotPath, originalForMarks, originalPaths, pastedImageBaseName, pastedImageName,
   screenshotBaseName, screenshotForOriginal, validFolderName,
 } from '../src/files';
 
@@ -105,16 +105,16 @@ describe('pairing an Original with its marks and Screenshot', () => {
 
 describe('framesPaths', () => {
   it('puts a Screenshot sequence’s Frames in a folder of their own inside the folder of Originals', () => {
-    expect(framesPaths('Attachments/Setup – Step 1.webp', '_originals')).toEqual({
+    expect(framesPaths(originalPaths('Attachments/Setup – Step 1.webp', '_originals'))).toEqual({
       folder: 'Attachments/_originals/Setup – Step 1.frames',
       record: 'Attachments/_originals/Setup – Step 1.frames/sequence.json',
     });
-    expect(framesPaths('shot.webp', '_originals')?.folder).toBe('_originals/shot.frames');
-    expect(framesPaths('shot.WEBP', '_originals')?.folder).toBe('_originals/shot.frames');
+    expect(framesPaths(originalPaths('shot.webp', '_originals'))?.folder).toBe('_originals/shot.frames');
+    expect(framesPaths(originalPaths('shot.WEBP', '_originals'))?.folder).toBe('_originals/shot.frames');
   });
   it('gives no Frames to an image that can\'t be a Screenshot sequence, such as a PNG beside one of the same name', () => {
-    expect(framesPaths('Attachments/Setup.png', '_originals')).toBeNull();
-    expect(framesPaths('Attachments/Setup.jpg', '_originals')).toBeNull();
+    expect(framesPaths(originalPaths('Attachments/Setup.png', '_originals'))).toBeNull();
+    expect(framesPaths(originalPaths('Attachments/Setup.jpg', '_originals'))).toBeNull();
   });
   it('counts a Frame’s Original as an Original, and nothing deeper or elsewhere', () => {
     expect(isInOriginalsFolder('a/_originals/shot.frames/k3f9.png', '_originals')).toBe(true);
@@ -125,13 +125,40 @@ describe('framesPaths', () => {
 
 describe('screenshotForFrames', () => {
   it('finds the Screenshot sequence a sequence.json belongs to', () => {
-    const record = framesPaths('Attachments/Setup.webp', '_originals')?.record ?? '';
+    const record = framesPaths(originalPaths('Attachments/Setup.webp', '_originals'))?.record ?? '';
     expect(isSequenceRecord(record)).toBe(true);
     expect(screenshotForFrames(record)).toBe('Attachments/Setup.webp');
-    expect(screenshotForFrames(framesPaths('Setup.webp', '_originals')?.record ?? '')).toBe('Setup.webp');
+    expect(screenshotForFrames(framesPaths(originalPaths('Setup.webp', '_originals'))?.record ?? '')).toBe('Setup.webp');
   });
   it('does not mistake a marks JSON for one', () => {
     expect(isSequenceRecord('Attachments/_originals/sequence.json')).toBe(false);
     expect(isSequenceRecord('Attachments/_originals/Setup.json')).toBe(false);
+  });
+});
+
+describe('imageType', () => {
+  it('reads the MIME type from the extension, whatever its case, and takes PNG for anything else', () => {
+    expect(imageType('a/k3f9.jpg')).toBe('image/jpeg');
+    expect(imageType('Shot.JPEG')).toBe('image/jpeg');
+    expect(imageType('x.WebP')).toBe('image/webp');
+    expect(imageType('notes.txt')).toBe('image/png');
+  });
+});
+
+describe('originalPathsForFrames', () => {
+  it('finds the Original paths of the sequence a sequence.json belongs to', () => {
+    const originals = originalPaths('Attachments/Setup.webp', '_marks');
+    const record = framesPaths(originals)?.record ?? '';
+    expect(record).toBe(sequenceRecordIn('Attachments/_marks/Setup.frames'));
+    expect(originalPathsForFrames(record)).toEqual(originals);
+  });
+});
+
+describe('sequencePathFor', () => {
+  it('gives the Screenshot its name with .webp, numbered when that is taken', async () => {
+    const taken = new Set(['Attachments/Setup.webp', 'Attachments/Setup 1.webp']);
+    const exists = async (path: string) => taken.has(path);
+    expect(await sequencePathFor('Attachments', 'Setup', exists)).toBe('Attachments/Setup 2.webp');
+    expect(await sequencePathFor('', 'Setup', exists)).toBe('Setup.webp');
   });
 });

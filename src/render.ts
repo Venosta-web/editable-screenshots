@@ -189,6 +189,16 @@ export function encodingQuality(type: string): number {
   return type === 'image/webp' ? 1 : 0.92;
 }
 
+// A canvas to render into, and its context.
+function newCanvas(width: number, height: number, failure: string): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = createEl('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error(failure);
+  return { canvas, ctx };
+}
+
 async function encode(canvas: HTMLCanvasElement, type: string, failure: string): Promise<ArrayBuffer> {
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
@@ -199,11 +209,7 @@ async function encode(canvas: HTMLCanvasElement, type: string, failure: string):
 // The flattened image the note embeds: the crop with every visible mark drawn in.
 export async function renderShot(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
   const crop = cropOf(state, image);
-  const canvas = createEl('canvas');
-  canvas.width = crop.w;
-  canvas.height = crop.h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error(failure);
+  const { canvas, ctx } = newCanvas(crop.w, crop.h, failure);
   drawShot(ctx, image, state, style, { view: crop });
   return encode(canvas, type, failure);
 }
@@ -213,11 +219,7 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
  * mark drawn in, at `offset`, on a transparent background (ADR 0013).
  */
 export async function renderFrame(image: ImageBitmap, state: Annotations, style: MarkStyle, frame: FramePlacement, failure: string): Promise<ArrayBuffer> {
-  const canvas = createEl('canvas');
-  canvas.width = frame.canvas.width;
-  canvas.height = frame.canvas.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error(failure);
+  const { canvas, ctx } = newCanvas(frame.canvas.width, frame.canvas.height, failure);
   const crop = cropOf(state, image);
   ctx.translate(frame.offset.x, frame.offset.y);
   // The canvas is larger than the crop, so it no longer cuts off the image and marks around it.
@@ -236,11 +238,7 @@ export interface FramePlacement {
 
 // The image as it is, in another format: a Frame's Original kept as a Screenshot's Original of another type.
 export async function reencode(image: ImageBitmap, type: string, failure: string): Promise<ArrayBuffer> {
-  const canvas = createEl('canvas');
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error(failure);
+  const { canvas, ctx } = newCanvas(image.width, image.height, failure);
   ctx.drawImage(image, 0, 0);
   return encode(canvas, type, failure);
 }
@@ -248,11 +246,7 @@ export async function reencode(image: ImageBitmap, type: string, failure: string
 // The Original with every pixelation burned in, uncropped and without the other marks (Secure pixelation).
 // Blocks are sized for the crop, as in the Screenshot, so both show the same coarse pixels.
 export async function burnPixelation(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
-  const canvas = createEl('canvas');
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error(failure);
+  const { canvas, ctx } = newCanvas(image.width, image.height, failure);
   const unit = shotUnit(cropOf(state, image).w);
   ctx.drawImage(image, 0, 0);
   for (const mark of state.marks) if (mark.type === 'pixelate') drawMark(ctx, image, mark, unit, undefined, style);

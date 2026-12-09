@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Annotations, Mark } from '../src/marks';
-import { burnPixelation, drawShot, encodingQuality, renderFrame, renderShot, type MarkStyle } from '../src/render';
+import { burnPixelation, drawShot, encodingQuality, reencode, renderFrame, renderShot, type MarkStyle } from '../src/render';
 
 // Obsidian's `Node.createEl` appends the new element to the node it is called on. Called on a Document,
 // that is a second root element, which the DOM refuses. Its global `createEl` makes a detached element.
@@ -39,7 +39,7 @@ function fakeCanvas() {
     height: 0,
     ownerDocument: obsidianDocument,
     getContext: () => fakeContext(canvas).ctx,
-    toBlob: (done: (blob: Blob) => void) => done(new Blob(['png'])),
+    toBlob: (done: (blob: Blob | null) => void) => done(new Blob(['png'])),
   };
   return canvas;
 }
@@ -128,6 +128,42 @@ describe('rendering a Frame of a Screenshot sequence', () => {
     const clip = main?.calls.indexOf('clip()') ?? -1;
     expect(main?.calls.slice(0, clip + 1)).toEqual(['translate(200,150)', 'beginPath()', 'rect(0,0,200,100)', 'clip()']);
     expect(main?.calls).toContain('translate(-50,-40)');
+  });
+});
+
+describe('reencode', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('draws the whole image unchanged and encodes it in the type asked for', async () => {
+    let type: string | undefined;
+    let calls: string[] = [];
+    let size: number[] = [];
+    vi.stubGlobal('createEl', () => {
+      const canvas = fakeCanvas();
+      const context = fakeContext(canvas);
+      calls = context.calls;
+      canvas.getContext = () => context.ctx;
+      canvas.toBlob = (done: (blob: Blob) => void, asked?: string) => {
+        type = asked;
+        size = [canvas.width, canvas.height];
+        done(new Blob(['jpeg']));
+      };
+      return canvas;
+    });
+    await expect(reencode(image, 'image/jpeg', 'failed')).resolves.toBeInstanceOf(ArrayBuffer);
+    expect([size, type, calls]).toEqual([[400, 300], 'image/jpeg', ['drawImage(0,0)']]);
+  });
+
+  it('fails with the message given when the image can\'t be encoded', async () => {
+    vi.stubGlobal('createEl', () => {
+      const canvas = fakeCanvas();
+      canvas.getContext = () => fakeContext(canvas).ctx;
+      canvas.toBlob = (done: (blob: Blob | null) => void) => done(null);
+      return canvas;
+    });
+    await expect(reencode(image, 'image/png', 'failed')).rejects.toThrow('failed');
   });
 });
 

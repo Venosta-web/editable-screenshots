@@ -34,14 +34,15 @@ export interface Shot {
   burnedAreas: string | null;
 }
 
-/** What the editor works on: one Shot per Frame, a single one for a plain Screenshot. */
-export interface Shots {
-  frames: Shot[];
+/** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
+export interface ScreenshotFrames<F = Shot> {
+  frames: F[];
   /** How long each Frame shows, in milliseconds. */
   interval: number;
 }
 
-interface FrameEntry {
+/** A Frame as the editor leaves it: the Shot it was loaded as, with its crop, marks and Text areas now. */
+export interface EditedFrame {
   shot: Shot;
   state: Annotations;
 }
@@ -50,9 +51,8 @@ interface FrameEntry {
 const thumbnailSize = 96;
 
 export interface EditorHost {
-  load(file: TFile): Promise<Shots>;
-  /** `states` has the marks of each Frame, in the order of `shots.frames`. */
-  save(file: TFile, shots: Shots, states: Annotations[], unchanged: boolean): Promise<void>;
+  load(file: TFile): Promise<ScreenshotFrames>;
+  save(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
   style(): MarkStyle;
   /** The Default step style. */
   stepStyle(): StepStyle;
@@ -130,12 +130,12 @@ export class ScreenshotEditor extends Modal {
   private draft: Item | null = null;
   private cropDraft: Rect | null = null;
   /** Every Frame in order, a plain Screenshot's single one included. `shot` and `state` are the current Frame's. */
-  private frames: FrameEntry[] = [];
+  private frames: EditedFrame[] = [];
   private current = 0;
   private interval = defaultInterval;
   /** Every Shot the editor has held, by key, so Undo can bring back a deleted Frame. Closed when the editor closes. */
-  private readonly pool = new Map<number, Shot>();
-  private readonly keys = new WeakMap<Shot, number>();
+  private readonly heldShots = new Map<number, Shot>();
+  private readonly shotKeys = new WeakMap<Shot, number>();
   private shot: Shot | null = null;
   private state: Annotations | null = null;
   private initial = '';
@@ -228,7 +228,7 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async start(): Promise<void> {
-    let shots: Shots;
+    let shots: ScreenshotFrames;
     try {
       shots = await this.host.load(this.file);
     } catch (error) {
@@ -242,7 +242,7 @@ export class ScreenshotEditor extends Modal {
       if (!shots.frames.length) this.dismiss();
       return;
     }
-    this.frames = shots.frames.map((shot) => ({ shot: this.keep(shot), state: shot.state }));
+    this.frames = shots.frames.map((shot) => ({ shot: this.holdShot(shot), state: shot.state }));
     this.interval = shots.interval;
     this.initial = this.contentKey();
     this.ctx = this.canvas.getContext('2d');
@@ -287,31 +287,33 @@ export class ScreenshotEditor extends Modal {
     return Boolean(this.state) && this.contentKey() !== this.initial;
   }
 
-  // Remembers a Shot under a key, so a snapshot can name it.
-  private keep(shot: Shot): Shot {
-    if (!this.keys.has(shot)) {
-      const key = this.pool.size + 1;
-      this.pool.set(key, shot);
-      this.keys.set(shot, key);
+  // Holds a Shot under a key, so a snapshot can name it.
+  private holdShot(shot: Shot): Shot {
+    if (!this.shotKeys.has(shot)) {
+      const key = this.heldShots.size + 1;
+      this.heldShots.set(key, shot);
+      this.shotKeys.set(shot, key);
     }
     return shot;
   }
 
   // What saving would write: the Frames, their marks and the interval, but not which Frame is shown.
+  private content(): { frames: [number | undefined, Annotations][]; interval: number } {
+    return { frames: this.frames.map(({ shot, state }) => [this.shotKeys.get(shot), state]), interval: this.interval };
+  }
+
   private contentKey(): string {
-    return JSON.stringify({ frames: this.frames.map(({ shot, state }) => [this.keys.get(shot), state]), interval: this.interval });
+    return JSON.stringify(this.content());
   }
 
   // For Undo: the content, and the Frame shown, so undoing a change goes back to the Frame it was made on.
   private snapshot(): string {
-    return JSON.stringify({
-      frames: this.frames.map(({ shot, state }) => [this.keys.get(shot), state]), interval: this.interval, current: this.current,
-    });
+    return JSON.stringify({ ...this.content(), current: this.current });
   }
 
   private restore(snapshot: string): void {
     const { frames, interval, current } = JSON.parse(snapshot) as { frames: [number, Annotations][]; interval: number; current: number };
-    this.frames = frames.map(([key, state]) => ({ shot: this.pool.get(key)!, state }));
+    this.frames = frames.map(([key, state]) => ({ shot: this.heldShots.get(key)!, state }));
     this.interval = interval;
     this.showFrame(current);
   }
@@ -911,7 +913,7 @@ export class ScreenshotEditor extends Modal {
   private duplicateFrame(index: number): void {
     const frame = this.frames[index];
     if (!frame) return;
-    const shot = this.keep({ ...frame.shot, id: null, hasOriginal: false });
+    const shot = this.holdShot({ ...frame.shot, id: null, hasOriginal: false });
     const state = JSON.parse(JSON.stringify(frame.state)) as Annotations;
     this.commit(() => this.frames.splice(index + 1, 0, { shot, state }));
     this.showFrame(index + 1);
@@ -965,7 +967,7 @@ export class ScreenshotEditor extends Modal {
       image.close();
       return;
     }
-    const shot = this.keep({
+    const shot = this.holdShot({
       id: null, bytes, type: blob.type, image, hasOriginal: false, state: emptyAnnotations(), burnedAreas: null,
     });
     const index = this.current + 1;
@@ -1005,8 +1007,7 @@ export class ScreenshotEditor extends Modal {
     this.updateControls();
     this.status.setText(this.t.saving);
     try {
-      const shots = { frames: this.frames.map((frame) => frame.shot), interval: this.interval };
-      await this.host.save(this.file, shots, this.frames.map((frame) => frame.state), !this.isDirty());
+      await this.host.save(this.file, { frames: this.frames, interval: this.interval }, !this.isDirty());
       this.dismiss();
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
@@ -1059,7 +1060,7 @@ export class ScreenshotEditor extends Modal {
     this.opened = false;
     this.unsavedPrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
-    for (const shot of this.pool.values()) shot.image.close();
+    for (const shot of this.heldShots.values()) shot.image.close();
     this.contentEl.empty();
     this.host.onClosed();
   }

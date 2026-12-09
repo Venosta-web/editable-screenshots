@@ -4,12 +4,12 @@
 
 export interface ImageSize { width: number; height: number }
 
-/** One Frame of an animated WebP, as a still WebP that any decoder can open. */
+/** One frame of an animated WebP, as a still WebP that any decoder can open. */
 export interface WebpFrame extends ImageSize {
   image: Uint8Array<ArrayBuffer>;
   x: number;
   y: number;
-  /** How long the Frame shows, in milliseconds. */
+  /** How long the frame shows, in milliseconds. */
   duration: number;
 }
 
@@ -132,11 +132,6 @@ function stillData(bytes: Uint8Array): { chunks: Chunk[]; size: ImageSize; alpha
   const kept = alphaChunk && image.fourcc === 'VP8 ' ? [alphaChunk, image] : [image];
   // VP8L carries its own alpha; a lossy frame has alpha only beside it.
   return { chunks: kept, size: bitstreamSize(image), alpha: image.fourcc === 'VP8L' || Boolean(alphaChunk) };
-}
-
-/** The size of a still WebP, as its image data declares it. */
-export function webpSize(bytes: Uint8Array): ImageSize {
-  return stillData(bytes).size;
 }
 
 /**

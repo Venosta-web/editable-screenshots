@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { demuxFrames, isAnimatedImage, isAnimatedPng, isAnimatedWebp, muxAnimated, webpSize } from '../src/webp';
+import { demuxFrames, isAnimatedImage, isAnimatedPng, isAnimatedWebp, muxAnimated } from '../src/webp';
 
 // Plain coloured rectangles, 6×4, written by Pillow (libwebp): no screenshot content.
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`./fixtures/webp/${name}`, import.meta.url)));
@@ -29,14 +29,19 @@ function chunkNames(bytes: Uint8Array): string[] {
   return names;
 }
 
-describe('webpSize', () => {
-  it('reads lossless and lossy stills', () => {
-    expect(webpSize(red)).toEqual(canvas);
-    expect(webpSize(lossy)).toEqual(canvas);
-    expect(webpSize(lossyAlpha)).toEqual(canvas);
+const sizeOf = (still: Uint8Array) => {
+  const [frame] = demuxFrames(still);
+  return { width: frame?.width, height: frame?.height };
+};
+
+describe('the size of a still', () => {
+  it('is read from lossless and lossy stills', () => {
+    expect(sizeOf(red)).toEqual(canvas);
+    expect(sizeOf(lossy)).toEqual(canvas);
+    expect(sizeOf(lossyAlpha)).toEqual(canvas);
   });
-  it('refuses what is not WebP', () => {
-    expect(() => webpSize(fixture('still.png'))).toThrow('Not a WebP image');
+  it('is refused for what is not WebP', () => {
+    expect(() => sizeOf(fixture('still.png'))).toThrow('Not a WebP image');
   });
 });
 
@@ -89,7 +94,7 @@ describe('demuxFrames', () => {
   it('reads the frames and timings of an animated WebP libwebp wrote', () => {
     const frames = demuxFrames(fixture('animated.webp'));
     expect(frames.map((frame) => frame.duration)).toEqual([300, 700]);
-    expect(frames.every((frame) => webpSize(frame.image).width === 6)).toBe(true);
+    expect(frames.every((frame) => sizeOf(frame.image).width === 6)).toBe(true);
   });
   it('returns a still WebP as its only frame', () => {
     expect(demuxFrames(red)).toEqual([{ image: red, ...canvas, x: 0, y: 0, duration: 0 }]);
