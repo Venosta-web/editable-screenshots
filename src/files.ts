@@ -43,8 +43,25 @@ export function originalPaths(imagePath: string, folderName: string): OriginalPa
   return { folder, image: `${folder}/${name}`, marks: `${folder}/${name.replace(/\.[^.]+$/, '')}.json` };
 }
 
+// In a folder of Originals, or in the folder of a Screenshot sequence's Frames inside one.
 export function isInOriginalsFolder(path: string, folderName: string): boolean {
-  return baseName(parentPath(path)) === folderName;
+  const parent = parentPath(path);
+  if (baseName(parent) === folderName) return true;
+  return baseName(parent).endsWith('.frames') && baseName(parentPath(parent)) === folderName;
+}
+
+export interface FramesPaths {
+  /** The folder of a Screenshot sequence's Frames, inside the folder of Originals. */
+  folder: string;
+  /** The Frames' order, interval, marks and the sequence's Fingerprint. */
+  record: string;
+}
+
+// A folder of its own, which plugin versions without Screenshot sequences never read or rewrite (ADR 0012).
+export function framesPaths(imagePath: string, folderName: string): FramesPaths {
+  const { folder: originals } = originalPaths(imagePath, folderName);
+  const folder = `${originals}/${baseName(imagePath).replace(/\.[^.]+$/, '')}.frames`;
+  return { folder, record: `${folder}/sequence.json` };
 }
 
 export function isScreenshotPath(path: string): boolean {

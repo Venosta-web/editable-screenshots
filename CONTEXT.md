@@ -7,15 +7,15 @@ Marking up screenshots in Obsidian so the marks stay editable after saving.
 ### Images
 
 **Screenshot**:
-A PNG, JPEG or WebP image in the vault that the editor can open; any such image except an Original. Once edited, it shows its marks and crop drawn in.
+A PNG, JPEG or WebP image in the vault that the editor can open; any such image except an Original or an animated image the plugin did not make, which the editor refuses so it is never flattened to its first frame. Once edited, it shows its marks and crop drawn in.
 _Avoid_: Image (when the editable kind is meant), picture, rendered screenshot
 
 **Original**:
-The copy of a Screenshot as it was before any mark or crop, kept beside it so the marks stay editable.
+The copy of a Screenshot as it was before any mark or crop, kept beside it so the marks stay editable. In a Screenshot sequence each Frame has its own Original.
 _Avoid_: Source image, backup
 
 **Screenshot copy**:
-A Screenshot made by duplicating another. On its first edit it gets its own Original and marks, copied from its source, and the two diverge from then on.
+A Screenshot made by duplicating another. On its first edit it gets its own Original and marks (for a Screenshot sequence, its own Frames), copied from its source, and the two diverge from then on.
 _Avoid_: Duplicate (unlike the OneNote add-in, a copy's marks stay editable)
 
 **Orphaned Original**:
@@ -28,6 +28,14 @@ _Avoid_: Hash, checksum
 **Outside edit**:
 A change to a Screenshot by another program after the editor last saved it, recognised because the Screenshot no longer matches its Fingerprint.
 
+**Screenshot sequence**:
+A Screenshot made of two or more Frames that play one after another in a loop, each for the same interval. The note embeds it like any other image, and it plays without the plugin. A Screenshot becomes a Screenshot sequence when a second Frame is added, and becomes a plain Screenshot again when only one Frame is left.
+_Avoid_: GIF, slideshow, animation, walkthrough
+
+**Frame**:
+One image in a Screenshot sequence, with its own Original, marks and Crop. A Frame belongs to exactly one Screenshot sequence and is never a Screenshot of its own.
+_Avoid_: Slide, page
+
 **Crop**:
 The visible bounds of a Screenshot. Marks outside the bounds are kept and become visible again when the crop is widened.
 
@@ -38,7 +46,7 @@ An editable annotation on a Screenshot. Step markers, highlights, arrows and pix
 _Avoid_: Annotation, markup
 
 **Step marker**:
-A numbered mark that identifies a step in a Screenshot. Its number reflects its place in the sequence of step markers. Each one keeps its own Step style.
+A numbered mark that identifies a step in a Screenshot. Its number reflects its place in the sequence of step markers; in a Screenshot sequence the numbering continues from one Frame to the next. Each one keeps its own Step style.
 
 **Step style**:
 The size and the two colours of a Step marker: the fill of the circle and the ink of its number and ring. Size is Small, Medium or Large, and it grows with the width of the Crop. Colours come as a pair, picked from a fixed palette or chosen freely (custom).
@@ -74,7 +82,7 @@ _Avoid_: Pen icon, edit icon, hover icon
 ### Image text
 
 **Recognized text**:
-The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop. It exists so Search can find the Screenshot, not as a faithful transcription: words OCR is unsure of are left out, because a wrong word does more harm than a missing one.
+The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop. For a Screenshot sequence it is the text of every Frame, in Frame order. It exists so Search can find the Screenshot, not as a faithful transcription: words OCR is unsure of are left out, because a wrong word does more harm than a missing one.
 _Avoid_: Screenshot metadata, transcription, OCR result
 
 **Embedding note**:

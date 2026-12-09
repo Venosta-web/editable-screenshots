@@ -161,10 +161,11 @@ export function markVisible(mark: Mark, crop: Rect): boolean {
   return mark.x < crop.x + crop.w && mark.x + mark.w > crop.x && mark.y < crop.y + crop.h && mark.y + mark.h > crop.y;
 }
 
-// Step markers are numbered in the order they were placed, so deleting one closes the gap.
-export function stepNumbers(marks: Mark[]): Map<Mark, number> {
+// Step markers are numbered in the order they were placed, so deleting one closes the gap. In a Screenshot sequence
+// a Frame's numbers start where the Frame before it stopped (`firstStepNumbers`).
+export function stepNumbers(marks: Mark[], first = 1): Map<Mark, number> {
   const numbers = new Map<Mark, number>();
-  for (const mark of marks) if (mark.type === 'step') numbers.set(mark, numbers.size + 1);
+  for (const mark of marks) if (mark.type === 'step') numbers.set(mark, numbers.size + first);
   return numbers;
 }
 

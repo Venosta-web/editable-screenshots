@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fileNamePart, isInOriginalsFolder, isScreenshotPath, originalForMarks, originalPaths, pastedImageBaseName, pastedImageName,
+  fileNamePart, framesPaths, isInOriginalsFolder, isScreenshotPath, originalForMarks, originalPaths, pastedImageBaseName, pastedImageName,
   screenshotBaseName, screenshotForOriginal, validFolderName,
 } from '../src/files';
 
@@ -100,5 +100,20 @@ describe('pairing an Original with its marks and Screenshot', () => {
     const paths = originalPaths('Notes/Shot 1.png', '_originals');
     expect(screenshotForOriginal(paths.image)).toBe('Notes/Shot 1.png');
     expect(originalForMarks(paths.marks, [paths.marks, paths.image])).toBe(paths.image);
+  });
+});
+
+describe('framesPaths', () => {
+  it('puts a Screenshot sequence’s Frames in a folder of their own inside the folder of Originals', () => {
+    expect(framesPaths('Attachments/Setup – Step 1.webp', '_originals')).toEqual({
+      folder: 'Attachments/_originals/Setup – Step 1.frames',
+      record: 'Attachments/_originals/Setup – Step 1.frames/sequence.json',
+    });
+    expect(framesPaths('shot.webp', '_originals').folder).toBe('_originals/shot.frames');
+  });
+  it('counts a Frame’s Original as an Original, and nothing deeper or elsewhere', () => {
+    expect(isInOriginalsFolder('a/_originals/shot.frames/k3f9.png', '_originals')).toBe(true);
+    expect(isInOriginalsFolder('a/shot.frames/k3f9.png', '_originals')).toBe(false);
+    expect(isInOriginalsFolder('_originals/notes/x.png', '_originals')).toBe(false);
   });
 });
