@@ -17,7 +17,9 @@ import {
 import { ImageTextIndexer } from './ocr/indexer';
 import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
 import { burnPixelation, renderShot, themeFont, type MarkStyle } from './render';
-import { SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type Settings, type SettingsHost } from './settings';
+import {
+  SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type IndexingState, type LanguageData, type Settings, type SettingsHost,
+} from './settings';
 
 // How long the Original of a deleted Screenshot waits for the Screenshot to reappear under another name, as an
 // outside rename does: Obsidian reports one as a delete followed by a create.
@@ -95,6 +97,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private originalIndex: { built: number; entries: Map<string, string> } | null = null;
   private imageText!: ImageTextIndexer;
   private indexingRun: Promise<void> | null = null;
+  private indexingState: IndexingState | null = null;
+  private readonly indexingListeners = new Set<() => void>();
 
   override async onload(): Promise<void> {
     const data: unknown = await this.loadData();
@@ -115,12 +119,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       name: t.stopIndexing,
       checkCallback: (checking) => {
         if (!this.indexingRun) return false;
-        if (!checking) this.imageText.cancel();
+        if (!checking) this.stopIndexing();
         return true;
       },
     });
     this.addCommand({ id: 'remove-image-text', name: t.removeImageText, callback: () => void this.removeImageText() });
-    this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => this.importLanguageData() });
+    this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => void this.importLanguageData() });
     this.registerEvent(this.app.metadataCache.on('changed', (file, _data, cache) => this.imageText.noteChanged(file, cache)));
 
     this.addCommand({
@@ -224,6 +228,34 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.app.saveLocalStorage(indexingHereKey, on ? 'on' : 'off');
   }
 
+  /** How far a running indexing has got, or null when none runs. */
+  indexing(): IndexingState | null {
+    return this.indexingState;
+  }
+
+  /** Calls the listener when indexing starts, moves on to the next note, or ends. */
+  onIndexingChange(listener: () => void): void {
+    this.indexingListeners.add(listener);
+  }
+
+  stopIndexing(): void {
+    if (this.indexingRun) this.imageText.cancel();
+  }
+
+  private setIndexingState(state: IndexingState | null): void {
+    this.indexingState = state;
+    for (const listener of this.indexingListeners) listener();
+  }
+
+  /** The Language data this device needs for the languages to read, split by whether it is here yet. */
+  async languageData(): Promise<LanguageData> {
+    const data: LanguageData = { ready: [], missing: [] };
+    for (const code of this.imageText.languages()) {
+      (await this.imageText.languageStore.has(code) ? data.ready : data.missing).push(languageName(code));
+    }
+    return data;
+  }
+
   // The Index command (ADR 0005): says how many notes change before it writes, then reads them one by one.
   async indexImages(): Promise<void> {
     const t = strings();
@@ -241,11 +273,13 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.indexingRun = (async () => {
       const missing = !(await this.imageText.hasLanguages());
       const downloading = missing ? new Notice(t.languageDownloading, 0) : null;
+      this.setIndexingState(missing ? { downloading: true } : { downloading: false, done: 0, total: notes.length });
       try {
         await this.imageText.prepareLanguages();
         downloading?.hide();
         const { changed, failed } = await this.imageText.update(notes, ({ done, total }) => {
           status.setText(t.indexing(Math.min(done + 1, total), total));
+          this.setIndexingState({ downloading: false, done, total });
         });
         new Notice(this.imageText.wasCancelled ? t.indexStopped : t.indexDone(changed));
         if (failed) new Notice(t.indexFailed(failed));
@@ -257,6 +291,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       } finally {
         status.remove();
         this.indexingRun = null;
+        this.setIndexingState(null);
       }
     })();
     await this.indexingRun;
@@ -271,13 +306,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   // For a device that can't download: a file from the Language data release (ADR 0009), picked by hand.
-  importLanguageData(): void {
+  async importLanguageData(): Promise<void> {
     const t = strings();
-    void pickFile('.gz').then(async (bytes) => {
-      if (!bytes) return;
-      const code = await this.imageText.languageStore.import(bytes);
-      new Notice(code ? t.importDone(languageName(code)) : t.importUnknown);
-    });
+    const bytes = await pickFile('.gz');
+    if (!bytes) return;
+    const code = await this.imageText.languageStore.import(bytes);
+    new Notice(code ? t.importDone(languageName(code)) : t.importUnknown);
   }
 
   private style(): MarkStyle {

@@ -144,9 +144,31 @@
   font-size: var(--font-ui-small);
 }
 
+/* A live line beneath a setting's description: indexing progress, Language data on this device. */
+.editable-screenshots-setting-status {
+  margin-top: var(--size-4-2);
+  color: var(--text-normal);
+  font-variant-numeric: tabular-nums;
+}
+
+/* What the Originals give away, beneath the Pixelation setting: readable text, with the icon carrying the warning colour. */
 .editable-screenshots-warning {
-  margin-top: var(--size-4-1);
+  display: flex;
+  gap: var(--size-4-2);
+  align-items: flex-start;
+  margin-top: var(--size-4-2);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-warning-icon {
+  display: flex;
+  flex: none;
   color: var(--text-warning);
+}
+
+.editable-screenshots-warning-icon svg {
+  width: var(--icon-s);
+  height: var(--icon-s);
 }
 
 .editable-screenshots-keys {

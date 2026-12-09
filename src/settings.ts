@@ -1,5 +1,5 @@
 import {
-  App, FuzzySuggestModal, Modal, Notice, PluginSettingTab, Setting, TFolder, getLanguage, type ColorComponent, type Plugin,
+  App, FuzzySuggestModal, Modal, Notice, PluginSettingTab, Setting, TFolder, getLanguage, setIcon, type ColorComponent, type Plugin,
   type SettingDefinition, type SettingDefinitionItem,
 } from 'obsidian';
 import { validFolderName } from './files';
@@ -90,6 +90,15 @@ export function readSettings(data: unknown): Settings {
   };
 }
 
+/** A running indexing: fetching Language data first, then reading note `done + 1` of `total`. */
+export type IndexingState = { downloading: true } | { downloading: false; done: number; total: number };
+
+/** Names of the languages to read whose Language data is on this device, and of those still to download. */
+export interface LanguageData {
+  ready: string[];
+  missing: string[];
+}
+
 export interface SettingsHost extends Plugin {
   settings: Settings;
   saveSettings(): Promise<void>;
@@ -102,8 +111,12 @@ export interface SettingsHost extends Plugin {
   indexingHere(): boolean;
   setIndexingHere(on: boolean): void;
   indexImages(): Promise<void>;
+  indexing(): IndexingState | null;
+  onIndexingChange(listener: () => void): void;
+  stopIndexing(): void;
   removeImageText(): Promise<void>;
-  importLanguageData(): void;
+  languageData(): Promise<LanguageData>;
+  importLanguageData(): Promise<void>;
 }
 
 // Picks a folder of the vault, or the whole vault, to index.
@@ -126,21 +139,29 @@ class FolderModal extends FuzzySuggestModal<TFolder> {
   }
 }
 
-// Offers to burn the pixelation of existing Originals in when Secure pixelation is turned on.
-class BurnInModal extends Modal {
+interface Confirmation {
+  title: string;
+  body: string;
+  cancel: string;
+  confirm: string;
+}
+
+// Asks before burning in pixelation, which cannot be undone, or keeping clear pixels, which weakens privacy: both are
+// risky, so both confirm with a destructive button. Resolves false when the dialog is closed without an answer.
+class ConfirmModal extends Modal {
   private answer = false;
 
-  constructor(app: App, private readonly t: Strings, private readonly count: number, private readonly done: (burn: boolean) => void) {
+  constructor(app: App, private readonly ask: Confirmation, private readonly done: (yes: boolean) => void) {
     super(app);
   }
 
   override onOpen(): void {
-    const { t } = this;
-    this.titleEl.setText(t.burnTitle);
-    this.contentEl.createEl('p', { text: t.burnBody(this.count) });
+    const { ask } = this;
+    this.titleEl.setText(ask.title);
+    this.contentEl.createEl('p', { text: ask.body });
     new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText(t.burnSkip).onClick(() => this.close()))
-      .addButton((button) => button.setButtonText(t.burnConfirm).setDestructive().onClick(() => {
+      .addButton((button) => button.setButtonText(ask.cancel).onClick(() => this.close()))
+      .addButton((button) => button.setButtonText(ask.confirm).setDestructive().onClick(() => {
         this.answer = true;
         this.close();
       }));
@@ -190,8 +211,22 @@ const isToggleKey = (key: string): key is ToggleKey => key === 'editButton' || k
 
 // Declared rather than drawn (Obsidian 1.13+), so every row shows up in Obsidian's settings search.
 export class SettingsTab extends PluginSettingTab {
+  /** The progress line of the Index row while it is drawn. */
+  private progressEl: HTMLElement | null = null;
+  private wasIndexing = false;
+
   constructor(app: App, private readonly plugin: SettingsHost) {
     super(app, plugin);
+    // Each note only moves the progress line on; starting and ending swap the Index button for Stop and back.
+    plugin.onIndexingChange(() => {
+      const state = plugin.indexing();
+      if (Boolean(state) !== this.wasIndexing) {
+        this.wasIndexing = Boolean(state);
+        if (this.containerEl.isConnected) this.update();
+      } else if (state && this.progressEl) {
+        this.progressEl.setText(progressText(strings(), state));
+      }
+    });
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
@@ -202,11 +237,7 @@ export class SettingsTab extends PluginSettingTab {
         heading: t.settingsOriginals,
         items: [
           this.folderSetting(t),
-          {
-            name: t.settingPixelation,
-            desc: t.settingPixelationDesc,
-            control: { type: 'dropdown', key: 'pixelation', options: { secure: t.pixelationSecure, reversible: t.pixelationReversible } },
-          },
+          this.pixelationSetting(t),
         ],
       },
       {
@@ -246,7 +277,6 @@ export class SettingsTab extends PluginSettingTab {
   }
 
   override getControlValue(key: string): unknown {
-    if (key === 'pixelation') return this.plugin.settings.pixelation;
     if (key === 'stepSize') return this.plugin.settings.stepSize;
     if (key === 'imageTextLanguage') return this.plugin.settings.imageTextLanguage;
     if (key === 'indexHere') return this.plugin.indexingHere();
@@ -254,10 +284,6 @@ export class SettingsTab extends PluginSettingTab {
   }
 
   override async setControlValue(key: string, value: unknown): Promise<void> {
-    if (key === 'pixelation') {
-      if (value === 'secure' || value === 'reversible') await this.setPixelation(value);
-      return;
-    }
     if (key === 'stepSize') {
       if (!isStepSize(value)) return;
       this.plugin.settings.stepSize = value;
@@ -268,6 +294,8 @@ export class SettingsTab extends PluginSettingTab {
       if (!isSecondLanguage(value)) return;
       this.plugin.settings.imageTextLanguage = value;
       await this.plugin.saveSettings();
+      // The Language data row lists what the new language needs.
+      this.update();
       return;
     }
     if (key === 'indexHere') {
@@ -277,25 +305,60 @@ export class SettingsTab extends PluginSettingTab {
     if (!isToggleKey(key) || typeof value !== 'boolean') return;
     this.plugin.settings[key] = value;
     await this.plugin.saveSettings();
+    // Shows or hides the rows that depend on recognition being on.
+    if (key === 'imageText') this.update();
   }
 
   // A text field and an Apply button: renaming the folder may move Originals, so it waits for a click.
   private folderSetting(t: Strings): SettingDefinition {
-    const desc = () => {
-      const fragment = createFragment();
-      fragment.appendText(t.settingFolderDesc);
-      fragment.createDiv({ cls: 'editable-screenshots-warning', text: t.settingFolderWarning });
-      return fragment;
-    };
     return {
       name: t.settingFolder,
-      desc: desc(),
+      desc: t.settingFolderDesc,
       render: (setting) => {
         let folderInput = this.plugin.settings.originalsFolder;
-        setting.setName(t.settingFolder).setDesc(desc())
+        setting.setName(t.settingFolder).setDesc(t.settingFolderDesc)
           .addText((text) => text.setPlaceholder(defaultSettings.originalsFolder).setValue(folderInput)
             .onChange((value) => { folderInput = value; }))
           .addButton((button) => button.setButtonText(t.settingFolderApply).onClick(() => void this.applyFolder(t, folderInput)));
+      },
+    };
+  }
+
+  // The pixelation mode, and beneath it what the Originals of this vault give away: drawn only when there is something to say.
+  private pixelationSetting(t: Strings): SettingDefinition {
+    const { plugin } = this;
+    return {
+      name: t.settingPixelation,
+      desc: t.settingPixelationDesc,
+      render: (setting) => {
+        const { settings } = plugin;
+        setting.setName(t.settingPixelation).setDesc(t.settingPixelationDesc)
+          .addDropdown((dropdown) => dropdown
+            .addOptions({ secure: t.pixelationSecure, reversible: t.pixelationReversible })
+            .setValue(settings.pixelation)
+            .onChange((value) => {
+              if (isPixelation(value)) void this.choosePixelation(value);
+            }));
+        // Placed now and shown once the count is in, so the dropdown doesn't jump aside when it appears.
+        let clear: string[] = [];
+        let burnIn: HTMLElement | undefined;
+        setting.addButton((button) => {
+          burnIn = button.setButtonText(t.burnConfirm).onClick(() => void this.offerBurnIn(clear)).buttonEl;
+          burnIn.hide();
+        });
+        const warning = setting.descEl.createDiv({ cls: 'editable-screenshots-warning' });
+        warning.hide();
+        void plugin.findClearOriginals().then((found) => {
+          clear = found;
+          const secure = settings.pixelation === 'secure';
+          if (secure && !clear.length) return;
+          setIcon(warning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
+          warning.createSpan({
+            text: secure ? t.clearOriginalsWarning(clear.length) : t.reversibleWarning(settings.originalsFolder, clear.length),
+          });
+          warning.show();
+          if (secure) burnIn?.show();
+        });
       },
     };
   }
@@ -330,30 +393,60 @@ export class SettingsTab extends PluginSettingTab {
       none: t.languageNone,
     };
     for (const { code, name } of ocrLanguages) if (code !== 'eng') languages[code] = name;
+    // The rows below the toggle only matter while recognition is on; removing image text stays reachable when it is off.
+    const on = () => this.plugin.settings.imageText;
     return [
       { name: t.settingImageText, desc: t.settingImageTextDesc, control: { type: 'toggle', key: 'imageText' } },
-      this.foldersSetting(t),
+      { ...this.foldersSetting(t), visible: on },
       {
         name: t.settingImageTextLanguage,
         desc: t.settingImageTextLanguageDesc,
         control: { type: 'dropdown', key: 'imageTextLanguage', options: languages },
+        visible: on,
       },
-      { name: t.settingIndexHere, desc: t.settingIndexHereDesc, control: { type: 'toggle', key: 'indexHere' } },
+      { name: t.settingIndexHere, desc: t.settingIndexHereDesc, control: { type: 'toggle', key: 'indexHere' }, visible: on },
       {
-        name: t.settingImageTextActions,
-        desc: t.settingImageTextActionsDesc,
+        name: t.settingIndexNow,
+        desc: t.settingIndexNowDesc,
+        // A run keeps its Stop button even if recognition is turned off meanwhile.
+        visible: () => on() || Boolean(this.plugin.indexing()),
         render: (setting) => {
-          setting.setName(t.settingImageTextActions).setDesc(t.settingImageTextActionsDesc)
-            .addButton((button) => button.setButtonText(t.indexImages).setCta().onClick(() => void this.plugin.indexImages()))
-            .addButton((button) => button.setButtonText(t.removeImageText).onClick(() => void this.plugin.removeImageText()));
+          const state = this.plugin.indexing();
+          setting.setName(t.settingIndexNow).setDesc(t.settingIndexNowDesc);
+          this.progressEl = state
+            ? setting.descEl.createDiv({ cls: 'editable-screenshots-setting-status', text: progressText(t, state) })
+            : null;
+          this.progressEl?.setAttr('aria-live', 'polite');
+          // Stopping waits for the note being read, so the button goes quiet at once instead of seeming to do nothing.
+          if (state) setting.addButton((button) => button.setButtonText(t.stopIndexing).onClick(() => {
+            button.setDisabled(true);
+            this.plugin.stopIndexing();
+          }));
+          else setting.addButton((button) => button.setButtonText(t.indexImages).setCta().onClick(() => void this.plugin.indexImages()));
         },
       },
       {
         name: t.settingLanguageData,
         desc: t.settingLanguageDataDesc,
+        visible: on,
         render: (setting) => {
           setting.setName(t.settingLanguageData).setDesc(t.settingLanguageDataDesc)
-            .addButton((button) => button.setButtonText(t.importLanguageData).onClick(() => this.plugin.importLanguageData()));
+            .addButton((button) => button.setButtonText(t.importLanguageData)
+              .onClick(() => void this.plugin.importLanguageData().then(() => this.update())));
+          const status = setting.descEl.createDiv({ cls: 'editable-screenshots-setting-status' });
+          void this.plugin.languageData().then(({ ready, missing }) => {
+            const list = new Intl.ListFormat(getLanguage(), { type: 'conjunction' });
+            if (ready.length) status.createDiv({ text: t.languageDataReady(list.format(ready)) });
+            if (missing.length) status.createDiv({ text: t.languageDataMissing(list.format(missing)) });
+          });
+        },
+      },
+      {
+        name: t.settingRemoveImageText,
+        desc: t.settingRemoveImageTextDesc,
+        render: (setting) => {
+          setting.setName(t.settingRemoveImageText).setDesc(t.settingRemoveImageTextDesc)
+            .addButton((button) => button.setButtonText(t.removeFromAllNotes).onClick(() => void this.plugin.removeImageText()));
         },
       },
     ];
@@ -423,16 +516,41 @@ export class SettingsTab extends PluginSettingTab {
     return rows;
   }
 
-  private async setPixelation(value: Pixelation): Promise<void> {
+  private confirm(ask: Confirmation): Promise<boolean> {
+    return new Promise((resolve) => new ConfirmModal(this.app, ask, resolve).open());
+  }
+
+  // Keeping clear pixels weakens privacy, so it waits for a yes; turning Secure on offers to burn in what is still clear.
+  private async choosePixelation(value: Pixelation): Promise<void> {
     const { plugin } = this;
-    const before = plugin.settings.pixelation;
+    const t = strings();
+    if (value === plugin.settings.pixelation) return;
+    if (value === 'reversible' && !(await this.confirm({
+      title: t.reversibleTitle,
+      body: t.reversibleBody(plugin.settings.originalsFolder),
+      cancel: t.reversibleKeep,
+      confirm: t.reversibleConfirm,
+    }))) {
+      this.update();
+      return;
+    }
     plugin.settings.pixelation = value;
     await plugin.saveSettings();
-    if (value !== 'secure' || before === 'secure') return;
-    const clear = await plugin.findClearOriginals();
-    if (!clear.length) return;
-    const burn = await new Promise<boolean>((resolve) => new BurnInModal(this.app, strings(), clear.length, resolve).open());
-    if (burn) await plugin.burnInOriginals(clear);
+    if (value === 'secure') {
+      const clear = await plugin.findClearOriginals();
+      if (clear.length) await this.offerBurnIn(clear);
+    }
+    this.update();
+  }
+
+  private async offerBurnIn(clear: string[]): Promise<void> {
+    const t = strings();
+    const burn = await this.confirm({
+      title: t.burnTitle, body: t.burnBody(clear.length), cancel: t.burnSkip, confirm: t.burnConfirm,
+    });
+    if (!burn) return;
+    await this.plugin.burnInOriginals(clear);
+    this.update();
   }
 
   private async applyFolder(t: Strings, name: string): Promise<void> {
@@ -452,5 +570,13 @@ export class SettingsTab extends PluginSettingTab {
       : false;
     if (move === null) return;
     await plugin.changeOriginalsFolder(name, move);
+    // Moving reports what it moved; otherwise say where Originals go from now on, and that the old ones stay.
+    if (!move) new Notice(folders.length ? t.folderChangedKept(name, current) : t.folderChanged(name));
+    // The Pixelation warning names the folder.
+    this.update();
   }
+}
+
+function progressText(t: Strings, state: IndexingState): string {
+  return state.downloading ? t.languageDownloading : t.indexing(Math.min(state.done + 1, state.total), state.total);
 }

@@ -68,10 +68,12 @@ const en = {
   settingFolder: 'Folder for Originals',
   settingFolderDesc: 'Name of the folder beside each edited image that keeps the unmarked Original and its marks. '
     + 'Folders starting with a dot are hidden in Obsidian but are not synced by Obsidian Sync.',
-  settingFolderWarning: 'With Reversible pixelation, the Original still shows what pixelation hides in the embedded image, so never share or publish this folder.',
   settingFolderApply: 'Apply',
   settingFolderInvalid: 'Use a single folder name without / \\ : * ? " < > | # ^ [ ].',
   settingFolderSame: 'This is already the folder for Originals.',
+  folderChanged: (name: string) => `New Originals now go into folders named “${name}”.`,
+  folderChangedKept: (name: string, previous: string) => `New Originals now go into folders named “${name}”. `
+    + `The ones in folders named “${previous}” stay where they are.`,
   moveTitle: 'Move existing Originals?',
   moveBody: (count: number, from: string, to: string) => `${count} ${count === 1 ? 'folder' : 'folders'} named “${from}” hold Originals. `
     + `Move ${count === 1 ? 'it' : 'them'} to “${to}”? Without moving, the marks of screenshots already edited can no longer be changed.`,
@@ -85,6 +87,17 @@ const en = {
     + 'but the area it covered stays coarse. “Reversible” keeps the clear pixels in the Original, so pixelation can be removed without a trace.',
   pixelationSecure: 'Secure',
   pixelationReversible: 'Reversible',
+  reversibleWarning: (folder: string, count: number) => (count
+    ? `${count} ${count === 1 ? 'Original shows' : 'Originals show'} the clear pixels behind ${count === 1 ? 'its' : 'their'} pixelation`
+    : 'Originals keep the clear pixels behind each pixelation')
+    + `, so never share or publish the “${folder}” folders.`,
+  clearOriginalsWarning: (count: number) => `${count} ${count === 1 ? 'Original still shows' : 'Originals still show'} the clear pixels behind `
+    + `${count === 1 ? 'its' : 'their'} pixelation.`,
+  reversibleTitle: 'Switch to Reversible pixelation?',
+  reversibleBody: (folder: string) => `New pixelations keep the clear pixels in their Original, so anyone with a “${folder}” folder can see what they hide. `
+    + 'Pixelation that is already burned in stays coarse.',
+  reversibleKeep: 'Keep Secure',
+  reversibleConfirm: 'Switch to Reversible',
   burnTitle: 'Burn in existing pixelation?',
   burnBody: (count: number) => `${count} ${count === 1 ? 'Original still shows' : 'Originals still show'} the data ${count === 1 ? 'its' : 'their'} pixelation hides. `
     + 'Burn the pixelation in? This cannot be undone.',
@@ -161,13 +174,18 @@ const en = {
   languageNone: 'English only',
   settingIndexHere: 'Index on this device',
   settingIndexHereDesc: 'Turn off on devices that sync the vault but shouldn’t read images, such as a slow laptop. The text written elsewhere still arrives through sync.',
-  settingImageTextActions: 'Index and clean up',
-  settingImageTextActionsDesc: 'Indexing first says how many notes it will change. Removing takes every image text section out of every note.',
+  settingIndexNow: 'Index now',
+  settingIndexNowDesc: 'Reads the screenshots embedded in notes in the indexed folders. It first says how many notes it will change.',
+  settingRemoveImageText: 'Remove image text',
+  settingRemoveImageTextDesc: 'Takes every image text section out of every note. This works while recognition is off, too.',
   settingLanguageData: 'Language data on this device',
   settingLanguageDataDesc: 'Downloaded when first needed. On a device without internet access, import the .traineddata.gz files from the “Language data” release on this plugin’s GitHub page instead.',
   indexImages: 'Index embedded images',
   removeImageText: 'Remove image text from all notes',
+  removeFromAllNotes: 'Remove from all notes',
   importLanguageData: 'Import language data file',
+  languageDataReady: (names: string) => `On this device: ${names}.`,
+  languageDataMissing: (names: string) => `Still to download: ${names}.`,
   stopIndexing: 'Stop indexing',
   imageTextOff: 'Turn on “Recognize text in screenshots” in the plugin settings first.',
   noIndexedFolders: 'Choose indexed folders in the plugin settings first.',
@@ -264,10 +282,12 @@ const de: Strings = {
   settingFolder: 'Ordner für Originale',
   settingFolderDesc: 'Name des Ordners neben jedem bearbeiteten Bild, der das unmarkierte Original und seine Markierungen enthält. '
     + 'Ordner mit einem Punkt am Anfang sind in Obsidian versteckt, werden aber von Obsidian Sync nicht abgeglichen.',
-  settingFolderWarning: 'Beim umkehrbaren Verpixeln zeigt das Original weiterhin, was im eingebetteten Bild verpixelt ist. Gib diesen Ordner deshalb nie weiter und veröffentliche ihn nicht.',
   settingFolderApply: 'Übernehmen',
   settingFolderInvalid: 'Nur ein einzelner Ordnername ohne / \\ : * ? " < > | # ^ [ ].',
   settingFolderSame: 'Das ist bereits der Ordner für Originale.',
+  folderChanged: (name) => `Neue Originale kommen jetzt in Ordner namens „${name}“.`,
+  folderChangedKept: (name, previous) => `Neue Originale kommen jetzt in Ordner namens „${name}“. `
+    + `Die in Ordnern namens „${previous}“ bleiben, wo sie sind.`,
   moveTitle: 'Vorhandene Originale verschieben?',
   moveBody: (count, from, to) => `${count} Ordner namens „${from}“ ${count === 1 ? 'enthält' : 'enthalten'} Originale. `
     + `In „${to}“ verschieben? Ohne Verschieben lassen sich die Markierungen bereits bearbeiteter Screenshots nicht mehr ändern.`,
@@ -283,6 +303,17 @@ const de: Strings = {
     + 'die zuvor verdeckte Fläche bleibt aber grob. „Umkehrbar“ behält die klaren Pixel im Original, sodass sich eine Verpixelung spurlos entfernen lässt.',
   pixelationSecure: 'Sicher',
   pixelationReversible: 'Umkehrbar',
+  reversibleWarning: (folder, count) => (count
+    ? `${count} ${count === 1 ? 'Original zeigt' : 'Originale zeigen'} die klaren Pixel unter ${count === 1 ? 'seiner' : 'ihrer'} Verpixelung.`
+    : 'Originale behalten die klaren Pixel unter jeder Verpixelung.')
+    + ` Gib die Ordner „${folder}“ deshalb nie weiter und veröffentliche sie nicht.`,
+  clearOriginalsWarning: (count) => `${count} ${count === 1 ? 'Original zeigt' : 'Originale zeigen'} noch die klaren Pixel unter `
+    + `${count === 1 ? 'seiner' : 'ihrer'} Verpixelung.`,
+  reversibleTitle: 'Zum umkehrbaren Verpixeln wechseln?',
+  reversibleBody: (folder) => `Neue Verpixelungen behalten die klaren Pixel in ihrem Original. Wer einen Ordner „${folder}“ hat, sieht also, was sie verdecken. `
+    + 'Bereits eingebrannte Verpixelung bleibt grob.',
+  reversibleKeep: 'Sicher beibehalten',
+  reversibleConfirm: 'Zu „Umkehrbar“ wechseln',
   burnTitle: 'Vorhandene Verpixelungen einbrennen?',
   burnBody: (count) => `${count} ${count === 1 ? 'Original zeigt' : 'Originale zeigen'} noch, was ${count === 1 ? 'seine' : 'ihre'} Verpixelung verdeckt. `
     + 'Die Verpixelung einbrennen? Das lässt sich nicht rückgängig machen.',
@@ -359,13 +390,18 @@ const de: Strings = {
   languageNone: 'Nur Englisch',
   settingIndexHere: 'Auf diesem Gerät indizieren',
   settingIndexHereDesc: 'Auf Geräten ausschalten, die den Vault abgleichen, aber keine Bilder lesen sollen, etwa auf einem langsamen Laptop. Anderswo geschriebener Text kommt weiter per Abgleich an.',
-  settingImageTextActions: 'Indizieren und aufräumen',
-  settingImageTextActionsDesc: 'Vor dem Indizieren steht fest, wie viele Notizen sich ändern. Entfernen nimmt alle Bildtext-Abschnitte aus allen Notizen.',
+  settingIndexNow: 'Jetzt indizieren',
+  settingIndexNowDesc: 'Liest die eingebetteten Screenshots in Notizen der indizierten Ordner. Vorher steht fest, wie viele Notizen sich ändern.',
+  settingRemoveImageText: 'Bildtext entfernen',
+  settingRemoveImageTextDesc: 'Nimmt alle Bildtext-Abschnitte aus allen Notizen. Das geht auch, wenn die Erkennung ausgeschaltet ist.',
   settingLanguageData: 'Sprachdaten auf diesem Gerät',
   settingLanguageDataDesc: 'Werden beim ersten Bedarf geladen. Auf einem Gerät ohne Internetzugang stattdessen die .traineddata.gz-Dateien aus dem Release „Language data“ auf der GitHub-Seite dieses Plugins importieren.',
   indexImages: 'Eingebettete Bilder indizieren',
   removeImageText: 'Bildtext aus allen Notizen entfernen',
+  removeFromAllNotes: 'Aus allen Notizen entfernen',
   importLanguageData: 'Sprachdaten-Datei importieren',
+  languageDataReady: (names) => `Auf diesem Gerät: ${names}.`,
+  languageDataMissing: (names) => `Noch zu laden: ${names}.`,
   stopIndexing: 'Indizieren abbrechen',
   imageTextOff: 'Zuerst „Text in Screenshots erkennen“ in den Plugin-Einstellungen einschalten.',
   noIndexedFolders: 'Zuerst in den Plugin-Einstellungen indizierte Ordner wählen.',
