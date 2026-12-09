@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { background: #1e1e1e; color: #dadada; }
+.side { position: absolute; left: 0; top: 0; bottom: 0; width: 240px; background: #262626; padding: 20px 12px; }
+.side div { padding: 5px 10px; color: #bababa; font-size: 13px; }
+.side .group { color: #8a8a8a; font-size: 11px; font-weight: 600; margin-top: 14px; }
+.side .active { background: #363636; color: #fff; border-radius: 4px; }
+.main { position: absolute; left: 240px; right: 0; top: 0; bottom: 0; padding: 32px 48px; }
+h2 { font-size: 18px; color: #fff; margin-bottom: 18px; }
+.row { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-top: 1px solid #333; }
+.name { font-size: 14px; color: #e0e0e0; }
+.desc { font-size: 12px; color: #8f8f8f; margin-top: 3px; max-width: 560px; }
+.toggle { width: 36px; height: 20px; border-radius: 10px; background: #7f6df2; }
+.toggle.off { background: #4a4a4a; }
+select, .btn { background: #363636; color: #dadada; border: 1px solid #444; padding: 4px 10px; font-size: 12px; border-radius: 4px; }
+</style>
+<div class="side">
+  <div class="group">Options</div><div>General</div><div>Editor</div><div>Files and links</div><div>Appearance</div><div>Hotkeys</div>
+  <div class="group">Community plugins</div><div>Calendar</div><div class="active">Editable Screenshots</div><div>Templater</div>
+</div>
+<div class="main">
+  <h2>Editable Screenshots</h2>
+  <div class="row"><div><div class="name">Recognize image text</div><div class="desc">Read the text in embedded screenshots so Search can find them. The text is written beneath each embed.</div></div><div class="toggle"></div></div>
+  <div class="row"><div><div class="name">Indexed folders</div><div class="desc">Only notes in these folders get recognized text.</div></div><span class="btn">Manage folders</span></div>
+  <div class="row"><div><div class="name">Second language</div><div class="desc">The language to read besides English.</div></div><select><option>Follow interface</option></select></div>
+  <div class="row"><div><div class="name">Secure pixelation by default</div><div class="desc">Burn new pixelation into the original as well.</div></div><div class="toggle off"></div></div>
+  <div class="row"><div><div class="name">Originals folder</div><div class="desc">Where unedited copies of screenshots are kept.</div></div><span class="btn">Attachments/Originals</span></div>
+</div>

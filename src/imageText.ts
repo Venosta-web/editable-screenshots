@@ -2,6 +2,13 @@
 // plugin wrote, and writing them again beneath their embeds. Nothing here touches Obsidian.
 
 export const calloutType = 'image-text';
+
+/**
+ * The version of the plugin's recognition. Raise it when a change to recognition should replace text read before;
+ * sections from an older version are refreshed only when the user runs indexing (ADR 0010). Version 1 is every
+ * section written before versions were recorded.
+ */
+export const recognitionVersion = 2;
 const title = 'Image text';
 
 export interface ImageText {
@@ -9,6 +16,8 @@ export interface ImageText {
   fingerprint: string;
   /** The Tesseract language codes it was read with, joined by `+`. */
   languages: string;
+  /** The recognitionVersion it was read with. */
+  recognition: number;
   /** The Recognized text, one entry per line. */
   text: string;
 }
@@ -18,6 +27,8 @@ export type Resolve = (link: string) => string | null;
 
 const header = new RegExp(`^([\\s>]*?)> \\[!${calloutType}\\][+-]?`);
 const fingerprintLine = /^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*) -->$/;
+// On a line of its own, so plugin versions before it still read the fingerprint line and leave the section alone.
+const recognitionLine = /^<!-- recognition: (\d+) -->$/;
 const fence = /^[\s>]*(`{3,}|~{3,})/;
 
 // The prefix that keeps a section inside the same blockquote, callout or list item as its embed line. Null for a
@@ -76,6 +87,7 @@ function readSection(lines: string[], start: number): Section | null {
   while (to < lines.length && (lines[to] ?? '').startsWith(inside)) to++;
   const body = lines.slice(start + 1, to).map((text) => text.slice(inside.length).replace(/^ /, ''));
   const meta = fingerprintLine.exec(body[0] ?? '');
+  const version = meta ? recognitionLine.exec(body[1] ?? '') : null;
   const from = start > 0 && lines[start - 1] === blankLine(prefix) ? start - 1 : start;
   // The blank line after a section keeps the next line out of it (ADR 0008).
   const end = to < lines.length && lines[to] === blankLine(prefix) ? to + 1 : to;
@@ -86,7 +98,8 @@ function readSection(lines: string[], start: number): Section | null {
     content: {
       fingerprint: meta?.[1] ?? '',
       languages: meta?.[2] ?? '',
-      text: (meta ? body.slice(1) : body).map(unescapeLine).join('\n'),
+      recognition: version ? Number(version[1]) : 1,
+      text: body.slice((meta ? 1 : 0) + (version ? 1 : 0)).map(unescapeLine).join('\n'),
     },
   };
 }
@@ -222,13 +235,14 @@ function sectionLines(prefix: string, content: ImageText): string[] {
     blankLine(prefix),
     `${inside} [!${calloutType}]- ${title}`,
     `${inside} <!-- fingerprint: ${content.fingerprint} languages: ${content.languages} -->`,
+    `${inside} <!-- recognition: ${content.recognition} -->`,
     ...body.map((line) => (line ? `${inside} ${escapeLine(line)}` : inside)),
     // Without it, a line right below would continue the callout and disappear into it when it is collapsed.
     blankLine(prefix),
   ];
 }
 
-/** Recognized text as Tesseract returns it, tidied for a section: no trailing spaces, no empty lines at the ends. */
+/** Recognized text as an OCR engine returns it, tidied for a section: no trailing spaces, no empty lines at the ends. */
 export function tidyText(text: string): string {
   return text.split('\n').map((line) => line.replace(/\s+$/, '')).join('\n').replace(/^\n+|\n+$/g, '');
 }

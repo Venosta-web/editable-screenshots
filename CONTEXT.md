@@ -74,7 +74,7 @@ _Avoid_: Pen icon, edit icon, hover icon
 ### Image text
 
 **Recognized text**:
-The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop.
+The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop. It exists so Search can find the Screenshot, not as a faithful transcription: words OCR is unsure of are left out, because a wrong word does more harm than a missing one.
 _Avoid_: Screenshot metadata, transcription, OCR result
 
 **Embedding note**:
@@ -85,7 +85,7 @@ _Avoid_: Parent note, owning note
 A Screenshot with no Embedding note. Its text is not recognized, because no note exists for a search to lead to.
 
 **Image text section**:
-The collapsed section that the plugin writes directly beneath the first embed of a Screenshot in an Embedding note. It contains the Screenshot's Recognized text and Fingerprint. The plugin may rewrite or remove it at any time.
+The collapsed section that the plugin writes directly beneath the first embed of a Screenshot in an Embedding note. It contains the Screenshot's Recognized text and Fingerprint, and records which version of the plugin's recognition read it. A section read by an older recognition is out of date, like one whose Fingerprint no longer matches, but it is refreshed only when the user runs indexing. The plugin may rewrite or remove it at any time.
 _Avoid_: OCR block, text callout
 
 **Indexed folder**:
@@ -96,7 +96,7 @@ _Avoid_: Included folder, watched folder
 A device on which image text indexing is switched on. Other devices with the plugin receive Recognized text only through sync.
 
 **Language data**:
-The trained model that OCR needs for each language it reads. It is downloaded once per device and then used offline.
+The trained model that Tesseract needs for each language it reads. It is downloaded once per device and then used offline. Windows OCR needs none: it uses the OCR languages installed in Windows.
 _Avoid_: Language pack, traineddata (except in code)
 
 **Language data release**:

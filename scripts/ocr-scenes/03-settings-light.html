@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { background: #fff; color: #222; }
+.side { position: absolute; left: 0; top: 0; bottom: 0; width: 260px; background: #f6f6f6; padding: 20px 12px; border-right: 1px solid #e3e3e3; }
+.side div { padding: 5px 10px; color: #444; font-size: 13px; }
+.side .group { color: #888; font-size: 11px; font-weight: 600; margin-top: 14px; }
+.side .active { background: #e6e6e6; color: #000; border-radius: 4px; }
+.main { position: absolute; left: 260px; right: 0; top: 0; bottom: 0; padding: 32px 48px; }
+h2 { font-size: 18px; margin-bottom: 18px; }
+.row { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-top: 1px solid #e8e8e8; }
+.name { font-size: 14px; }
+.desc { font-size: 12px; color: #6a6a6a; margin-top: 3px; max-width: 560px; }
+.btn { background: #f2f2f2; border: 1px solid #ccc; padding: 4px 10px; font-size: 12px; border-radius: 4px; }
+</style>
+<div class="side">
+  <div class="group">Optionen</div><div>Allgemein</div><div>Editor</div><div>Dateien und Links</div><div>Darstellung</div><div>Tastenkürzel</div>
+  <div class="group">Community-Plugins</div><div class="active">Editable Screenshots</div><div>Kalender</div>
+</div>
+<div class="main">
+  <h2>Synchronisierung</h2>
+  <div class="row"><div><div class="name">Remote-Tresor</div><div class="desc">Wählen Sie den Tresor, mit dem dieses Gerät synchronisiert wird.</div></div><span class="btn">Auswählen</span></div>
+  <div class="row"><div><div class="name">Gerätename</div><div class="desc">Dieser Name erscheint im Versionsverlauf anderer Geräte.</div></div><span class="btn">Arbeitsplatz-Büro</span></div>
+  <div class="row"><div><div class="name">Ausgeschlossene Ordner</div><div class="desc">Dateien in diesen Ordnern werden nicht hochgeladen.</div></div><span class="btn">Verwalten</span></div>
+  <div class="row"><div><div class="name">Konflikte zusammenführen</div><div class="desc">Änderungen beider Geräte werden automatisch übernommen, wenn möglich.</div></div><span class="btn">Aktiviert</span></div>
+  <div class="row"><div><div class="name">Speicherplatz</div><div class="desc">Belegt: 1,8 GB von 10 GB. Größte Datei: Präsentation.pdf</div></div><span class="btn">Details anzeigen</span></div>
+</div>

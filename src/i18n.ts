@@ -189,6 +189,7 @@ const en = {
   removeDone: (count: number) => `Removed image text from ${count} ${count === 1 ? 'note' : 'notes'}.`,
   nothingToRemove: 'No note holds image text.',
   languageDownloading: 'Downloading language data …',
+  betterRecognition: 'Editable Screenshots now reads image text more accurately. Run "Index embedded images" to read the screenshots in your indexed folders again.',
   languageDownloadFailed: (name: string) => `Language data for ${name} could not be downloaded. Check the connection, `
     + 'or import the file with “Import language data file”.',
   languageMismatch: (name: string) => `The downloaded language data for ${name} doesn’t match this version of the plugin, so it wasn’t used.`,
@@ -387,6 +388,7 @@ const de: Strings = {
   removeDone: (count) => `Bildtext aus ${count} ${count === 1 ? 'Notiz' : 'Notizen'} entfernt.`,
   nothingToRemove: 'Keine Notiz enthält Bildtext.',
   languageDownloading: 'Sprachdaten werden geladen …',
+  betterRecognition: 'Editable Screenshots liest Bildtext jetzt genauer. Führen Sie „Eingebettete Bilder indizieren“ aus, um die Screenshots in Ihren indizierten Ordnern neu zu lesen.',
   languageDownloadFailed: (name) => `Die Sprachdaten für ${name} konnten nicht geladen werden. Prüfe die Verbindung `
     + 'oder importiere die Datei mit „Sprachdaten-Datei importieren“.',
   languageMismatch: (name) => `Die geladenen Sprachdaten für ${name} passen nicht zu dieser Plugin-Version und wurden nicht verwendet.`,

@@ -6,7 +6,7 @@ import {
 
 // Every link that ends in an image extension is a Screenshot at `img/<link>`.
 const resolve = (link: string) => (/\.(png|jpe?g|webp)$/i.test(link) ? `img/${link.split('/').pop() ?? link}` : null);
-const text = (body: string, fingerprint = 'ab12', languages = 'eng+deu'): ImageText => ({ fingerprint, languages, text: body });
+const text = (body: string, fingerprint = 'ab12', languages = 'eng+deu', recognition = 2): ImageText => ({ fingerprint, languages, recognition, text: body });
 
 describe('embedLinks', () => {
   it('finds wiki and Markdown embeds in order, without size or heading', () => {
@@ -24,7 +24,7 @@ describe('withImageText', () => {
   it('writes a collapsed section beneath the embed', () => {
     const note = '# Fix\n\n![[err.png]]\nAfter.';
     expect(withImageText(note, resolve, () => text('Job failed: status 137'))).toBe(
-      '# Fix\n\n![[err.png]]\n\n> [!image-text]- Image text\n> <!-- fingerprint: ab12 languages: eng+deu -->\n'
+      '# Fix\n\n![[err.png]]\n\n> [!image-text]- Image text\n> <!-- fingerprint: ab12 languages: eng+deu -->\n> <!-- recognition: 2 -->\n'
         + '> Job failed: status 137\n\nAfter.',
     );
   });
@@ -37,8 +37,8 @@ describe('withImageText', () => {
   it('keeps a section inside the list item or quote of its embed', () => {
     const out = withImageText('- ![[a.png]]\n> ![[b.png]]', resolve, () => text('x'));
     expect(out.split('\n')).toEqual([
-      '- ![[a.png]]', '', '  > [!image-text]- Image text', '  > <!-- fingerprint: ab12 languages: eng+deu -->', '  > x', '',
-      '> ![[b.png]]', '>', '> > [!image-text]- Image text', '> > <!-- fingerprint: ab12 languages: eng+deu -->', '> > x', '>',
+      '- ![[a.png]]', '', '  > [!image-text]- Image text', '  > <!-- fingerprint: ab12 languages: eng+deu -->', '  > <!-- recognition: 2 -->', '  > x', '',
+      '> ![[b.png]]', '>', '> > [!image-text]- Image text', '> > <!-- fingerprint: ab12 languages: eng+deu -->', '> > <!-- recognition: 2 -->', '> > x', '>',
     ]);
   });
 
@@ -93,6 +93,18 @@ describe('imageTextSections', () => {
   });
   it('ignores a section in fenced code', () => {
     expect(imageTextSections('![[a.png]]\n```\n> [!image-text]- Image text\n```', resolve).size).toBe(0);
+  });
+  it('reads a section written before recognition versions as version 1', () => {
+    const old = '![[a.png]]\n\n> [!image-text]- Image text\n> <!-- fingerprint: ab12 languages: eng+deu -->\n> Old text\n';
+    expect(imageTextSections(old, resolve).get('img/a.png')).toEqual(text('Old text', 'ab12', 'eng+deu', 1));
+  });
+  it('keeps the recognition version out of the text', () => {
+    const out = withImageText('![[a.png]]', resolve, () => text('Line one\nLine two'));
+    expect(imageTextSections(out, resolve).get('img/a.png')?.text).toBe('Line one\nLine two');
+  });
+  it('keeps the fingerprint line exactly as plugin versions before recognition versions read it', () => {
+    const out = withImageText('![[a.png]]', resolve, () => text('x'));
+    expect(out.split('\n')[3]).toMatch(/^> <!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*) -->$/);
   });
 });
 

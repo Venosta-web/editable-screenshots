@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+.dialog { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); width: 300px; padding: 22px 24px; background: #fff; color: #1b1b1b; box-shadow: 0 2px 12px rgba(0,0,0,.4); }
+.logo { color: #1e5aa8; font-weight: 600; font-size: 11px; margin-bottom: 14px; }
+.small { font-size: 10px; color: #444; }
+h1 { font-size: 15px; font-weight: 600; margin: 4px 0 14px; }
+.avatar { width: 54px; height: 54px; margin: 0 auto 14px; border-radius: 50%; background: #e6effa; display: grid; place-items: center; color: #1e5aa8; font-weight: 700; font-size: 11px; }
+input { width: 100%; border: 1px solid #b22; padding: 4px 6px; font-size: 10px; margin-top: 8px; }
+.error { color: #b22; font-size: 9px; margin-top: 3px; }
+button { float: right; margin-top: 12px; padding: 4px 16px; font-size: 10px; background: #ddd; border: 0; }
+</style>
+<div class="browser">
+  <div class="tabs"><div class="tab">Anmeldung – Mein Konto</div><div class="tab inactive">Neuer Tab</div></div>
+  <div class="address"><span>←</span><span>→</span><span>⟳</span><div class="url">https://login.beispiel-firma.de/konto/app-kennwort</div></div>
+  <div class="page">
+    <canvas data-photo="night" data-seed="7"></canvas>
+    <div class="dialog">
+      <div class="logo">Beispiel Firma</div>
+      <div class="small">max.mustermann@beispiel-firma.de</div>
+      <h1>App-Kennwort benennen</h1>
+      <div class="avatar">MAIL</div>
+      <div class="small">Geben Sie einen Namen für das App-Kennwort ein</div>
+      <input value="Bezeichnung eingeben">
+      <div class="error">Bitte geben Sie eine Bezeichnung ein</div>
+      <button>Weiter</button>
+    </div>
+  </div>
+</div>
+<script src="common.js"></script>

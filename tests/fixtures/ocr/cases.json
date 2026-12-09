@@ -1,0 +1,87 @@
+[
+  {
+    "file": "02-settings-dark.png",
+    "languages": [
+      "eng"
+    ],
+    "phrases": [
+      "Recognize image text",
+      "Indexed folders",
+      "Second language",
+      "Secure pixelation by default",
+      "Originals folder"
+    ],
+    "words": "Options General Editor Files and links Appearance Hotkeys Community plugins Calendar Editable Screenshots Templater Editable Screenshots Recognize image text Read the text in embedded screenshots so Search can find them. The text is written beneath each embed. Indexed folders Only notes in these folders get recognized text. Manage folders Second language The language to read besides English. Follow interface Secure pixelation by default Burn new pixelation into the original as well. Originals folder Where unedited copies of screenshots are kept. Attachments/Originals"
+  },
+  {
+    "file": "04-terminal.png",
+    "languages": [
+      "eng"
+    ],
+    "phrases": [
+      "Restart-Service",
+      "Cannot start service WSearch",
+      "CouldNotStartService",
+      "TcpTestSucceeded",
+      "Background Intelligent Transfer Service"
+    ],
+    "words": "Administrator: Windows PowerShell PS C:\\Users\\admin> Get-Service -Name Spooler, WSearch, BITS Status Name DisplayName ------ ---- ----------- Running Spooler Print Spooler Stopped WSearch Windows Search Running BITS Background Intelligent Transfer Service PS C:\\Users\\admin> Restart-Service -Name WSearch Restart-Service : Service 'Windows Search (WSearch)' cannot be started due to the following error: Cannot start service WSearch on computer '.'. At line:1 char:1 + Restart-Service -Name WSearch + CategoryInfo : OpenError: (System.ServiceProcess.ServiceController:ServiceController) [Restart-Service], ServiceCommandException + FullyQualifiedErrorId : CouldNotStartService,Microsoft.PowerShell.Commands.RestartServiceCommand PS C:\\Users\\admin> Test-NetConnection fileserver01 -Port 445 ComputerName : fileserver01 RemoteAddress : 10.20.30.41 RemotePort : 445 InterfaceAlias : Ethernet TcpTestSucceeded : True"
+  },
+  {
+    "file": "08-windows-settings-de-dark.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "phrases": [
+      "Bluetooth und Geräte",
+      "Drucker und Scanner",
+      "Zeigergeschwindigkeit",
+      "Datenschutz und Sicherheit",
+      "Automatische Wiedergabe"
+    ],
+    "words": "System Bluetooth und Geräte Netzwerk und Internet Personalisierung Apps Konten Zeit und Sprache Datenschutz und Sicherheit Bluetooth und Geräte Bluetooth Auffindbar als „ARBEITSPLATZ-07“ Ein Drucker und Scanner Einstellungen, Problembehandlung › Maus Tasten, Zeigergeschwindigkeit, Bildlauf › Kameras Verbundene Kameras, Standardbildeinstellungen › Automatische Wiedergabe Standardeinstellungen für Wechselmedien ›"
+  },
+  {
+    "file": "10-cropped-dialog.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "phrases": [
+      "Freigabe beenden",
+      "Projektplan 2027.xlsx",
+      "Personen per E-Mail benachrichtigen",
+      "Abbrechen"
+    ],
+    "words": "Freigabe beenden? Andere Personen verlieren den Zugriff auf „Projektplan 2027.xlsx“. Bereits heruntergeladene Kopien bleiben erhalten. ☑ Personen per E-Mail benachrichtigen ☐ Link dauerhaft löschen Abbrechen Freigabe beenden"
+  },
+  {
+    "file": "12-form-with-marks.png",
+    "languages": [
+      "eng"
+    ],
+    "phrases": [
+      "Request remote access",
+      "Employee number",
+      "Reason for access",
+      "Manager approval",
+      "Submit request"
+    ],
+    "words": "Request remote access Employee number Enter your eight digit employee number Reason for access Describe why you need access from home Manager approval Select your manager from the directory Submit request 1 2"
+  },
+  {
+    "file": "14-banners-buttons.png",
+    "languages": [
+      "eng"
+    ],
+    "phrases": [
+      "Deployment failed",
+      "database migration timed out",
+      "trial ends in 3 days",
+      "Retry deployment",
+      "Roll back"
+    ],
+    "words": "Your trial ends in 3 days. Add billing details to keep your projects. Deployment failed: database migration timed out after 300 seconds. A new version of the mobile app is available. Backup completed successfully at 02:15. Retry deployment View logs Roll back Dismiss"
+  }
+]

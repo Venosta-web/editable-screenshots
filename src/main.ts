@@ -10,6 +10,7 @@ import {
   pastedImageName, screenshotBaseName, screenshotForOriginal, screenshotTypes, type OriginalPaths,
 } from './files';
 import { fingerprintOf } from './fingerprint';
+import { recognitionVersion } from './imageText';
 import { strings, type Strings } from './i18n';
 import {
   emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, serializeAnnotations, type Annotations,
@@ -26,6 +27,8 @@ const deleteGrace = 5000;
 const indexMaxAge = 10_000;
 // Per device, not in the synced settings: whether this device is an Indexing device.
 const indexingHereKey = 'editable-screenshots-indexing-here';
+// The recognitionVersion this device last told the user about (ADR 0010).
+const recognitionNoticeKey = 'editable-screenshots-recognition-notice';
 
 type OutsideEditChoice = 'keep' | 'restore';
 
@@ -175,7 +178,17 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       }));
       if (storedPixelation(data) === null) void this.choosePixelation();
       this.imageText.learnEmbeds();
+      void this.announceBetterRecognition();
     });
+  }
+
+  // After an update that improves recognition, tells the Indexing device once that indexing can refresh old text.
+  // Sections are never refreshed unasked (ADR 0010).
+  private async announceBetterRecognition(): Promise<void> {
+    if (!this.settings.imageText || !this.indexingHere()) return;
+    if (Number(this.app.loadLocalStorage(recognitionNoticeKey) ?? 0) >= recognitionVersion) return;
+    if (await this.imageText.hasOlderRecognition()) new Notice(strings().betterRecognition, 0);
+    this.app.saveLocalStorage(recognitionNoticeKey, String(recognitionVersion));
   }
 
   // An install that already has Originals keeps Reversible pixelation, so its behaviour does not change unasked.

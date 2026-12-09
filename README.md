@@ -85,9 +85,12 @@ Recognition reads English, plus a **Second language** (by default the language o
 
 ### Network, files and privacy
 
-OCR runs on your device with [Tesseract](https://github.com/tesseract-ocr/tesseract) compiled to WebAssembly ([Tesseract.js](https://github.com/naptha/tesseract.js)), which is part of the plugin. Neither images nor notes leave your device.
+OCR runs on your device. Neither images nor notes leave it.
 
-The first time the plugin reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the **Language data** release in this repository ([`language-data-4.0.0-best-int`](https://github.com/Venosta-web/editable-screenshots/releases/tag/language-data-4.0.0-best-int)). It checks the file against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. On a device without internet access, download the `.traineddata.gz` files from that release and use **Import language data file**.
+- **On Windows**, the plugin uses the OCR built into Windows. It starts Windows PowerShell in the background and hands it each screenshot through a pipe; PowerShell reads no files and writes none. It reads with the Windows OCR language that matches the plugin's second language, else English, else the languages of your Windows account. Add OCR languages in Windows under **Settings → Time & language → Language & region**.
+- **On macOS and Linux**, and on Windows when PowerShell can't start or no Windows OCR language is installed, it uses [Tesseract](https://github.com/tesseract-ocr/tesseract) compiled to WebAssembly ([Tesseract.js](https://github.com/naptha/tesseract.js)), which is part of the plugin.
+
+When Tesseract reads, the first time it reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the **Language data** release in this repository ([`language-data-4.0.0-best-int`](https://github.com/Venosta-web/editable-screenshots/releases/tag/language-data-4.0.0-best-int)). It checks the file against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. On a device without internet access, download the `.traineddata.gz` files from that release and use **Import language data file**.
 
 The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes and works on those in the Indexed folders. **Remove image text from all notes** reads every note to find its Image text sections. The plugin changes only those sections and the images you edit. Obsidian's automated review reports this listing as "Vault Enumeration".
 
@@ -122,6 +125,16 @@ npm run dev       # rebuild on change
 ```
 
 Copy `main.js`, `manifest.json` and `styles.css` to `<vault>/.obsidian/plugins/editable-screenshots/` to try it.
+
+To measure text recognition, render the self-made benchmark screenshots with Chrome or Edge, then read them with the plugin's own preparation and engines. It prints how many of the phrases Search would look for were found, and how many recognized words are wrong:
+
+```sh
+node scripts/render-ocr-scenes.mjs                    # writes ocr-benchmark/ (ignored by git)
+node scripts/ocr-benchmark.mjs                        # Tesseract
+node scripts/ocr-benchmark.mjs --engine windows       # Windows OCR, on Windows only
+```
+
+Put your own screenshots in a folder with a `cases.json` to measure them too; the comment at the top of `scripts/ocr-benchmark.mjs` describes it. Keep screenshots of real work out of git.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report bugs and open pull requests.
 
