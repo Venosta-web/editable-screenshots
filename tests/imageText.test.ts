@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  countImageText, embedLinks, embeddedScreenshots, escapeLine, imageTextSections, tidyText, withImageText, withoutImageText,
+  countImageText, embedLinks, embeddedScreenshots, escapeLine, imageTextSections, recognitionVersion, tidyText, withImageText, withoutImageText,
   type ImageText,
 } from '../src/imageText';
 
@@ -87,6 +87,22 @@ describe('withImageText', () => {
 });
 
 describe('imageTextSections', () => {
+  it('does not give a different Screenshot the removed embed’s pending recognition', () => {
+    const pending = { ...text('', '', '', 3), pending: true as const };
+    const saved = text('Text from b');
+    const note = withImageText('![[a.png]] ![[b.png]]\n', resolve, (path) => path === 'img/a.png' ? pending : saved);
+    const edited = note.replace('![[a.png]] ', '');
+    expect([...imageTextSections(edited, resolve)]).toEqual([['img/b.png', saved]]);
+  });
+
+  it('copies newer sections as written, including extra hidden metadata', () => {
+    const note = '![[a.png]]\n\n> [!image-text]- Image text\n'
+      + `> <!-- fingerprint: ab12 languages: eng -->\n> <!-- recognition: ${recognitionVersion + 1} -->\n`
+      + '> <!-- extra metadata -->\n> Searchable text\n\n';
+    const existing = imageTextSections(note, resolve);
+    expect(withImageText(note, resolve, (path) => existing.get(path) ?? null)).toBe(note);
+  });
+
   it('reads the Fingerprint, languages and text back', () => {
     const out = withImageText('![[a.png]]', resolve, () => text('# not a heading\n[[not a link]] $5 <b>', 'ff00', 'eng'));
     expect(imageTextSections(out, resolve).get('img/a.png')).toEqual(text('# not a heading\n[[not a link]] $5 <b>', 'ff00', 'eng'));

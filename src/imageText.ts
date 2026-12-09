@@ -25,6 +25,8 @@ export interface ImageText {
   areas: string;
   /** The Recognized text, one entry per line. */
   text: string;
+  /** Text was cleared after an image change. The recognition field is the minimum for the next read. */
+  pending?: true;
 }
 
 /** Resolves an embed's link to the path of the Screenshot it shows, or null for anything else. */
@@ -36,6 +38,7 @@ const header = new RegExp(`^([\\s>]*?)> \\[!${calloutType}\\][+-]?`);
 const fingerprintLine = /^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*)(?: areas: (none|[\d,;]+))? -->$/;
 // On a line of its own, so plugin versions before it still read the fingerprint line and leave the section alone.
 const recognitionLine = /^<!-- recognition: (\d+) -->$/;
+const pendingLine = /^([ \t>]*?)<!-- image-text-pending: (\d+) screenshot: (\S+) -->$/;
 const fence = /^[\s>]*(`{3,}|~{3,})/;
 
 // The prefix that keeps a section inside the same blockquote, callout or list item as its embed line. Null for a
@@ -82,10 +85,27 @@ interface Section {
   to: number;
   prefix: string;
   content: ImageText;
+  path?: string;
 }
 
 function readSection(lines: string[], start: number): Section | null {
   const line = lines[start] ?? '';
+  const pending = pendingLine.exec(line);
+  if (pending) {
+    const prefix = pending[1] ?? '';
+    let path: string;
+    try {
+      path = decodeURIComponent(pending[3] ?? '');
+    } catch {
+      return null;
+    }
+    return {
+      ...sectionBounds(lines, start, start + 1, prefix),
+      prefix,
+      path,
+      content: { fingerprint: '', languages: '', areas: '', recognition: Number(pending[2]), text: '', pending: true },
+    };
+  }
   const match = header.exec(line);
   if (!match) return null;
   const prefix = match[1] ?? '';
@@ -95,12 +115,8 @@ function readSection(lines: string[], start: number): Section | null {
   const body = lines.slice(start + 1, to).map((text) => text.slice(inside.length).replace(/^ /, ''));
   const meta = fingerprintLine.exec(body[0] ?? '');
   const version = meta ? recognitionLine.exec(body[1] ?? '') : null;
-  const from = start > 0 && lines[start - 1] === blankLine(prefix) ? start - 1 : start;
-  // The blank line after a section keeps the next line out of it (ADR 0008).
-  const end = to < lines.length && lines[to] === blankLine(prefix) ? to + 1 : to;
   return {
-    from,
-    to: end,
+    ...sectionBounds(lines, start, to, prefix),
     prefix,
     content: {
       fingerprint: meta?.[1] ?? '',
@@ -112,11 +128,26 @@ function readSection(lines: string[], start: number): Section | null {
   };
 }
 
+function sectionBounds(lines: string[], start: number, end: number, prefix: string): Pick<Section, 'from' | 'to'> {
+  const blank = blankLine(prefix);
+  return {
+    from: start > 0 && lines[start - 1] === blank ? start - 1 : start,
+    // The blank line after a section keeps the next line out of it (ADR 0008).
+    to: lines[end] === blank ? end + 1 : end,
+  };
+}
+
+interface ParsedSection {
+  after: number;
+  section: Section;
+  raw: string[];
+}
+
 interface Parsed {
   /** The note's lines without any Image text section. */
   lines: string[];
   /** For each line of `lines` that ends a section-less run before a removed section: the section that followed. */
-  sections: { after: number; content: ImageText }[];
+  sections: ParsedSection[];
 }
 
 // Takes every Image text section out of the note. Sections inside fenced code are text, not sections.
@@ -145,7 +176,7 @@ function parse(markdown: string): Parsed {
     }
     // The blank line before the section was written with it.
     if (section.from < index) lines.pop();
-    sections.push({ after: lines.length - 1, content: section.content });
+    sections.push({ after: lines.length - 1, section, raw: source.slice(section.from, section.to) });
     index = section.to - 1;
   }
   return { lines, sections };
@@ -188,18 +219,28 @@ export function embeddedScreenshots(markdown: string, resolve: Resolve): string[
 }
 
 /** The Image text sections a note holds, by the Screenshot whose embed they sit beneath. */
-export function imageTextSections(markdown: string, resolve: Resolve): Map<string, ImageText> {
+export function imageTextSections(markdown: string, resolve: Resolve, movedPath?: Resolve): Map<string, ImageText> {
   const { lines, sections } = parse(markdown);
-  const found = new Map<string, ImageText>();
-  const byLine = new Map<number, ImageText[]>();
-  for (const { after, content } of sections) byLine.set(after, [...(byLine.get(after) ?? []), content]);
-  for (const [line, contents] of byLine) {
-    const paths = embeds([lines[line] ?? ''], resolve).map(({ path }) => path);
-    // Several sections after one line belong to its embeds in order.
-    contents.forEach((content, index) => {
-      const path = paths[index];
-      if (path && !found.has(path)) found.set(path, content);
-    });
+  return new Map([...sectionsByScreenshot(sections, embeds(lines, resolve), movedPath)]
+    .map(([path, { section }]) => [path, section.content]));
+}
+
+function sectionsByScreenshot(sections: ParsedSection[], screenshots: Embed[], movedPath?: Resolve): Map<string, ParsedSection> {
+  type LineSections = { pending: Map<string, ParsedSection>; saved: ParsedSection[] };
+  const found = new Map<string, ParsedSection>();
+  const byLine = new Map<number, LineSections>();
+  for (const entry of sections) {
+    const records: LineSections = byLine.get(entry.after) ?? { pending: new Map(), saved: [] };
+    if (entry.section.path) records.pending.set(movedPath?.(entry.section.path) ?? entry.section.path, entry);
+    else records.saved.push(entry);
+    byLine.set(entry.after, records);
+  }
+  for (const { line, path } of screenshots) {
+    const records = byLine.get(line);
+    if (!records) continue;
+    // Pending recognition names its Screenshot. Older sections occupy the remaining embeds in order.
+    const entry = records.pending.get(path) ?? records.saved.shift();
+    if (entry) found.set(path, entry);
   }
   return found;
 }
@@ -208,20 +249,36 @@ export function imageTextSections(markdown: string, resolve: Resolve): Map<strin
  * The note with exactly one Image text section beneath the first embed of each Screenshot that `sectionFor`
  * returns text for, and no other. Unchanged input comes back unchanged, character for character.
  */
-export function withImageText(markdown: string, resolve: Resolve, sectionFor: (path: string) => ImageText | null): string {
-  const { lines } = parse(markdown);
-  const byLine = new Map<number, ImageText[]>();
-  for (const { line, path } of embeds(lines, resolve)) {
+export function withImageText(
+  markdown: string, resolve: Resolve, sectionFor: (path: string) => ImageText | null, movedPath?: Resolve,
+): string {
+  const { lines, sections } = parse(markdown);
+  const screenshots = embeds(lines, resolve);
+  const existing = sectionsByScreenshot(sections, screenshots, movedPath);
+  const byLine = new Map<number, string[][]>();
+  for (const { line, path } of screenshots) {
     const content = sectionFor(path);
-    if (content) byLine.set(line, [...(byLine.get(line) ?? []), content]);
+    const prefix = containerPrefix(lines[line] ?? '');
+    if (!content || prefix === null) continue;
+    const prior = existing.get(path);
+    const block = prior && preservesNewerSection(prior.section, prefix, content)
+      ? prior.raw
+      : sectionLines(prefix, content, path);
+    byLine.set(line, [...(byLine.get(line) ?? []), block]);
   }
   const out: string[] = [];
   lines.forEach((line, index) => {
     out.push(line);
-    const prefix = containerPrefix(line);
-    for (const content of byLine.get(index) ?? []) if (prefix !== null) out.push(...sectionLines(prefix, content));
+    for (const block of byLine.get(index) ?? []) out.push(...block);
   });
   return out.join('\n');
+}
+
+function preservesNewerSection(prior: Section, prefix: string, content: ImageText): boolean {
+  const saved = prior.content;
+  return !content.pending && content.recognition > recognitionVersion && content.recognition === saved.recognition
+    && prior.prefix === prefix && content.fingerprint === saved.fingerprint && content.areas === saved.areas
+    && content.languages === saved.languages && content.text === saved.text;
 }
 
 /** The note without any Image text section. */
@@ -234,7 +291,11 @@ export function countImageText(markdown: string): number {
   return parse(markdown).sections.length;
 }
 
-function sectionLines(prefix: string, content: ImageText): string[] {
+function sectionLines(prefix: string, content: ImageText, path: string): string[] {
+  if (content.pending) {
+    const blank = blankLine(prefix);
+    return [blank, `${prefix}<!-- image-text-pending: ${content.recognition} screenshot: ${encodeURIComponent(path)} -->`, blank];
+  }
   const inside = `${prefix}>`;
   const body = content.text.split('\n').map((line) => line.replace(/\s+$/, ''));
   while (body.length && !body[body.length - 1]) body.pop();

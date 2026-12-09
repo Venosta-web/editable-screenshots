@@ -89,8 +89,15 @@ _Avoid_: Parent note, owning note
 A Screenshot with no Embedding note. Its text is not recognized, because no note exists for a search to lead to.
 
 **Image text section**:
-The collapsed section that the plugin writes directly beneath the first embed of a Screenshot in an Embedding note. It contains the Screenshot's Recognized text and Fingerprint, records the Text areas it was read from, and records which version of the plugin's recognition read it. A section read by an older recognition is out of date, like one whose Fingerprint no longer matches, but it is refreshed only when the user runs indexing. The plugin may rewrite or remove it at any time.
+The collapsed section beneath the first embed of a Screenshot in an Embedding note. It holds the Screenshot's Recognized text, Fingerprint, Text areas and Recognition version.
 _Avoid_: OCR block, text callout
+
+**Pending recognition**:
+The state of a Screenshot in an Embedding note after an older Indexing device clears stale Recognized text. The note shows the Screenshot on its own and keeps the minimum Recognition version required to read it again.
+
+**Recognition version**:
+The ordered revision of the plugin's recognition rules. The revision that last produced Recognized text sets the minimum revision for its next read.
+_Avoid_: Plugin version, OCR engine version
 
 **Indexed folder**:
 A folder the user chooses to have indexed. A Screenshot's text is recognized only when its Embedding note is in an Indexed folder, wherever the Screenshot itself is stored.
