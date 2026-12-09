@@ -13,7 +13,8 @@ import { fingerprintOf } from './fingerprint';
 import { recognitionVersion } from './imageText';
 import { strings, type Strings } from './i18n';
 import {
-  emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, serializeAnnotations, type Annotations,
+  emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, screenshotTextAreas, serializeAnnotations,
+  type Annotations, type Rect,
 } from './marks';
 import { ImageTextIndexer } from './ocr/indexer';
 import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
@@ -115,6 +116,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       secondLanguage: () => this.settings.imageTextLanguage,
       isScreenshot: (file): file is TFile => this.isScreenshot(file instanceof TFile ? file : null),
       mimeType: (file) => this.mimeType(file),
+      textAreas: (file, fingerprint) => this.screenshotTextAreas(file, fingerprint),
     });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
     this.addCommand({
@@ -386,6 +388,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         await this.saveSettings();
       },
       pixelation: () => this.settings.pixelation,
+      textAreas: () => this.settings.imageText,
       onClosed: () => { this.editor = null; },
     });
     this.editor.open();
@@ -463,6 +466,18 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return this.isScreenshot(file) ? file : null;
   }
 
+  // The Text areas a Screenshot's text is read from, in its own pixels; null to read it whole. After an Outside
+  // edit the marks no longer describe the image, so it is read whole too.
+  private async screenshotTextAreas(file: TFile, fingerprint: string): Promise<Rect[] | null> {
+    const { adapter } = this.app.vault;
+    const paths = originalPaths(file.path, this.settings.originalsFolder);
+    if (!(await adapter.exists(paths.marks))) return null;
+    const text = await adapter.read(paths.marks);
+    const saved = readRecord(text).fingerprint;
+    if (saved && saved !== fingerprint) return null;
+    return screenshotTextAreas(readAnnotations(text, { width: Infinity, height: Infinity }));
+  }
+
   private async loadScreenshot(file: TFile): Promise<Shot> {
     const { vault } = this.app;
     const paths = originalPaths(file.path, this.settings.originalsFolder);
@@ -482,7 +497,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   // The Original folder may be hidden, which the Vault API does not see, so it goes through the adapter.
   private async saveScreenshot(file: TFile, shot: Shot, state: Annotations, unchanged: boolean, context: EditContext): Promise<void> {
     if (unchanged) return;
-    if (!state.crop && !state.marks.length) {
+    if (!state.crop && !state.marks.length && !state.textAreas.length) {
       // Nothing left to keep apart: the Original becomes the embedded image again.
       await this.app.vault.modifyBinary(file, shot.bytes);
       await this.removeOriginal(file.path);

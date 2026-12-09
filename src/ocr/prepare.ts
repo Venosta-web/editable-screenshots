@@ -116,6 +116,41 @@ export function prepareForOcr(pixels: Pixels, options: PrepareOptions): Gray {
   return resize(toGray(pixels), width, height);
 }
 
+/** A rectangle of an image, in its pixels. */
+export interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** How far the pixels at the edge of a Text area are repeated around it: OCR misses text that touches the border. */
+export const areaMargin = 12;
+
+/**
+ * The pixels of one Text area (ADR 0012), with its edge pixels repeated `margin` pixels outward, so text right at the
+ * border is still read while nothing beyond the area is. Null when the area lies outside the image.
+ */
+export function areaPixels(image: Pixels, area: Area, margin = areaMargin): Pixels | null {
+  const left = Math.max(0, Math.round(area.x));
+  const top = Math.max(0, Math.round(area.y));
+  const right = Math.min(image.width, Math.round(area.x + area.w));
+  const bottom = Math.min(image.height, Math.round(area.y + area.h));
+  if (right - left < 1 || bottom - top < 1) return null;
+  const width = right - left + margin * 2;
+  const height = bottom - top + margin * 2;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const sy = Math.min(bottom - 1, Math.max(top, top + y - margin));
+    for (let x = 0; x < width; x++) {
+      const sx = Math.min(right - 1, Math.max(left, left + x - margin));
+      const from = (sy * image.width + sx) * 4;
+      data.set(image.data.subarray(from, from + 4), (y * width + x) * 4);
+    }
+  }
+  return { width, height, data };
+}
+
 /** A recognized word. */
 export interface OcrWord {
   text: string;

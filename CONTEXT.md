@@ -15,7 +15,7 @@ The copy of a Screenshot as it was before any mark or crop, kept beside it so th
 _Avoid_: Source image, backup
 
 **Screenshot copy**:
-A Screenshot made by duplicating another. On its first edit it gets its own Original and marks, copied from its source, and the two diverge from then on.
+A Screenshot made by duplicating another. On its first edit it gets its own Original, marks and Text areas, copied from its source, and the two diverge from then on.
 _Avoid_: Duplicate (unlike the OneNote add-in, a copy's marks stay editable)
 
 **Orphaned Original**:
@@ -77,6 +77,10 @@ _Avoid_: Pen icon, edit icon, hover icon
 The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop. It exists so Search can find the Screenshot, not as a faithful transcription: words OCR is unsure of are left out, because a wrong word does more harm than a missing one.
 _Avoid_: Screenshot metadata, transcription, OCR result
 
+**Text area**:
+A rectangle drawn on a Screenshot in the editor to limit its Recognized text to what the note displays inside it. A Screenshot may have several; one without any is read whole. Text areas belong to the Screenshot, like its marks, so every Embedding note sees the same ones. Unlike a Mark, a Text area is never shown in the note, and it can't reveal what a Pixelation hides or what lies outside the Crop.
+_Avoid_: OCR region, selection, OCR mark
+
 **Embedding note**:
 A note that displays a Screenshot as an embed. Search matches on the Screenshot's Recognized text lead to this note.
 _Avoid_: Parent note, owning note
@@ -85,7 +89,7 @@ _Avoid_: Parent note, owning note
 A Screenshot with no Embedding note. Its text is not recognized, because no note exists for a search to lead to.
 
 **Image text section**:
-The collapsed section that the plugin writes directly beneath the first embed of a Screenshot in an Embedding note. It contains the Screenshot's Recognized text and Fingerprint, and records which version of the plugin's recognition read it. A section read by an older recognition is out of date, like one whose Fingerprint no longer matches, but it is refreshed only when the user runs indexing. The plugin may rewrite or remove it at any time.
+The collapsed section that the plugin writes directly beneath the first embed of a Screenshot in an Embedding note. It contains the Screenshot's Recognized text and Fingerprint, records the Text areas it was read from, and records which version of the plugin's recognition read it. A section read by an older recognition is out of date, like one whose Fingerprint no longer matches, but it is refreshed only when the user runs indexing. The plugin may rewrite or remove it at any time.
 _Avoid_: OCR block, text callout
 
 **Indexed folder**:

@@ -1,6 +1,7 @@
 // Keeps Image text sections in step with the Screenshots that notes in Indexed folders embed (ADRs 0005–0008).
 import { MarkdownView, TFile, getLanguage, getLinkpath, type App, type CachedMetadata } from 'obsidian';
 import { fingerprintOf } from '../fingerprint';
+import { textAreaKey, type Rect } from '../marks';
 import {
   countImageText, embeddedScreenshots, imageTextSections, recognitionVersion, tidyText, withImageText, withoutImageText,
   type ImageText, type Resolve,
@@ -19,6 +20,8 @@ export interface IndexerHost {
   /** A Screenshot: an image the editor can open, not an Original (ADR 0007). */
   isScreenshot(file: unknown): file is TFile;
   mimeType(file: TFile): string;
+  /** The Text areas to read a Screenshot with this Fingerprint from, in its pixels; null to read it whole (ADR 0012). */
+  textAreas(file: TFile, fingerprint: string): Promise<Rect[] | null>;
 }
 
 export interface Progress {
@@ -31,12 +34,12 @@ const settleDelay = 3000;
 // The OCR worker holds a lot of memory: it stops when nothing was read for this long.
 const idleTimeout = 60_000;
 // Stands in for Recognized text not read yet, when counting what would change.
-const pending: ImageText = { fingerprint: '', languages: '', recognition: recognitionVersion, text: '\u0000' };
+const pending: ImageText = { fingerprint: '', languages: '', areas: '', recognition: recognitionVersion, text: '\u0000' };
 
 export class ImageTextIndexer {
   private readonly engine = new OcrEngine();
   private readonly store = new LanguageStore();
-  // Recognized text by Fingerprint and languages, so a Screenshot embedded in several notes is read once.
+  // Recognized text by Fingerprint, languages and Text areas, so a Screenshot embedded in several notes is read once.
   private readonly recognized = new Map<string, string>();
   private readonly waiting = new Map<string, number>();
   // The Screenshots each note embeds, as last seen, so an edit that leaves them alone changes nothing.
@@ -231,11 +234,11 @@ export class ImageTextIndexer {
     };
   }
 
-  // Whether a section can stay: read from the Screenshot as it is now, with these languages, and, when older
-  // recognitions are to be refreshed, by the current one.
-  private isCurrent(section: ImageText | undefined, fingerprint: string, languages: string, refreshOlder: boolean): section is ImageText {
-    return !!section && section.fingerprint === fingerprint && section.languages === languages
-      && (!refreshOlder || section.recognition >= recognitionVersion);
+  // Whether a section can stay: read from the Screenshot as it is now, with these languages and Text areas, and,
+  // when older recognitions are to be refreshed, by the current one.
+  private isCurrent(section: ImageText | undefined, wanted: Omit<ImageText, 'recognition' | 'text'>, refreshOlder: boolean): section is ImageText {
+    return !!section && section.fingerprint === wanted.fingerprint && section.languages === wanted.languages
+      && section.areas === wanted.areas && (!refreshOlder || section.recognition >= recognitionVersion);
   }
 
   // Whether the note's sections differ from what its embeds call for, counting unread text as different.
@@ -249,9 +252,9 @@ export class ImageTextIndexer {
       const section = existing.get(path);
       const file = this.host.app.vault.getFileByPath(path);
       if (!section || !file) continue;
-      if (this.isCurrent(section, await fingerprintOf(await this.host.app.vault.readBinary(file)), languages, refreshOlder)) {
-        current.set(path, section);
-      }
+      const fingerprint = await fingerprintOf(await this.host.app.vault.readBinary(file));
+      const areas = textAreaKey(await this.host.textAreas(file, fingerprint));
+      if (this.isCurrent(section, { fingerprint, languages, areas }, refreshOlder)) current.set(path, section);
     }
     return withImageText(text, resolve, (path) => current.get(path) ?? pending) !== text;
   }
@@ -270,14 +273,16 @@ export class ImageTextIndexer {
       if (!file) continue;
       const bytes = await vault.readBinary(file);
       const fingerprint = await fingerprintOf(bytes);
+      const textAreas = await this.host.textAreas(file, fingerprint);
+      const areas = textAreaKey(textAreas);
       const section = existing.get(path);
-      if (this.isCurrent(section, fingerprint, languages, refreshOlder)) {
+      if (this.isCurrent(section, { fingerprint, languages, areas }, refreshOlder)) {
         contents.set(path, section);
         continue;
       }
       try {
-        const recognized = await this.recognize(bytes, this.host.mimeType(file), fingerprint, codes);
-        contents.set(path, { fingerprint, languages, recognition: recognitionVersion, text: recognized });
+        const recognized = await this.recognize(bytes, this.host.mimeType(file), fingerprint, codes, textAreas);
+        contents.set(path, { fingerprint, languages, areas, recognition: recognitionVersion, text: recognized });
       } catch (error) {
         failed++;
         console.error(`Editable Screenshots: the text of ${path} could not be recognized`, error);
@@ -292,13 +297,13 @@ export class ImageTextIndexer {
     return { changed: true, failed };
   }
 
-  private async recognize(bytes: ArrayBuffer, type: string, fingerprint: string, codes: string[]): Promise<string> {
-    const key = `${fingerprint}|${codes.join('+')}`;
+  private async recognize(bytes: ArrayBuffer, type: string, fingerprint: string, codes: string[], areas: Rect[] | null): Promise<string> {
+    const key = `${fingerprint}|${codes.join('+')}|${textAreaKey(areas)}`;
     const known = this.recognized.get(key);
     if (known !== undefined) return known;
     if (this.idleTimer !== null) window.clearTimeout(this.idleTimer);
     try {
-      const text = tidyText(await this.engine.recognize(new Blob([bytes], { type }), codes, (code) => this.store.get(code)));
+      const text = tidyText(await this.engine.recognize(new Blob([bytes], { type }), codes, (code) => this.store.get(code), areas));
       this.recognized.set(key, text);
       return text;
     } finally {

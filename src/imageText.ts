@@ -18,6 +18,11 @@ export interface ImageText {
   languages: string;
   /** The recognitionVersion it was read with. */
   recognition: number;
+  /**
+   * The Text areas it was read from, as `textAreaKey` gives them (ADR 0012): empty when the whole Screenshot was read,
+   * which is all a section without them can mean.
+   */
+  areas: string;
   /** The Recognized text, one entry per line. */
   text: string;
 }
@@ -26,7 +31,9 @@ export interface ImageText {
 export type Resolve = (link: string) => string | null;
 
 const header = new RegExp(`^([\\s>]*?)> \\[!${calloutType}\\][+-]?`);
-const fingerprintLine = /^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*) -->$/;
+// Text areas are only written when there are some. Plugin versions before them don't read such a line as a
+// fingerprint, so they read the whole Screenshot again instead of keeping text they can't tell apart (ADR 0012).
+const fingerprintLine = /^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*)(?: areas: (none|[\d,;]+))? -->$/;
 // On a line of its own, so plugin versions before it still read the fingerprint line and leave the section alone.
 const recognitionLine = /^<!-- recognition: (\d+) -->$/;
 const fence = /^[\s>]*(`{3,}|~{3,})/;
@@ -98,6 +105,7 @@ function readSection(lines: string[], start: number): Section | null {
     content: {
       fingerprint: meta?.[1] ?? '',
       languages: meta?.[2] ?? '',
+      areas: meta?.[3] ?? '',
       recognition: version ? Number(version[1]) : 1,
       text: body.slice((meta ? 1 : 0) + (version ? 1 : 0)).map(unescapeLine).join('\n'),
     },
@@ -234,7 +242,7 @@ function sectionLines(prefix: string, content: ImageText): string[] {
   return [
     blankLine(prefix),
     `${inside} [!${calloutType}]- ${title}`,
-    `${inside} <!-- fingerprint: ${content.fingerprint} languages: ${content.languages} -->`,
+    `${inside} <!-- fingerprint: ${content.fingerprint} languages: ${content.languages}${content.areas ? ` areas: ${content.areas}` : ''} -->`,
     `${inside} <!-- recognition: ${content.recognition} -->`,
     ...body.map((line) => (line ? `${inside} ${escapeLine(line)}` : inside)),
     // Without it, a line right below would continue the callout and disappear into it when it is collapsed.
