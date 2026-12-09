@@ -1,0 +1,61 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { color: #233344; background: #f6f8fb; font-size: 11px; }
+header, footer { padding: 10px 18px; color: #f4f7fb; background: #283c52; }
+nav { padding: 10px 18px; border-bottom: 1px solid #c8d2de; background: #e4ebf3; }
+.layout { display: grid; grid-template-columns: 220px 1fr; height: calc(100% - 100px); }
+aside { padding: 14px; border-right: 1px solid #c8d2de; background: #eef2f7; }
+ul { padding-left: 18px; list-style: none; line-height: 23px; }
+li::before { content: '▸'; margin-right: 6px; color: #5a7391; }
+main { padding: 15px 20px; }
+h1 { margin-bottom: 12px; font-size: 16px; }
+table { width: 100%; margin-top: 12px; border-collapse: collapse; text-align: left; }
+th, td { padding: 8px; border-bottom: 1px solid #d5dee9; }
+th { background: #e5ecf4; }
+tbody tr:nth-child(even) { background: #fff; }
+footer { position: absolute; bottom: 0; width: 100%; }
+</style>
+<header>Workspace Explorer</header>
+<nav>File &nbsp; Edit &nbsp; View &nbsp; Tools &nbsp; Help</nav>
+<div class="layout">
+  <aside>
+    <strong>Navigation</strong>
+    <ul>
+      <li>Sample workspace
+        <ul>
+          <li>Collections
+            <ul><li>Templates</li><li>Examples</li><li>Reference</li></ul>
+          </li>
+          <li>Resources
+            <ul><li>Images</li><li>Documents</li><li>Archive</li></ul>
+          </li>
+          <li>Reports
+            <ul><li>Summary</li><li>Validation</li></ul>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </aside>
+  <main>
+    <h1>Resource inventory</h1>
+    <p>Browse resources and review their current status.</p>
+    <table>
+      <thead><tr><th>Resource</th><th>Format</th><th>Category</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Cover illustration</td><td>PNG</td><td>Artwork</td><td>Ready</td></tr>
+        <tr><td>Assembly guide</td><td>PDF</td><td>Documentation</td><td>Draft</td></tr>
+        <tr><td>Colour palette</td><td>JSON</td><td>Artwork</td><td>Ready</td></tr>
+        <tr><td>Component index</td><td>CSV</td><td>Reference</td><td>Pending</td></tr>
+        <tr><td>Preview animation</td><td>WEBM</td><td>Media</td><td>Review</td></tr>
+        <tr><td>Measurement sheet</td><td>ODS</td><td>Reference</td><td>Ready</td></tr>
+        <tr><td>Export checklist</td><td>TXT</td><td>Documentation</td><td>Draft</td></tr>
+        <tr><td>Layout example</td><td>SVG</td><td>Artwork</td><td>Review</td></tr>
+        <tr><td>Release summary</td><td>HTML</td><td>Documentation</td><td>Pending</td></tr>
+        <tr><td>Archive manifest</td><td>XML</td><td>Reference</td><td>Ready</td></tr>
+        <tr><td>Sound preview</td><td>WAV</td><td>Media</td><td>Review</td></tr>
+        <tr><td>Import mapping</td><td>YAML</td><td>Reference</td><td>Draft</td></tr>
+      </tbody>
+    </table>
+  </main>
+</div>
+<footer>Local workspace &nbsp; · &nbsp; 12 resources</footer>

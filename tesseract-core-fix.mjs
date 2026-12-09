@@ -5,6 +5,12 @@
 // a Web Worker, which has no `process`, so those branches never run. They are text in main.js all the same, and
 // Obsidian's review reports them as direct filesystem access. This removes them, so main.js holds no Node module use.
 
+// Both the plugin build and the offline benchmark load these exact assets.
+export const bundledTesseractFiles = {
+  'tesseract-core': 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js',
+  'tesseract-worker': 'tesseract.js/dist/worker.min.js',
+};
+
 const patches = [
   // The Node check itself: the core never runs in Node.
   ['ca="object"==typeof process&&process.versions?.node&&"renderer"!=process.type', 'ca=!1'],

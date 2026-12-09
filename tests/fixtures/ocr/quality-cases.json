@@ -1,0 +1,38 @@
+[
+  {
+    "file": "19-german-dialog.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "Änderungen übernehmen? Die gewählten Einstellungen werden für alle Geräte gespeichert. Übersicht anschließend öffnen Zurück Bestätigen"
+  },
+  {
+    "file": "16-workspace-tree.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Workspace Explorer File Edit View Tools Help Navigation Sample workspace Collections Templates Examples Reference Resources Images Documents Archive Reports Summary Validation Resource inventory Browse resources and review their current status. Resource Format Category Status Cover illustration PNG Artwork Ready Assembly guide PDF Documentation Draft Colour palette JSON Artwork Ready Component index CSV Reference Pending Preview animation WEBM Media Review Measurement sheet ODS Reference Ready Export checklist TXT Documentation Draft Layout example SVG Artwork Review Release summary HTML Documentation Pending Archive manifest XML Reference Ready Sound preview WAV Media Review Import mapping YAML Reference Draft Local workspace · 12 resources"
+  },
+  {
+    "file": "02-settings-dark.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Options General Editor Files and links Appearance Hotkeys Community plugins Calendar Editable Screenshots Templater Editable Screenshots Recognize image text Read the text in embedded screenshots so Search can find them. The text is written beneath each embed. Indexed folders Only notes in these folders get recognized text. Manage folders Second language The language to read besides English. Follow interface Secure pixelation by default Burn new pixelation into the original as well. Originals folder Where unedited copies of screenshots are kept. Attachments/Originals"
+  },
+  {
+    "file": "17-phone-heading.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Getting started with layouts"
+  },
+  {
+    "file": "18-checklist.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Export options Include preview images Preserve transparent layers Compress exported files Reduce colour depth Embed colour profiles Create separate folders Include export summary Open destination folder"
+  }
+]

@@ -1,0 +1,30 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "scripts/ocr-scenes/02-settings-dark.html",
+          "scripts/ocr-scenes/03-settings-light.html",
+          "scripts/ocr-scenes/04-terminal.html",
+          "scripts/ocr-scenes/06-code-editor.html",
+          "scripts/ocr-scenes/08-windows-settings-de-dark.html"
+        ],
+        "createdAt": "2026-12-09T20:03:42.171Z",
+        "reason": "Agent: these synthetic OCR benchmark scenes predate issue #28. Preserve their rendered contrast for repeatable comparisons with existing OCR results."
+      },
+      {
+        "rule": "tiny-text",
+        "value": "*",
+        "files": [
+          "scripts/ocr-scenes/07-mail-list.html"
+        ],
+        "createdAt": "2026-12-09T20:03:42.177Z",
+        "reason": "Agent: this synthetic OCR benchmark scene uses compact mail-list text to exercise small-glyph recognition. Preserve its rendering for repeatable comparisons."
+      }
+    ]
+  }
+}

@@ -2,13 +2,14 @@
 // else and whenever Windows OCR can't run. Tesseract runs in a Web Worker from code bundled into main.js, so nothing
 // is fetched from a CDN (ADR 0006); its Language data is handed over by the caller.
 import { Platform } from 'obsidian';
-import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
-import core from 'inline:tesseract.js-core/tesseract-core-simd-lstm.wasm.js';
-import workerScript from 'inline:tesseract.js/dist/worker.min.js';
+import { createWorker, type Worker } from 'tesseract.js';
+import core from 'inline:tesseract-core';
+import workerScript from 'inline:tesseract-worker';
 import {
   areaPixels, prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare, type Area,
   type OcrWord, type Pixels, type PrepareOptions,
 } from './prepare';
+import { readTesseractLines, tesseractOem, tesseractParameters } from './tesseract';
 import { WindowsOcr } from './windowsOcr';
 import { fixedWorkerScript } from './workerFix';
 
@@ -79,8 +80,7 @@ class TesseractEngine {
 
   async recognize(png: Uint8Array<ArrayBuffer>, codes: string[], load: LoadLanguage): Promise<OcrWord[][]> {
     const worker = await this.workerFor(codes, load);
-    const { data } = await worker.recognize(new Blob([png], { type: 'image/png' }), {}, { text: true, blocks: true });
-    return (data.blocks ?? []).flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines.map((line) => line.words)));
+    return readTesseractLines(worker, new Blob([png], { type: 'image/png' }));
   }
 
   async terminate(): Promise<void> {
@@ -102,12 +102,12 @@ class TesseractEngine {
     this.languages = key;
     this.worker = createWorker(
       languages,
-      OEM.LSTM_ONLY,
+      tesseractOem,
       { workerPath: this.workerUrl, workerBlobURL: false, cacheMethod: 'none', gzip: true },
     ).then(async (worker) => {
       // Tesseract's API reads one block of text by default. Screenshots hold many: automatic layout reads 87 % of the
       // benchmark's phrases instead of 80 % (scripts/ocr-benchmark.mjs).
-      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
+      await worker.setParameters(tesseractParameters);
       return worker;
     });
     this.worker.catch(() => { this.worker = null; this.languages = ''; });
