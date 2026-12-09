@@ -6,7 +6,7 @@ import {
 
 // Every link that ends in an image extension is a Screenshot at `img/<link>`.
 const resolve = (link: string) => (/\.(png|jpe?g|webp)$/i.test(link) ? `img/${link.split('/').pop() ?? link}` : null);
-const text = (body: string, fingerprint = 'ab12', languages = 'eng+deu', recognition = 2): ImageText => ({ fingerprint, languages, recognition, text: body });
+const text = (body: string, fingerprint = 'ab12', languages = 'eng+deu', recognition = 2): ImageText => ({ fingerprint, languages, areas: '', recognition, text: body });
 
 describe('embedLinks', () => {
   it('finds wiki and Markdown embeds in order, without size or heading', () => {
@@ -139,5 +139,28 @@ describe('embeddedScreenshots', () => {
   it('lists each Screenshot once, ignoring the text inside sections', () => {
     const out = withImageText('![[a.png]]\n![[b.png]]\n![[a.png]]', resolve, () => text('![[c.png]]'));
     expect(embeddedScreenshots(out, resolve)).toEqual(['img/a.png', 'img/b.png']);
+  });
+});
+
+describe('Text areas in Image text sections', () => {
+  const note = '![[a.png]]\n';
+  it('are written on the fingerprint line and read back', () => {
+    const content = { ...text('Only this'), areas: '0,20,50,30;50,200,100,50' };
+    const out = withImageText(note, resolve, () => content);
+    expect(out).toContain('<!-- fingerprint: ab12 languages: eng+deu areas: 0,20,50,30;50,200,100,50 -->');
+    expect(imageTextSections(out, resolve).get('img/a.png')).toEqual(content);
+  });
+  it('record when nothing is to be read', () => {
+    const content = { ...text(''), areas: 'none' };
+    expect(imageTextSections(withImageText(note, resolve, () => content), resolve).get('img/a.png')?.areas).toBe('none');
+  });
+  it('are left out for a whole Screenshot, as before', () => {
+    expect(withImageText(note, resolve, () => text('All'))).toContain('<!-- fingerprint: ab12 languages: eng+deu -->');
+  });
+  it('make the line one that plugin versions before them do not take for a fingerprint', () => {
+    const before = /^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*) -->$/;
+    const line = withImageText(note, resolve, () => ({ ...text('x'), areas: '1,2,3,4' })).split('\n')[3]?.replace(/^> /, '') ?? '';
+    expect(line).toMatch(/^<!-- fingerprint/);
+    expect(before.test(line)).toBe(false);
   });
 });

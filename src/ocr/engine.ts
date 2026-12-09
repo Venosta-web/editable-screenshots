@@ -6,8 +6,8 @@ import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
 import core from 'inline:tesseract.js-core/tesseract-core-simd-lstm.wasm.js';
 import workerScript from 'inline:tesseract.js/dist/worker.min.js';
 import {
-  prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare, type OcrWord,
-  type PrepareOptions,
+  areaPixels, prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare, type Area,
+  type OcrWord, type Pixels, type PrepareOptions,
 } from './prepare';
 import { WindowsOcr } from './windowsOcr';
 import { fixedWorkerScript } from './workerFix';
@@ -43,14 +43,24 @@ export class OcrEngine {
     }
   }
 
-  /** Recognizes the text in an image, line by line. */
-  recognize(image: Blob, codes: string[], load: LoadLanguage): Promise<string> {
+  /**
+   * Recognizes the text in an image, line by line. With Text areas, only the text inside them, one area after
+   * another in the order given (ADR 0012).
+   */
+  recognize(image: Blob, codes: string[], load: LoadLanguage, areas: Area[] | null = null): Promise<string> {
     const job = this.queue.then(async () => {
-      if (this.windows && await this.usesWindows(codes)) {
-        const words = await this.windows.recognize(codes, await pngForOcr(image, windowsPrepare));
-        return textFromLines(words, 0);
+      const whole = await pixelsOf(image);
+      const parts = areas ? areas.map((area) => areaPixels(whole, area)).filter((part): part is Pixels => part !== null) : [whole];
+      const texts: string[] = [];
+      for (const pixels of parts) {
+        if (this.windows && await this.usesWindows(codes)) {
+          texts.push(textFromLines(await this.windows.recognize(codes, await pngForOcr(pixels, windowsPrepare)), 0));
+        } else {
+          const lines = await this.tesseract.recognize(await pngForOcr(pixels, tesseractPrepare), codes, load);
+          texts.push(textFromLines(lines, tesseractMinConfidence));
+        }
       }
-      return textFromLines(await this.tesseract.recognize(await pngForOcr(image, tesseractPrepare), codes, load), tesseractMinConfidence);
+      return texts.filter(Boolean).join('\n');
     });
     this.queue = job.catch(() => undefined);
     return job;
@@ -105,8 +115,7 @@ class TesseractEngine {
   }
 }
 
-// A PNG of the image as the engine should read it, prepared exactly as the OCR benchmark does (src/ocr/prepare.ts).
-async function pngForOcr(image: Blob, options: PrepareOptions): Promise<Uint8Array<ArrayBuffer>> {
+async function pixelsOf(image: Blob): Promise<Pixels> {
   const bitmap = await createImageBitmap(image);
   try {
     const source = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -114,13 +123,18 @@ async function pngForOcr(image: Blob, options: PrepareOptions): Promise<Uint8Arr
     if (!sourceContext) throw new Error('No 2D context for OCR');
     sourceContext.drawImage(bitmap, 0, 0);
     const { width, height, data } = sourceContext.getImageData(0, 0, bitmap.width, bitmap.height);
-    const prepared = toRgba(prepareForOcr({ width, height, data }, options));
-    const canvas = new OffscreenCanvas(prepared.width, prepared.height);
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('No 2D context for OCR');
-    context.putImageData(new ImageData(prepared.data, prepared.width, prepared.height), 0, 0);
-    return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+    return { width, height, data };
   } finally {
     bitmap.close();
   }
+}
+
+// A PNG of the pixels as the engine should read them, prepared exactly as the OCR benchmark does (src/ocr/prepare.ts).
+async function pngForOcr(pixels: Pixels, options: PrepareOptions): Promise<Uint8Array<ArrayBuffer>> {
+  const prepared = toRgba(prepareForOcr(pixels, options));
+  const canvas = new OffscreenCanvas(prepared.width, prepared.height);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('No 2D context for OCR');
+  context.putImageData(new ImageData(prepared.data, prepared.width, prepared.height), 0, 0);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
 }

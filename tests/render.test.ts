@@ -50,7 +50,7 @@ const obsidianDocument = {
   },
 };
 
-const state = (marks: Mark[]): Annotations => ({ version: 1, crop: null, marks });
+const state = (marks: Mark[]): Annotations => ({ version: 1, crop: null, marks, textAreas: [] });
 const pixelate: Mark = { type: 'pixelate', x: 10, y: 10, w: 100, h: 60 };
 const highlight: Mark = { type: 'highlight', x: 200, y: 100, w: 80, h: 50 };
 
@@ -90,7 +90,7 @@ describe('burning pixelation into the Original', () => {
       canvases.push({ canvas, calls });
       return canvas;
     });
-    const cropped: Annotations = { version: 1, crop: { x: 50, y: 50, w: 100, h: 100 }, marks: [highlight, pixelate] };
+    const cropped: Annotations = { version: 1, crop: { x: 50, y: 50, w: 100, h: 100 }, marks: [highlight, pixelate], textAreas: [] };
     await expect(burnPixelation(image, cropped, style, 'image/png', 'failed')).resolves.toBeInstanceOf(ArrayBuffer);
     const [main] = canvases;
     expect(main?.canvas.width).toBe(400);

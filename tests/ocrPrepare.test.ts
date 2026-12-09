@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ocrScale, prepareForOcr, resize, tesseractPrepare, textFromLines, toGray, windowsPrepare } from '../src/ocr/prepare';
+import { areaPixels, ocrScale, prepareForOcr, resize, tesseractPrepare, textFromLines, toGray, windowsPrepare } from '../src/ocr/prepare';
 import { encodedCommand, parseAnswer, windowsLanguagePrefixes, windowsOcrScript } from '../src/ocr/windowsOcr';
 
 describe('ocrScale', () => {
@@ -62,5 +62,21 @@ describe('Windows OCR', () => {
   });
   it('turns an error answer into an exception', () => {
     expect(() => parseAnswer('{"error":"bad image"}')).toThrow('Windows OCR: bad image');
+  });
+});
+
+describe('areaPixels', () => {
+  // A 4 × 3 image whose red channel is the pixel's index.
+  const image = { width: 4, height: 3, data: Uint8ClampedArray.from({ length: 48 }, (_, i) => (i % 4 === 0 ? i / 4 : 255)) };
+  const reds = (pixels: { data: Uint8ClampedArray }) => [...pixels.data].filter((_, i) => i % 4 === 0);
+
+  it('cuts out the area and repeats its edge pixels around it, never what lies beyond', () => {
+    const part = areaPixels(image, { x: 1, y: 1, w: 2, h: 1 }, 1)!;
+    expect([part.width, part.height]).toEqual([4, 3]);
+    expect(reds(part)).toEqual([5, 5, 6, 6, 5, 5, 6, 6, 5, 5, 6, 6]);
+  });
+  it('clips to the image and returns null outside it', () => {
+    expect(areaPixels(image, { x: 3, y: 2, w: 10, h: 10 }, 0)).toEqual({ width: 1, height: 1, data: Uint8ClampedArray.from([11, 255, 255, 255]) });
+    expect(areaPixels(image, { x: 10, y: 0, w: 5, h: 5 })).toBeNull();
   });
 });

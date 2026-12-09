@@ -3,7 +3,7 @@
 import { Platform } from 'obsidian';
 import type { Strings } from './i18n';
 
-export type ToolId = 'select' | 'highlight' | 'step' | 'arrow' | 'pixelate' | 'crop';
+export type ToolId = 'select' | 'highlight' | 'step' | 'arrow' | 'pixelate' | 'text' | 'crop';
 
 export interface Tool {
   id: ToolId;
@@ -20,6 +20,8 @@ export const tools: Tool[] = [
   { id: 'step', icon: 'circle-dot', code: 'KeyI', label: (t) => t.toolStep, hint: (t) => t.toolStepHint(1) },
   { id: 'arrow', icon: 'move-up-right', code: 'KeyL', label: (t) => t.toolArrow, hint: (t) => t.toolArrowHint },
   { id: 'pixelate', icon: 'eye-off', code: 'KeyB', label: (t) => t.toolPixelate, hint: (t) => t.toolPixelateHint },
+  // Only while Image text recognition is on (ADR 0012).
+  { id: 'text', icon: 'scan-text', code: 'KeyT', label: (t) => t.toolText, hint: (t) => t.toolTextHint },
   { id: 'crop', icon: 'crop', code: 'KeyX', shift: true, label: (t) => t.toolCrop, hint: (t) => t.toolCropHint },
 ];
 
