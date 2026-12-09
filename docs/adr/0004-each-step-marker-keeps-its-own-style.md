@@ -29,5 +29,4 @@ is hard to explain.
   colour, not in the colour still drawn into the Screenshot. Earlier versions behaved the same way.
 - Marks files written with a Step style cannot be fully read by older versions: they drop the extra fields and fall
   back to the settings.
-- Highlights and arrows still use the vault-wide mark colour. Giving them their own style should follow the same
-  pattern.
+- Highlights and arrows later adopted the same per-mark pattern in [ADR 0013](0013-highlights-and-arrows-keep-their-own-style.md).

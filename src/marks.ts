@@ -1,6 +1,7 @@
 // The marks of one screenshot, kept in the JSON file beside its Original. Coordinates are pixels of the
 // Original, so moving the crop never moves a mark. Nothing here touches Obsidian or the DOM.
 import { defaultStepStyle, isColour, isStepSize, stepRadii, type StepStyle } from './stepStyle';
+import { arrowHeadAngle, arrowHeads, defaultLineStyle, type LineStyle } from './lineStyle';
 
 export interface Point { x: number; y: number }
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -8,8 +9,10 @@ export interface Size { width: number; height: number }
 
 // Each Step marker keeps its own Step style (ADR 0004).
 export interface StepMark extends StepStyle { type: 'step'; x: number; y: number }
-export interface ArrowMark { type: 'arrow'; x1: number; y1: number; x2: number; y2: number }
-export interface HighlightMark extends Rect { type: 'highlight' }
+export interface ArrowMark extends LineStyle { type: 'arrow'; x1: number; y1: number; x2: number; y2: number }
+export interface HighlightMark extends Rect, LineStyle { type: 'highlight' }
+export type LineMark = ArrowMark | HighlightMark;
+export type StyledMark = StepMark | LineMark;
 export interface PixelateMark extends Rect { type: 'pixelate' }
 export type Mark = StepMark | ArrowMark | HighlightMark | PixelateMark;
 export type MarkType = Mark['type'];
@@ -84,9 +87,8 @@ function isMarkType(value: unknown): value is MarkType {
 }
 
 // Reads the JSON beside an Original. Anything it does not understand is dropped instead of failing,
-// so a damaged file still opens with the marks that survived. A Step marker without a Step style of its own,
-// saved before 0.4, gets `fallback` and keeps it from then on.
-export function readAnnotations(text: string, image: Size, fallback: StepStyle = defaultStepStyle): Annotations {
+// so a damaged file still opens with the marks that survived. Older marks inherit their legacy size and colours.
+export function readAnnotations(text: string, image: Size, stepFallback = defaultStepStyle, legacyLineColour = defaultLineStyle.colour): Annotations {
   const state = emptyAnnotations();
   let data: unknown;
   try {
@@ -110,9 +112,12 @@ export function readAnnotations(text: string, image: Size, fallback: StepStyle =
     if (!fields.every((key) => finite(values[key]))) continue;
     const read = Object.fromEntries([['type', type], ...fields.map((key) => [key, values[key]])]) as Mark;
     if (read.type === 'step') {
-      read.size = isStepSize(values.size) ? values.size : fallback.size;
-      read.fill = isColour(values.fill) ? values.fill : fallback.fill;
-      read.ink = isColour(values.ink) ? values.ink : fallback.ink;
+      read.size = isStepSize(values.size) ? values.size : stepFallback.size;
+      read.fill = isColour(values.fill) ? values.fill : stepFallback.fill;
+      read.ink = isColour(values.ink) ? values.ink : stepFallback.ink;
+    } else if (read.type === 'highlight' || read.type === 'arrow') {
+      read.size = isStepSize(values.size) ? values.size : defaultLineStyle.size;
+      read.colour = isColour(values.colour) ? values.colour : legacyLineColour;
     }
     state.marks.push(read);
   }
@@ -263,7 +268,9 @@ export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null 
         const dx = mark.x2 - mark.x1;
         const dy = mark.y2 - mark.y1;
         const t = Math.max(0, Math.min(1, ((point.x - mark.x1) * dx + (point.y - mark.y1) * dy) / (dx * dx + dy * dy || 1)));
-        if (Math.hypot(point.x - (mark.x1 + t * dx), point.y - (mark.y1 + t * dy)) <= reach) return mark;
+        const head = Math.min(arrowHeads[mark.size] * unit, Math.hypot(dx, dy));
+        const arrowReach = Math.max(reach, head * Math.sin(arrowHeadAngle));
+        if (Math.hypot(point.x - (mark.x1 + t * dx), point.y - (mark.y1 + t * dy)) <= arrowReach) return mark;
         continue;
       }
       // A highlight is picked at its outline, so the steps inside it stay clickable.
@@ -343,15 +350,16 @@ export function resizeMark(mark: Item, dx: number, dy: number, minimum: number):
 }
 
 // A mark placed from the keyboard, in the middle of what is visible, to be moved and resized from there.
-export function placedMark<T extends Item['type']>(type: T, view: Rect, stepStyle?: StepStyle): Extract<Item, { type: T }>;
-export function placedMark(type: Item['type'], view: Rect, stepStyle: StepStyle = defaultStepStyle): Item {
+export function placedMark<T extends Item['type']>(type: T, view: Rect, stepStyle?: StepStyle, lineStyle?: LineStyle): Extract<Item, { type: T }>;
+export function placedMark(type: Item['type'], view: Rect, stepStyle = defaultStepStyle, lineStyle = defaultLineStyle): Item {
   const cx = Math.round(view.x + view.w / 2);
   const cy = Math.round(view.y + view.h / 2);
   if (type === 'step') return { type, x: cx, y: cy, ...stepStyle };
-  if (type === 'arrow') return { type, x1: Math.round(cx - view.w * 0.12), y1: Math.round(cy + view.h * 0.12), x2: cx, y2: cy };
+  if (type === 'arrow') return { type, x1: Math.round(cx - view.w * 0.12), y1: Math.round(cy + view.h * 0.12), x2: cx, y2: cy, ...lineStyle };
   const w = Math.round(view.w * 0.2);
   const h = Math.round(view.h * 0.12);
-  return { type, x: cx - Math.round(w / 2), y: cy - Math.round(h / 2), w, h };
+  const rect = { x: cx - Math.round(w / 2), y: cy - Math.round(h / 2), w, h };
+  return type === 'highlight' ? { type, ...rect, ...lineStyle } : { type, ...rect };
 }
 
 export function moveMark(mark: Item, dx: number, dy: number): void {

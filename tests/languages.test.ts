@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { Script } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { fixedWorkerScript } from '../src/ocr/workerFix';
-import { fixedCore, nodeRequires } from '../tesseract-core-fix.mjs';
+import { bundledTesseractFiles, fixedCore, nodeRequires } from '../tesseract-core-fix.mjs';
 import { languageFiles } from '../src/ocr/languageFiles';
 import { isSecondLanguage, languageForHash, languageForInterface, languagesToRead, ocrLanguages } from '../src/ocr/languages';
 
@@ -49,7 +49,7 @@ describe('Language data files', () => {
 
 describe('fixedWorkerScript', () => {
   it('still fits the bundled Tesseract worker', () => {
-    const script = readFileSync(require.resolve('tesseract.js/dist/worker.min.js'), 'utf8');
+    const script = readFileSync(require.resolve(bundledTesseractFiles['tesseract-worker']), 'utf8');
     expect(fixedWorkerScript(script)).not.toBe(script);
   });
   it('refuses a worker it was not written for', () => {
@@ -58,7 +58,7 @@ describe('fixedWorkerScript', () => {
 });
 
 describe('fixedCore', () => {
-  const core = readFileSync(require.resolve('tesseract.js-core/tesseract-core-simd-lstm.wasm.js'), 'utf8');
+  const core = readFileSync(require.resolve(bundledTesseractFiles['tesseract-core']), 'utf8');
   it('removes every Node module use from the bundled Tesseract core', () => {
     const fixed = fixedCore(core);
     expect(nodeRequires(core)).toEqual(['fs', 'crypto']);

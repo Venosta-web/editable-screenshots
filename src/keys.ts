@@ -31,7 +31,7 @@ export const redoCode = 'KeyY';
 export const saveCode = 'KeyS';
 export const deleteKeys = ['Delete', 'Backspace'];
 
-// Opens the right-click menu of the selected Step marker from the keyboard.
+// Opens the style menu of the selected mark or focused tool from the keyboard.
 export function isMenuKey(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
   return (event.key === 'ContextMenu' && !event.shiftKey) || (event.key === 'F10' && event.shiftKey);

@@ -71,7 +71,7 @@ export function sequenceRecordIn(framesFolder: string): string {
 
 /**
  * The folder of a Screenshot sequence's Frames: a folder of its own, beside the marks JSON under the same name, which
- * plugin versions without Screenshot sequences never read or rewrite (ADR 0013). Null for an image that can't be a
+ * plugin versions without Screenshot sequences never read or rewrite (ADR 0014). Null for an image that can't be a
  * Screenshot sequence: only a WebP can, so `shot.png` beside the sequence `shot.webp` never takes its Frames.
  */
 export function framesPaths(originals: OriginalPaths): FramesPaths | null {

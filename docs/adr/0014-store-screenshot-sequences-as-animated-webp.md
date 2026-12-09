@@ -1,4 +1,4 @@
-# 13. Store Screenshot sequences as animated WebP
+# 14. Store Screenshot sequences as animated WebP
 
 Date: 2026-12-09
 

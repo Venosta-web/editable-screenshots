@@ -40,7 +40,7 @@ export function isColour(value: unknown): value is string {
 }
 
 export function isStepSize(value: unknown): value is StepSize {
-  return typeof value === 'string' && value in stepRadii;
+  return typeof value === 'string' && stepSizes.some((size) => size === value);
 }
 
 export function sameColours(a: StepColours, b: StepColours): boolean {

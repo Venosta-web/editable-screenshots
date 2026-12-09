@@ -26,7 +26,8 @@ import {
 } from './sequence';
 import { demuxFrames, isAnimatedImage, muxAnimated } from './webp';
 import {
-  SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type IndexingState, type LanguageData, type Settings, type SettingsHost,
+  SettingsTab, defaultLineStyleOf, defaultStepStyleOf, readSettings, storedPixelation, type IndexingState, type LanguageData,
+  type Settings, type SettingsHost,
 } from './settings';
 
 // How long the Original of a deleted Screenshot waits for the Screenshot to reappear under another name, as an
@@ -38,6 +39,7 @@ const indexMaxAge = 10_000;
 const indexingHereKey = 'editable-screenshots-indexing-here';
 // The recognitionVersion this device last told the user about (ADR 0010).
 const recognitionNoticeKey = 'editable-screenshots-recognition-notice';
+const hideImageTextClass = 'editable-screenshots-hide-image-text';
 
 type OutsideEditChoice = 'keep' | 'restore';
 // What Restore draws the Screenshot again from: its Original, or a Screenshot sequence's Frames.
@@ -164,6 +166,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.watchWindow(this.app.workspace.containerEl.doc);
     this.registerEvent(this.app.workspace.on('window-open', (win) => this.watchWindow(win.doc)));
     this.registerEvent(this.app.workspace.on('window-close', (win) => {
+      win.doc.body.classList.remove(hideImageTextClass);
       this.editButtons.get(win.doc)?.destroy();
       this.editButtons.delete(win.doc);
     }));
@@ -187,6 +190,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (!this.movingOriginals && this.isScreenshot(file)) void this.holdOriginal(file.path);
     }));
     this.app.workspace.onLayoutReady(() => {
+      // Pop-outs may already be open when the plugin is enabled.
+      this.app.workspace.iterateAllLeaves((leaf) => this.watchWindow(leaf.view.containerEl.doc));
       // Obsidian reports every file as created while the vault loads, so only later ones count.
       this.registerEvent(this.app.vault.on('create', (file) => {
         if (!this.isScreenshot(file)) return;
@@ -224,12 +229,16 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     // A held Original stays where it is; pairing by Fingerprint still finds it later.
     for (const held of this.heldOriginals.values()) window.clearTimeout(held.timer);
     this.heldOriginals.clear();
-    for (const button of this.editButtons.values()) button.destroy();
+    for (const [doc, button] of this.editButtons) {
+      doc.body.classList.remove(hideImageTextClass);
+      button.destroy();
+    }
     this.editButtons.clear();
   }
 
-  // Right-click menu and Edit button for the embedded images of one window.
   private watchWindow(doc: Document): void {
+    if (this.editButtons.has(doc)) return;
+    this.updateImageTextVisibility(doc);
     this.registerDomEvent(doc, 'contextmenu', (event) => this.handleImageMenu(event));
     const button = new EditButton(doc, {
       enabled: () => this.settings.editButton && !this.editor,
@@ -245,7 +254,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   async saveSettings(): Promise<void> {
+    for (const doc of this.editButtons.keys()) this.updateImageTextVisibility(doc);
     await this.saveData(this.settings);
+  }
+
+  private updateImageTextVisibility(doc: Document): void {
+    doc.body.classList.toggle(hideImageTextClass, !this.settings.showImageTextInReadingView);
   }
 
   // Stored as text: Obsidian drops a stored `false` and would read it back as unset.
@@ -355,7 +369,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private style(): MarkStyle {
-    return { mark: this.settings.markColour, font: themeFont(activeDocument) };
+    return { font: themeFont(activeDocument) };
   }
 
   // An image the editor can open: not an Original itself.
@@ -433,7 +447,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const { adapter } = this.app.vault;
     const frames = framesPaths(originalPaths(path, this.settings.originalsFolder));
     if (!frames || !(await adapter.exists(frames.record))) return null;
-    const sequence = readSequence(await adapter.read(frames.record), defaultStepStyleOf(this.settings));
+    const sequence = readSequence(await adapter.read(frames.record), defaultStepStyleOf(this.settings), this.settings.markColour);
     return sequence ? { frames, sequence } : null;
   }
 
@@ -445,6 +459,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       stepStyle: () => defaultStepStyleOf(this.settings),
       setStepStyle: async ({ size, fill, ink }) => {
         Object.assign(this.settings, { stepSize: size, stepColour: fill, stepInkColour: ink });
+        await this.saveSettings();
+      },
+      lineStyle: (tool) => defaultLineStyleOf(this.settings, tool),
+      setLineStyle: async (tool, { size, colour }) => {
+        this.settings[`${tool}Size`] = size;
+        this.settings[`${tool}Colour`] = colour;
         await this.saveSettings();
       },
       pixelation: () => this.settings.pixelation,
@@ -584,7 +604,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     let burnedAreas: string | null = null;
     if (hasOriginal && await vault.adapter.exists(paths.marks)) {
       const text = await vault.adapter.read(paths.marks);
-      state = readAnnotations(text, image, defaultStepStyleOf(this.settings));
+      state = readAnnotations(text, image, defaultStepStyleOf(this.settings), this.settings.markColour);
       if (readRecord(text).burned) burnedAreas = pixelationKey(state);
     }
     return { frames: [{ id: null, bytes, type, image, hasOriginal, state, burnedAreas }], interval: defaultInterval };
@@ -677,7 +697,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   // A Screenshot sequence: each Frame's Original in the sequence's folder, the animated WebP, and `sequence.json` with
-  // its Fingerprint last (ADR 0002, 0013). Everything is rendered before anything is written, so a failed render
+  // its Fingerprint last (ADR 0002, 0014). Everything is rendered before anything is written, so a failed render
   // leaves the Screenshot as it was. A Screenshot that becomes one is then renamed to `.webp`, and its own Original
   // moves in as a Frame.
   private async writeSequence(file: TFile, edited: ScreenshotFrames<EditedFrame>): Promise<void> {
@@ -1045,7 +1065,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const image = await createImageBitmap(new Blob([await adapter.readBinary(original)], { type }));
     try {
       const text = await adapter.read(marks);
-      const state = readAnnotations(text, image, defaultStepStyleOf(this.settings));
+      const state = readAnnotations(text, image, defaultStepStyleOf(this.settings), this.settings.markColour);
       await adapter.writeBinary(original, await burnPixelation(image, state, this.style(), type, strings().renderFailed));
       await adapter.write(marks, serializeAnnotations(state, { fingerprint: readRecord(text).fingerprint, burned: true }));
       return true;
@@ -1057,7 +1077,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   // The Screenshot sequence itself does not change, so its Fingerprint stays.
   private async burnInFrames(recordPath: string, ids: Set<string>): Promise<number> {
     const { adapter } = this.app.vault;
-    const sequence = readSequence(await adapter.read(recordPath), defaultStepStyleOf(this.settings));
+    const sequence = readSequence(await adapter.read(recordPath), defaultStepStyleOf(this.settings), this.settings.markColour);
     if (!sequence) return 0;
     const folder = parentPath(recordPath);
     let burned = 0;

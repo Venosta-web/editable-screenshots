@@ -3,6 +3,7 @@ import {
   type SettingDefinition, type SettingDefinitionItem,
 } from 'obsidian';
 import { validFolderName, type ClearOriginal } from './files';
+import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { strings, type Strings } from './i18n';
 import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
 import { tidyFolders, wholeVault } from './ocr/scope';
@@ -17,7 +18,12 @@ export interface Settings {
   editButton: boolean;
   openOnPaste: boolean;
   renamePasted: boolean;
+  /** Shared colour used by highlights and arrows saved before they kept their own style. */
   markColour: string;
+  highlightSize: StepSize;
+  highlightColour: string;
+  arrowSize: StepSize;
+  arrowColour: string;
   /** The Default step style: what a new Step marker gets (ADR 0004). */
   stepSize: StepSize;
   stepColour: string;
@@ -26,6 +32,7 @@ export interface Settings {
   pixelation: Pixelation;
   /** Image text recognition (ADR 0005): off until the user turns it on. */
   imageText: boolean;
+  showImageTextInReadingView: boolean;
   /** Notes in these folders get Image text sections; `/` is the whole vault. */
   indexedFolders: string[];
   /** The language read besides English. */
@@ -38,13 +45,18 @@ export const defaultSettings: Settings = {
   editButton: true,
   openOnPaste: false,
   renamePasted: false,
-  markColour: '#e03131',
+  markColour: defaultLineStyle.colour,
+  highlightSize: defaultLineStyle.size,
+  highlightColour: defaultLineStyle.colour,
+  arrowSize: defaultLineStyle.size,
+  arrowColour: defaultLineStyle.colour,
   stepSize: defaultStepStyle.size,
   stepColour: defaultStepStyle.fill,
   stepInkColour: defaultStepStyle.ink,
   // Only for new installs: an install that already has Originals keeps Reversible pixelation (ADR 0003).
   pixelation: 'secure',
   imageText: false,
+  showImageTextInReadingView: false,
   indexedFolders: [],
   imageTextLanguage: 'auto',
 };
@@ -61,28 +73,38 @@ export function defaultStepStyleOf(settings: Settings): StepStyle {
   return { size: settings.stepSize, fill: settings.stepColour, ink: settings.stepInkColour };
 }
 
+export function defaultLineStyleOf(settings: Settings, tool: LineTool): LineStyle {
+  return { size: settings[`${tool}Size`], colour: settings[`${tool}Colour`] };
+}
+
 export function readSettings(data: unknown): Settings {
   const stored = (data && typeof data === 'object' ? data : {}) as Partial<Record<keyof Settings, unknown>>;
   const text = (key: 'markColour' | 'stepColour' | 'stepInkColour') => {
     const value = stored[key];
     return isColour(value) ? value : defaultSettings[key];
   };
-  const flag = (key: 'editButton' | 'openOnPaste' | 'renamePasted') => {
+  const flag = (key: ToggleKey) => {
     const value = stored[key];
     return typeof value === 'boolean' ? value : defaultSettings[key];
   };
   const folder = stored.originalsFolder;
+  const markColour = text('markColour');
   return {
     originalsFolder: typeof folder === 'string' && validFolderName(folder) ? folder : defaultSettings.originalsFolder,
     editButton: flag('editButton'),
     openOnPaste: flag('openOnPaste'),
     renamePasted: flag('renamePasted'),
-    markColour: text('markColour'),
+    markColour,
+    highlightSize: isStepSize(stored.highlightSize) ? stored.highlightSize : defaultSettings.highlightSize,
+    highlightColour: isColour(stored.highlightColour) ? stored.highlightColour : markColour,
+    arrowSize: isStepSize(stored.arrowSize) ? stored.arrowSize : defaultSettings.arrowSize,
+    arrowColour: isColour(stored.arrowColour) ? stored.arrowColour : markColour,
     stepSize: isStepSize(stored.stepSize) ? stored.stepSize : defaultSettings.stepSize,
     stepColour: text('stepColour'),
     stepInkColour: text('stepInkColour'),
     pixelation: storedPixelation(data) ?? defaultSettings.pixelation,
-    imageText: typeof stored.imageText === 'boolean' ? stored.imageText : defaultSettings.imageText,
+    imageText: flag('imageText'),
+    showImageTextInReadingView: flag('showImageTextInReadingView'),
     indexedFolders: Array.isArray(stored.indexedFolders)
       ? tidyFolders(stored.indexedFolders.filter((folder): folder is string => typeof folder === 'string'))
       : [],
@@ -203,11 +225,15 @@ class MoveOriginalsModal extends Modal {
   }
 }
 
-type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted' | 'imageText';
-type ColourKey = 'markColour' | 'stepColour' | 'stepInkColour';
+type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted' | 'imageText' | 'showImageTextInReadingView';
+type ColourKey = 'stepColour' | 'stepInkColour' | `${LineTool}Colour`;
+
+function isSizeKey(key: string): key is 'stepSize' | `${LineTool}Size` {
+  return key === 'stepSize' || key === 'highlightSize' || key === 'arrowSize';
+}
 
 const isToggleKey = (key: string): key is ToggleKey => key === 'editButton' || key === 'openOnPaste' || key === 'renamePasted'
-  || key === 'imageText';
+  || key === 'imageText' || key === 'showImageTextInReadingView';
 
 // Declared rather than drawn (Obsidian 1.13+), so every row shows up in Obsidian's settings search.
 export class SettingsTab extends PluginSettingTab {
@@ -267,26 +293,33 @@ export class SettingsTab extends PluginSettingTab {
           this.colourSetting(t, t.settingStepInkColour, t.settingStepDesc, 'stepInkColour'),
         ],
       },
-      {
+      ...(['highlight', 'arrow'] as const).map((tool): SettingDefinitionItem => ({
         type: 'group',
-        heading: t.settingsColours,
-        items: [this.colourSetting(t, t.settingMarkColour, t.settingColourDesc, 'markColour')],
-      },
+        heading: t.settingsLine[tool],
+        items: [
+          {
+            name: t.menuSize,
+            desc: t.settingLineDesc,
+            control: { type: 'dropdown', key: `${tool}Size`, options: t.stepSizeName },
+          },
+          this.colourSetting(t, t.menuColour, t.settingLineDesc, `${tool}Colour`),
+        ],
+      })),
       { type: 'group', heading: t.settingsShortcuts, items: this.shortcutSettings(t) },
     ];
   }
 
   override getControlValue(key: string): unknown {
-    if (key === 'stepSize') return this.plugin.settings.stepSize;
+    if (isSizeKey(key)) return this.plugin.settings[key];
     if (key === 'imageTextLanguage') return this.plugin.settings.imageTextLanguage;
     if (key === 'indexHere') return this.plugin.indexingHere();
     return isToggleKey(key) ? this.plugin.settings[key] : undefined;
   }
 
   override async setControlValue(key: string, value: unknown): Promise<void> {
-    if (key === 'stepSize') {
+    if (isSizeKey(key)) {
       if (!isStepSize(value)) return;
-      this.plugin.settings.stepSize = value;
+      this.plugin.settings[key] = value;
       await this.plugin.saveSettings();
       return;
     }
@@ -393,10 +426,15 @@ export class SettingsTab extends PluginSettingTab {
       none: t.languageNone,
     };
     for (const { code, name } of ocrLanguages) if (code !== 'eng') languages[code] = name;
-    // The rows below the toggle only matter while recognition is on; removing image text stays reachable when it is off.
+    // Display and removal also apply to existing Image text sections while recognition is off.
     const on = () => this.plugin.settings.imageText;
     return [
       { name: t.settingImageText, desc: t.settingImageTextDesc, control: { type: 'toggle', key: 'imageText' } },
+      {
+        name: t.settingShowImageTextInReadingView,
+        desc: t.settingShowImageTextInReadingViewDesc,
+        control: { type: 'toggle', key: 'showImageTextInReadingView' },
+      },
       { ...this.foldersSetting(t), visible: on },
       {
         name: t.settingImageTextLanguage,
