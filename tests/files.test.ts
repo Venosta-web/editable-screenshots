@@ -109,7 +109,12 @@ describe('framesPaths', () => {
       folder: 'Attachments/_originals/Setup – Step 1.frames',
       record: 'Attachments/_originals/Setup – Step 1.frames/sequence.json',
     });
-    expect(framesPaths('shot.webp', '_originals').folder).toBe('_originals/shot.frames');
+    expect(framesPaths('shot.webp', '_originals')?.folder).toBe('_originals/shot.frames');
+    expect(framesPaths('shot.WEBP', '_originals')?.folder).toBe('_originals/shot.frames');
+  });
+  it('gives no Frames to an image that can\'t be a Screenshot sequence, such as a PNG beside one of the same name', () => {
+    expect(framesPaths('Attachments/Setup.png', '_originals')).toBeNull();
+    expect(framesPaths('Attachments/Setup.jpg', '_originals')).toBeNull();
   });
   it('counts a Frame’s Original as an Original, and nothing deeper or elsewhere', () => {
     expect(isInOriginalsFolder('a/_originals/shot.frames/k3f9.png', '_originals')).toBe(true);
@@ -120,10 +125,10 @@ describe('framesPaths', () => {
 
 describe('screenshotForFrames', () => {
   it('finds the Screenshot sequence a sequence.json belongs to', () => {
-    const { record } = framesPaths('Attachments/Setup.webp', '_originals');
+    const record = framesPaths('Attachments/Setup.webp', '_originals')?.record ?? '';
     expect(isSequenceRecord(record)).toBe(true);
     expect(screenshotForFrames(record)).toBe('Attachments/Setup.webp');
-    expect(screenshotForFrames(framesPaths('Setup.webp', '_originals').record)).toBe('Setup.webp');
+    expect(screenshotForFrames(framesPaths('Setup.webp', '_originals')?.record ?? '')).toBe('Setup.webp');
   });
   it('does not mistake a marks JSON for one', () => {
     expect(isSequenceRecord('Attachments/_originals/sequence.json')).toBe(false);

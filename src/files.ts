@@ -58,12 +58,15 @@ export interface FramesPaths {
 }
 
 // A folder of its own, which plugin versions without Screenshot sequences never read or rewrite (ADR 0013).
-export function framesPaths(imagePath: string, folderName: string): FramesPaths {
+// Null for an image that can't be a Screenshot sequence.
+export function framesPaths(imagePath: string, folderName: string): FramesPaths | null {
   return framesPathsOf(originalPaths(imagePath, folderName));
 }
 
-// Beside the marks JSON, under the same name.
-export function framesPathsOf(paths: OriginalPaths): FramesPaths {
+// Beside the marks JSON, under the same name. Only a WebP can be a Screenshot sequence, so `shot.png` beside the
+// sequence `shot.webp` never takes that sequence's Frames for its own.
+export function framesPathsOf(paths: OriginalPaths): FramesPaths | null {
+  if (!/\.webp$/i.test(paths.image)) return null;
   const folder = paths.marks.replace(/\.json$/, '.frames');
   return { folder, record: `${folder}/sequence.json` };
 }

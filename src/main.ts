@@ -125,7 +125,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       secondLanguage: () => this.settings.imageTextLanguage,
       isScreenshot: (file): file is TFile => this.isScreenshot(file instanceof TFile ? file : null),
       mimeType: (file) => this.mimeType(file),
-      isSequence: (file) => this.app.vault.adapter.exists(framesPaths(file.path, this.settings.originalsFolder).record),
+      isSequence: (file) => this.isSequence(file.path),
       textAreas: (file, fingerprint) => this.screenshotTextAreas(file, fingerprint),
     });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
@@ -385,13 +385,14 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const { adapter } = vault;
     const paths = originalPaths(file.path, this.settings.originalsFolder);
     const frames = framesPathsOf(paths);
-    if (!this.pastedFiles.has(file.path) && !(await adapter.exists(paths.image)) && !(await adapter.exists(frames.record))) {
+    if (!this.pastedFiles.has(file.path) && !(await this.hasOriginal(paths))) {
       await this.pairWithOriginal(file);
     }
     const bytes = await vault.readBinary(file);
     const fingerprint = await fingerprintOf(bytes);
-    const sequence = await adapter.exists(frames.record) ? readSequence(await adapter.read(frames.record)) : null;
-    if (sequence) {
+    const animated = isAnimatedImage(new Uint8Array(bytes));
+    const sequence = frames && await adapter.exists(frames.record) ? readSequence(await adapter.read(frames.record)) : null;
+    if (frames && sequence) {
       if (!sequence.fingerprint || fingerprint === sequence.fingerprint) return true;
       // Also what a plugin version without Screenshot sequences leaves behind when it saves Frame 1 over one.
       const choice = await this.askOutsideEdit(file, true);
@@ -400,9 +401,14 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         await this.restoreScreenshot(file);
         return true;
       }
+      // Still animated, so the editor can't open the changed image either: the Frames stay for a later Restore.
+      if (animated) {
+        new Notice(strings().animatedRefused);
+        return false;
+      }
       await this.trashPath(frames.folder);
     }
-    if (isAnimatedImage(new Uint8Array(bytes))) {
+    if (animated) {
       new Notice(strings().animatedRefused);
       return false;
     }
@@ -515,7 +521,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private async screenshotTextAreas(file: TFile, fingerprint: string): Promise<(Rect[] | null)[]> {
     const { adapter } = this.app.vault;
     const frames = framesPaths(file.path, this.settings.originalsFolder);
-    if (await adapter.exists(frames.record)) return this.sequenceTextAreas(file, frames.folder, await adapter.read(frames.record), fingerprint);
+    if (frames && await adapter.exists(frames.record)) return this.sequenceTextAreas(file, frames.folder, await adapter.read(frames.record), fingerprint);
     const paths = originalPaths(file.path, this.settings.originalsFolder);
     if (!(await adapter.exists(paths.marks))) return [];
     const text = await adapter.read(paths.marks);
@@ -577,7 +583,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private async loadSequence(file: TFile): Promise<Shots | null> {
     const { adapter } = this.app.vault;
     const paths = framesPaths(file.path, this.settings.originalsFolder);
-    if (!(await adapter.exists(paths.record))) return null;
+    if (!paths || !(await adapter.exists(paths.record))) return null;
     const record = readSequence(await adapter.read(paths.record), defaultStepStyleOf(this.settings));
     if (!record) return null;
     const frames: Shot[] = [];
@@ -619,7 +625,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const type = this.mimeType(file);
     const bytes = shot.type === type ? shot.bytes : await reencode(shot.image, type, strings().renderFailed);
     await this.writePlain(file, { ...shot, id: null, bytes, type, hasOriginal: false }, state);
-    await this.trashPath(framesPaths(file.path, this.settings.originalsFolder).folder);
+    const frames = framesPaths(file.path, this.settings.originalsFolder);
+    if (frames) await this.trashPath(frames.folder);
   }
 
   private async writePlain(file: TFile, shot: Shot, state: Annotations): Promise<void> {
@@ -659,11 +666,43 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   // A Screenshot sequence: each Frame's Original in the sequence's folder, the animated WebP, and `sequence.json` with
-  // its Fingerprint last (ADR 0002, 0013). A Screenshot that becomes one is renamed to `.webp` first, and its own
-  // Original moves in as a Frame.
+  // its Fingerprint last (ADR 0002, 0013). Everything is rendered before anything is written, so a failed render
+  // leaves the Screenshot as it was. A Screenshot that becomes one is then renamed to `.webp`, and its own Original
+  // moves in as a Frame.
   private async writeSequence(file: TFile, shots: Shots, states: Annotations[]): Promise<void> {
     const { vault, fileManager } = this.app;
     const { adapter } = vault;
+    const style = this.style();
+    const failure = strings().renderFailed;
+    const layout = sequenceLayout(shots.frames.map((shot, index) => {
+      const crop = cropOf(states[index] ?? shot.state, shot.image);
+      return { width: crop.w, height: crop.h };
+    }));
+    const firstSteps = firstStepNumbers(states);
+    const taken = new Set(shots.frames.flatMap((shot) => (shot.id ? [shot.id] : [])));
+    const records: FrameRecord[] = [];
+    const originalBytes: (ArrayBuffer | null)[] = [];
+    const stills: Uint8Array[] = [];
+    for (const [index, shot] of shots.frames.entries()) {
+      const state = states[index] ?? shot.state;
+      const id = shot.id ?? newFrameId(taken);
+      taken.add(id);
+      const original = `${id}.${pastedExtensions.get(shot.type) ?? 'png'}`;
+      // A Frame of this sequence already has its Original here; a new one, or the Screenshot's own, does not.
+      let bytes = shot.id !== null && shot.hasOriginal ? null : shot.bytes;
+      let burned = !pixelations(state).length || shot.burnedAreas === pixelationKey(state);
+      if (this.settings.pixelation === 'secure' && !burned) {
+        bytes = await burnPixelation(shot.image, state, style, shot.type, failure);
+        burned = true;
+      }
+      originalBytes.push(bytes);
+      const offset = layout.offsets[index] ?? { x: 0, y: 0 };
+      const firstStep = firstSteps[index] ?? 1;
+      stills.push(new Uint8Array(await renderFrame(shot.image, state, style, { canvas: layout.canvas, offset, firstStep }, failure)));
+      records.push({ id, original, state, burned });
+    }
+    const rendered = muxAnimated(stills, layout.canvas, shots.interval);
+
     const before = file.path;
     if (file.extension.toLowerCase() !== 'webp') {
       const folder = file.parent && !file.parent.isRoot() ? `${file.parent.path}/` : '';
@@ -678,39 +717,16 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     }
     const originals = originalPaths(file.path, this.settings.originalsFolder);
     const paths = framesPathsOf(originals);
+    if (!paths) throw new Error(`${file.path} is not a WebP image`);
     if (!(await adapter.exists(originals.folder))) await adapter.mkdir(originals.folder);
     if (!(await adapter.exists(paths.folder))) await adapter.mkdir(paths.folder);
-    const style = this.style();
-    const failure = strings().renderFailed;
-    const layout = sequenceLayout(shots.frames.map((shot, index) => {
-      const crop = cropOf(states[index] ?? shot.state, shot.image);
-      return { width: crop.w, height: crop.h };
-    }));
-    const firstSteps = firstStepNumbers(states);
-    const taken = new Set(shots.frames.flatMap((shot) => (shot.id ? [shot.id] : [])));
-    const records: FrameRecord[] = [];
-    const stills: Uint8Array[] = [];
     for (const [index, shot] of shots.frames.entries()) {
-      const state = states[index] ?? shot.state;
-      const id = shot.id ?? newFrameId(taken);
-      taken.add(id);
-      const original = `${id}.${pastedExtensions.get(shot.type) ?? 'png'}`;
-      // A Frame of this sequence already has its Original here; a new one, or the Screenshot's own, does not.
-      let bytes = shot.id !== null && shot.hasOriginal ? null : shot.bytes;
-      let burned = !pixelations(state).length || shot.burnedAreas === pixelationKey(state);
-      if (this.settings.pixelation === 'secure' && !burned) {
-        bytes = await burnPixelation(shot.image, state, style, shot.type, failure);
-        burned = true;
-      }
-      if (bytes) await adapter.writeBinary(`${paths.folder}/${original}`, bytes);
-      shot.id = id;
+      const record = records[index]!;
+      const bytes = originalBytes[index];
+      if (bytes) await adapter.writeBinary(`${paths.folder}/${record.original}`, bytes);
+      shot.id = record.id;
       shot.hasOriginal = true;
-      const offset = layout.offsets[index] ?? { x: 0, y: 0 };
-      const firstStep = firstSteps[index] ?? 1;
-      stills.push(new Uint8Array(await renderFrame(shot.image, state, style, { canvas: layout.canvas, offset, firstStep }, failure)));
-      records.push({ id, original, state, burned });
     }
-    const rendered = muxAnimated(stills, layout.canvas, shots.interval);
     await vault.modifyBinary(file, rendered.buffer);
     const fingerprint = await fingerprintOf(rendered.buffer);
     await adapter.write(paths.record, serializeSequence({ interval: shots.interval, fingerprint, frames: records }));
@@ -766,7 +782,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const copy = source !== file.path && await adapter.exists(source);
     const to = originalPaths(file.path, this.settings.originalsFolder);
     await this.relocateOriginal(from, to, copy ? 'copy' : 'move');
-    this.originalIndex?.entries.set(fingerprint, isSequenceRecord(marks) ? framesPathsOf(to).record : to.marks);
+    this.originalIndex?.entries.set(fingerprint, isSequenceRecord(marks) ? framesPathsOf(to)?.record ?? to.marks : to.marks);
   }
 
   private async findMarksByFingerprint(fingerprint: string): Promise<string | null> {
@@ -806,7 +822,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const { adapter } = this.app.vault;
     const paths = originalPaths(path, this.settings.originalsFolder);
     const frames = framesPathsOf(paths);
-    const sequence = await adapter.exists(frames.record) ? readSequence(await adapter.read(frames.record)) : null;
+    const sequence = frames && await adapter.exists(frames.record) ? readSequence(await adapter.read(frames.record)) : null;
     if (!sequence && !(await adapter.exists(paths.image)) && !(await adapter.exists(paths.marks))) return;
     const { fingerprint } = sequence ?? (await adapter.exists(paths.marks) ? readRecord(await adapter.read(paths.marks)) : { fingerprint: null });
     if (fingerprint) {
@@ -883,8 +899,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         if (how === 'copy') await adapter.copy(from[key], to[key]);
         else await adapter.rename(from[key], to[key]);
       }
-      const frames = { from: framesPathsOf(from).folder, to: framesPathsOf(to).folder };
-      if (frames.from !== frames.to && await adapter.exists(frames.from)) {
+      const frames = { from: framesPathsOf(from)?.folder, to: framesPathsOf(to)?.folder };
+      if (frames.from && frames.to && frames.from !== frames.to && await adapter.exists(frames.from)) {
         if (!(await adapter.exists(to.folder))) await adapter.mkdir(to.folder);
         if (how === 'copy') await this.copyFolder(frames.from, frames.to);
         else await adapter.rename(frames.from, frames.to);
@@ -899,7 +915,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   // Into the trash Obsidian is set to use, so a deleted Screenshot's marks can still be recovered.
   private async trashOriginal(paths: OriginalPaths): Promise<void> {
     try {
-      for (const path of [paths.image, paths.marks, framesPathsOf(paths).folder]) await this.trashPath(path);
+      for (const path of [paths.image, paths.marks, framesPathsOf(paths)?.folder]) if (path) await this.trashPath(path);
       await this.pruneFolder(paths.folder);
     } catch (error) {
       console.error('Editable Screenshots: the Original could not be moved to the trash', error);
@@ -932,7 +948,14 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   // Whether a Screenshot already has an Original of its own, as a plain Screenshot or a Screenshot sequence.
   private async hasOriginal(paths: OriginalPaths): Promise<boolean> {
     const { adapter } = this.app.vault;
-    return await adapter.exists(paths.image) || await adapter.exists(framesPathsOf(paths).record);
+    const frames = framesPathsOf(paths);
+    return await adapter.exists(paths.image) || Boolean(frames && await adapter.exists(frames.record));
+  }
+
+  // A Screenshot sequence the editor made, rather than an animated image from elsewhere.
+  private async isSequence(path: string): Promise<boolean> {
+    const frames = framesPaths(path, this.settings.originalsFolder);
+    return Boolean(frames && await this.app.vault.adapter.exists(frames.record));
   }
 
   // The `sequence.json` of each Screenshot sequence among the subfolders of a folder of Originals.
