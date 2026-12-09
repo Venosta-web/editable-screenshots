@@ -95,6 +95,10 @@ _Avoid_: Included folder, watched folder
 **Indexing device**:
 A device on which image text indexing is switched on. Other devices with the plugin receive Recognized text only through sync.
 
+**OCR engine**:
+What reads Recognized text on an Indexing device: Windows OCR on Windows, Tesseract elsewhere. Devices with different OCR engines can read the same Screenshot differently, and neither replaces the other's Recognized text.
+_Avoid_: OCR backend, recognizer
+
 **Language data**:
 The trained model that Tesseract needs for each language it reads. It is downloaded once per device and then used offline. Windows OCR needs none: it uses the OCR languages installed in Windows.
 _Avoid_: Language pack, traineddata (except in code)
