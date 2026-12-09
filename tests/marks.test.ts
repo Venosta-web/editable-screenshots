@@ -5,6 +5,7 @@ import {
   serializeAnnotations, shotUnit, stepNumbers, screenshotTextAreas, textAreaKey, hitTextArea, roundMark,
   type Annotations, type Mark, type StepMark, type TextArea,
 } from '../src/marks';
+import { defaultLineStyle } from '../src/lineStyle';
 import { defaultStepStyle, type StepStyle } from '../src/stepStyle';
 
 const step = (x: number, y: number, style: Partial<StepStyle> = {}): StepMark => ({ type: 'step', x, y, ...defaultStepStyle, ...style });
@@ -28,6 +29,7 @@ describe('readAnnotations', () => {
     expect(state.marks.map((mark) => mark.type)).toEqual(['step', 'arrow', 'highlight', 'pixelate']);
     const written = JSON.parse(text) as { marks: object[] };
     written.marks[0] = step(50, 60);
+    for (const mark of written.marks.slice(1, 3)) Object.assign(mark, defaultLineStyle);
     expect(serializeAnnotations(state)).toBe(`${JSON.stringify(written, null, 2)}\n`);
   });
 
@@ -46,6 +48,21 @@ describe('readAnnotations', () => {
       step(3, 3, { size: 'large', fill: '#1971c2', ink: '#000000' }),
     ]);
     expect(readAnnotations(serializeAnnotations(state), image)).toEqual(state);
+  });
+
+  it('uses the legacy shared colour for older highlights and arrows and persists their individual styles', () => {
+    const highlight = { type: 'highlight', x: 5, y: 6, w: 70, h: 80 };
+    const arrow = { type: 'arrow', x1: 1, y1: 2, x2: 30, y2: 40 };
+    const state = readAnnotations(JSON.stringify({
+      marks: [highlight, arrow, { ...arrow, size: 'large', colour: '#f0f0f0' }, { ...highlight, size: 'constructor', colour: 'red' }],
+    }), image, defaultStepStyle, '#1971c2');
+    expect(state.marks).toEqual([
+      { ...highlight, size: 'medium', colour: '#1971c2' },
+      { ...arrow, size: 'medium', colour: '#1971c2' },
+      { ...arrow, size: 'large', colour: '#f0f0f0' },
+      { ...highlight, size: 'medium', colour: '#1971c2' },
+    ]);
+    expect(readAnnotations(serializeAnnotations(state), image, defaultStepStyle, '#212529')).toEqual(state);
   });
 
   it('returns empty annotations for broken JSON', () => {
@@ -77,7 +94,7 @@ describe('stepNumbers', () => {
   it('numbers steps in the order they were placed and closes gaps', () => {
     const marks: Mark[] = [
       step(0, 0),
-      { type: 'highlight', x: 0, y: 0, w: 1, h: 1 },
+      { type: 'highlight', x: 0, y: 0, w: 1, h: 1, ...defaultLineStyle },
       step(1, 1),
       step(2, 2),
     ];
@@ -94,11 +111,11 @@ describe('markVisible', () => {
     expect(markVisible(step(99, 150), crop)).toBe(false);
   });
   it('shows an arrow when its tip is inside the crop', () => {
-    expect(markVisible({ type: 'arrow', x1: 0, y1: 0, x2: 150, y2: 150 }, crop)).toBe(true);
-    expect(markVisible({ type: 'arrow', x1: 150, y1: 150, x2: 0, y2: 0 }, crop)).toBe(false);
+    expect(markVisible({ type: 'arrow', x1: 0, y1: 0, x2: 150, y2: 150, ...defaultLineStyle }, crop)).toBe(true);
+    expect(markVisible({ type: 'arrow', x1: 150, y1: 150, x2: 0, y2: 0, ...defaultLineStyle }, crop)).toBe(false);
   });
   it('shows a rectangle that overlaps the crop', () => {
-    expect(markVisible({ type: 'highlight', x: 50, y: 50, w: 60, h: 60 }, crop)).toBe(true);
+    expect(markVisible({ type: 'highlight', x: 50, y: 50, w: 60, h: 60, ...defaultLineStyle }, crop)).toBe(true);
     expect(markVisible({ type: 'pixelate', x: 0, y: 0, w: 100, h: 100 }, crop)).toBe(false);
   });
 });
@@ -106,16 +123,16 @@ describe('markVisible', () => {
 describe('hitMark', () => {
   it('prefers a step over the highlight around it', () => {
     const marker: Mark = step(50, 50);
-    const highlight: Mark = { type: 'highlight', x: 0, y: 0, w: 100, h: 100 };
+    const highlight: Mark = { type: 'highlight', x: 0, y: 0, w: 100, h: 100, ...defaultLineStyle };
     expect(hitMark([marker, highlight], { x: 52, y: 50 }, 1)).toBe(marker);
   });
   it('picks a highlight at its outline only', () => {
-    const highlight: Mark = { type: 'highlight', x: 0, y: 0, w: 100, h: 100 };
+    const highlight: Mark = { type: 'highlight', x: 0, y: 0, w: 100, h: 100, ...defaultLineStyle };
     expect(hitMark([highlight], { x: 2, y: 50 }, 1)).toBe(highlight);
     expect(hitMark([highlight], { x: 50, y: 50 }, 1)).toBeNull();
   });
   it('picks an arrow near its line', () => {
-    const arrow: Mark = { type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0 };
+    const arrow: Mark = { type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0, ...defaultLineStyle };
     expect(hitMark([arrow], { x: 50, y: 5 }, 1)).toBe(arrow);
     expect(hitMark([arrow], { x: 50, y: 20 }, 1)).toBeNull();
   });
@@ -127,9 +144,9 @@ describe('hitMark', () => {
 
 describe('helpers', () => {
   it('moves both ends of an arrow', () => {
-    const arrow: Mark = { type: 'arrow', x1: 0, y1: 0, x2: 10, y2: 10 };
+    const arrow: Mark = { type: 'arrow', x1: 0, y1: 0, x2: 10, y2: 10, ...defaultLineStyle };
     moveMark(arrow, 5, -5);
-    expect(arrow).toEqual({ type: 'arrow', x1: 5, y1: -5, x2: 15, y2: 5 });
+    expect(arrow).toEqual({ type: 'arrow', x1: 5, y1: -5, x2: 15, y2: 5, ...defaultLineStyle });
   });
   it('scales marks only above the reference width', () => {
     expect(shotUnit(320)).toBe(1);
@@ -209,9 +226,9 @@ describe('handles', () => {
   });
 
   it('drags the ends of an arrow and has none for a step marker', () => {
-    const arrow = { type: 'arrow' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    const arrow = { type: 'arrow' as const, x1: 0, y1: 0, x2: 10, y2: 10, ...defaultLineStyle };
     dragHandle(arrow, 'end', { x: 50, y: 60 }, 10);
-    expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 50, y2: 60 });
+    expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 50, y2: 60, ...defaultLineStyle });
     expect(markHandles(step(1, 1))).toEqual([]);
   });
 });
@@ -222,8 +239,8 @@ describe('marking from the keyboard', () => {
   it('places a mark in the middle of what is visible', () => {
     expect(placedMark('step', view)).toEqual(step(600, 300));
     expect(placedMark('step', view, { size: 'large', fill: '#1971c2', ink: '#ffffff' })).toEqual(step(600, 300, { size: 'large', fill: '#1971c2' }));
-    expect(placedMark('highlight', view)).toEqual({ type: 'highlight', x: 500, y: 270, w: 200, h: 60 });
-    expect(placedMark('arrow', view)).toMatchObject({ type: 'arrow', x2: 600, y2: 300 });
+    expect(placedMark('highlight', view)).toEqual({ type: 'highlight', x: 500, y: 270, w: 200, h: 60, ...defaultLineStyle });
+    expect(placedMark('arrow', view)).toMatchObject({ type: 'arrow', x2: 600, y2: 300, ...defaultLineStyle });
   });
 
   it('resizes a rectangle by its corner but never below the minimum', () => {
@@ -233,9 +250,9 @@ describe('marking from the keyboard', () => {
   });
 
   it('moves only the tip of an arrow and leaves a step marker as it is', () => {
-    const arrow = { type: 'arrow' as const, x1: 0, y1: 0, x2: 10, y2: 10 };
+    const arrow = { type: 'arrow' as const, x1: 0, y1: 0, x2: 10, y2: 10, ...defaultLineStyle };
     resizeMark(arrow, 3, 4, 12);
-    expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 13, y2: 14 });
+    expect(arrow).toEqual({ type: 'arrow', x1: 0, y1: 0, x2: 13, y2: 14, ...defaultLineStyle });
     const marker = step(5, 5);
     resizeMark(marker, 3, 4, 12);
     expect(marker).toEqual(step(5, 5));

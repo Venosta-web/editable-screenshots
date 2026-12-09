@@ -55,6 +55,12 @@ _Avoid_: Box, frame
 **Arrow**:
 A mark that points from a start to a tip at a small target.
 
+**Line style**:
+The colour and size of a Highlight or Arrow. Size means the thickness of the Highlight outline or the thickness of the Arrow shaft and the size of its head.
+
+**Default line style**:
+The Line style a new Highlight or Arrow gets when placed. Each kind has its own default, and each placed mark keeps the style it already has.
+
 **Pixelation**:
 A mark that obscures part of a Screenshot by coarsening its pixels.
 _Avoid_: Blur, redaction
