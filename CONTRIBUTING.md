@@ -41,6 +41,43 @@ npm run build     # type-check and production build
 - **Users' files.** The plugin rewrites images in people's vaults. Changes that touch saving, Originals or pixelation must never lose a user's image or leave clear pixels behind where Secure pixelation promised none (see ADR 0003).
 - **Don't commit `main.js`.** CI and the release workflow build it.
 
+## OCR quality benchmark
+
+After installing dependencies, run the benchmark before and after a recognition change and compare the rows.
+
+```sh
+npm run benchmark:ocr
+```
+
+The command runs offline. It uses the plugin's bundled Tesseract worker and WebAssembly core, with the same pixel
+preparation, scaling, layout mode, and confidence filter. It loads the pinned English and German Language data
+from the installed packages and verifies it against the plugin's release hashes.
+
+The five synthetic Screenshots and their expected text are listed in
+[quality-cases.json](tests/fixtures/ocr/quality-cases.json). Word recall matches complete words case-insensitively,
+keeps accents, and credits each expected occurrence at most once. A junk line contains no expected word and has more
+than half of its non-whitespace characters in symbols or fragments of at most two characters. Both metrics score the
+text after the plugin's confidence filter. Total recall divides the sum of matched words by the sum of expected words.
+
+For a closer look at a case, run `npm run benchmark:ocr -- --only checklist --save`. This writes its recognized text
+and prepared image under the ignored `ocr-benchmark/out/` directory. The checked-in PNGs are ready to use.
+To regenerate fixture images deliberately, render their synthetic HTML sources with
+`node scripts/render-ocr-scenes.mjs --quality`, then copy the updated PNGs and expected text back into `tests/fixtures/ocr/`.
+The renderer requires Chrome or Edge.
+
+### Baseline
+
+Tesseract.js 7.0.0 with the recognition settings from `0bf5ef9`.
+
+| Screenshot | Word recall | Junk lines |
+| --- | ---: | ---: |
+| German dialog | 86.7% (13/15) | 0 |
+| Full window with navigation tree | 95.9% (94/98) | 1 |
+| Dark settings | 96.3% (79/82) | 0 |
+| Phone browser crop | 100.0% (4/4) | 0 |
+| Checklist with icons | 100.0% (26/26) | 2 |
+| **Total** | **96.0% (216/225)** | **3** |
+
 ## Pull requests
 
 - Branch from `main` and keep one change per PR.

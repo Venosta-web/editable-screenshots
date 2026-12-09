@@ -5,9 +5,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
+import { createWorker, type Worker } from 'tesseract.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba } from '../src/ocr/prepare';
+import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract';
 
 interface Case {
   file: string;
@@ -31,9 +32,8 @@ describe('Tesseract recognition of the OCR fixtures', () => {
     const key = languages.join('+');
     const known = workers.get(key);
     if (known) return known;
-    const worker = await createWorker(languages, OEM.LSTM_ONLY, { langPath, cacheMethod: 'none', gzip: true });
-    // As the plugin sets it (src/ocr/engine.ts).
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
+    const worker = await createWorker(languages, tesseractOem, { langPath, cacheMethod: 'none', gzip: true });
+    await worker.setParameters(tesseractParameters);
     workers.set(key, worker);
     return worker;
   }
@@ -56,8 +56,7 @@ describe('Tesseract recognition of the OCR fixtures', () => {
       const out = new PNG({ width: prepared.width, height: prepared.height });
       out.data = Buffer.from(prepared.data.buffer);
       const image = PNG.sync.write(out, { colorType: 0 });
-      const { data } = await (await workerFor(entry.languages)).recognize(image, {}, { text: true, blocks: true });
-      const lines = (data.blocks ?? []).flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines.map((line) => line.words)));
+      const lines = await readTesseractLines(await workerFor(entry.languages), image);
       const text = textFromLines(lines, tesseractMinConfidence).toLowerCase();
       for (const phrase of entry.phrases) {
         if (phrase.toLowerCase().split(/\s+/).every((term) => text.includes(term))) found++;
