@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   clampRect, dragHandle, handleAt, markHandles, placedMark, rectHandles, resizeMark, resizeRect, emptyAnnotations, hitMark,
   markVisible, moveMark, pixelationKey, readAnnotations, readRecord, markBounds,
-  serializeAnnotations, shotUnit, stepNumbers, type Annotations, type Mark, type StepMark,
+  serializeAnnotations, shotUnit, stepNumbers, screenshotTextAreas, textAreaKey, framesTextAreaKey, hitTextArea, roundMark,
+  type Annotations, type Mark, type StepMark, type TextArea,
 } from '../src/marks';
 import { defaultStepStyle, type StepStyle } from '../src/stepStyle';
 
@@ -141,7 +142,7 @@ describe('helpers', () => {
 
 describe('the record beside the marks', () => {
   const fingerprint = 'a'.repeat(64);
-  const state: Annotations = { version: 1, crop: null, marks: [{ type: 'pixelate', x: 1, y: 2, w: 3, h: 4 }] };
+  const state: Annotations = { version: 1, crop: null, marks: [{ type: 'pixelate', x: 1, y: 2, w: 3, h: 4 }], textAreas: [] };
 
   it('round-trips the Fingerprint and burned flag without touching the marks', () => {
     const text = serializeAnnotations(state, { fingerprint, burned: true });
@@ -178,14 +179,14 @@ describe('pixelationKey', () => {
   const marker: Mark = step(9, 9);
 
   it('ignores order and other marks', () => {
-    const one: Annotations = { version: 1, crop: null, marks: [a, marker, b] };
-    const two: Annotations = { version: 1, crop: { x: 0, y: 0, w: 10, h: 10 }, marks: [b, a] };
+    const one: Annotations = { version: 1, crop: null, marks: [a, marker, b], textAreas: [] };
+    const two: Annotations = { version: 1, crop: { x: 0, y: 0, w: 10, h: 10 }, marks: [b, a], textAreas: [] };
     expect(pixelationKey(one)).toBe(pixelationKey(two));
   });
 
   it('changes when a pixelation moves', () => {
     const moved: Mark = { ...a, x: 2 };
-    expect(pixelationKey({ version: 1, crop: null, marks: [a] })).not.toBe(pixelationKey({ version: 1, crop: null, marks: [moved] }));
+    expect(pixelationKey({ version: 1, crop: null, marks: [a], textAreas: [] })).not.toBe(pixelationKey({ version: 1, crop: null, marks: [moved], textAreas: [] }));
   });
 });
 
@@ -238,5 +239,75 @@ describe('marking from the keyboard', () => {
     const marker = step(5, 5);
     resizeMark(marker, 3, 4, 12);
     expect(marker).toEqual(step(5, 5));
+  });
+});
+
+describe('Text areas', () => {
+  const area = (x: number, y: number, w: number, h: number): TextArea => ({ type: 'text', x, y, w, h });
+
+  it('are kept in the marks JSON as plain rectangles and read back', () => {
+    const state: Annotations = { version: 1, crop: null, marks: [], textAreas: [area(10, 20, 300, 40)] };
+    const text = serializeAnnotations(state, { fingerprint: null, burned: false });
+    expect(JSON.parse(text)).toEqual({ version: 1, crop: null, marks: [], textAreas: [{ x: 10, y: 20, w: 300, h: 40 }] });
+    expect(readAnnotations(text, image)).toEqual(state);
+  });
+
+  it('leave a file without them as plugin versions before them wrote it', () => {
+    expect(serializeAnnotations(emptyAnnotations())).not.toContain('textAreas');
+  });
+
+  it('are clamped to the image, and dropped when broken or outside it', () => {
+    const text = JSON.stringify({ version: 1, crop: null, marks: [], textAreas: [
+      { x: 900, y: -10, w: 300, h: 40 }, { x: 'a', y: 0, w: 1, h: 1 }, { x: 2000, y: 0, w: 10, h: 10 }, null,
+    ] });
+    expect(readAnnotations(text, image).textAreas).toEqual([area(900, 0, 100, 30)]);
+  });
+
+  it('are null in the Screenshot when there are none, so it is read whole', () => {
+    expect(screenshotTextAreas(emptyAnnotations())).toBeNull();
+    expect(textAreaKey(null)).toBe('');
+  });
+
+  it('follow the crop: moved with it, clipped to it, top to bottom', () => {
+    const state: Annotations = {
+      version: 1, crop: { x: 100, y: 100, w: 400, h: 300 }, marks: [],
+      textAreas: [area(150, 300, 100, 50), area(50, 120, 100, 30), area(600, 600, 10, 10)],
+    };
+    const areas = screenshotTextAreas(state);
+    expect(areas).toEqual([{ x: 0, y: 20, w: 50, h: 30 }, { x: 50, y: 200, w: 100, h: 50 }]);
+    expect(textAreaKey(areas)).toBe('0,20,50,30;50,200,100,50');
+  });
+
+  it('read nothing when every one lies outside the crop', () => {
+    const state: Annotations = { version: 1, crop: { x: 0, y: 0, w: 50, h: 50 }, marks: [], textAreas: [area(100, 100, 20, 20)] };
+    expect(screenshotTextAreas(state)).toEqual([]);
+    expect(textAreaKey([])).toBe('none');
+  });
+
+  it('are picked at their outline, so marks inside stay clickable', () => {
+    const areas = [area(100, 100, 200, 100)];
+    expect(hitTextArea(areas, { x: 101, y: 150 }, 1)).toBe(areas[0]);
+    expect(hitTextArea(areas, { x: 200, y: 150 }, 1)).toBeNull();
+  });
+
+  it('move, resize and round like a rectangle', () => {
+    const one = area(10, 10, 50, 20);
+    moveMark(one, 5.4, -2.6);
+    resizeMark(one, 10, 10, 4);
+    roundMark(one);
+    expect(one).toEqual(area(15, 7, 60, 30));
+    expect(placedMark('text', { x: 0, y: 0, w: 1000, h: 500 }).type).toBe('text');
+  });
+});
+
+describe('framesTextAreaKey', () => {
+  const area = { x: 1, y: 2, w: 3, h: 4 };
+  it('keeps the plain form for one Frame, and for Frames that are all read whole', () => {
+    expect(framesTextAreaKey([])).toBe('');
+    expect(framesTextAreaKey([[area]])).toBe(textAreaKey([area]));
+    expect(framesTextAreaKey([null, null])).toBe('');
+  });
+  it('gives each Frame of a Screenshot sequence its own part', () => {
+    expect(framesTextAreaKey([[area], null, []])).toBe('1,2,3,4/all/none');
   });
 });

@@ -14,16 +14,17 @@ import { fingerprintOf } from './fingerprint';
 import { recognitionVersion } from './imageText';
 import { strings, type Strings } from './i18n';
 import {
-  cropOf, emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, serializeAnnotations, type Annotations,
+  cropOf, emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, screenshotTextAreas, serializeAnnotations,
+  type Annotations, type Rect,
 } from './marks';
 import { ImageTextIndexer } from './ocr/indexer';
 import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
 import { burnPixelation, reencode, renderFrame, renderShot, themeFont, type MarkStyle } from './render';
 import {
-  defaultInterval, firstStepNumbers, fitToImage, newFrameId, readSequence, sequenceLayout, serializeSequence,
+  defaultInterval, firstStepNumbers, fitToImage, frameTextAreas, newFrameId, readSequence, sequenceLayout, serializeSequence,
   type FrameRecord,
 } from './sequence';
-import { isAnimatedImage, muxAnimated } from './webp';
+import { demuxFrames, isAnimatedImage, muxAnimated } from './webp';
 import {
   SettingsTab, defaultStepStyleOf, readSettings, storedPixelation, type IndexingState, type LanguageData, type Settings, type SettingsHost,
 } from './settings';
@@ -125,6 +126,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       isScreenshot: (file): file is TFile => this.isScreenshot(file instanceof TFile ? file : null),
       mimeType: (file) => this.mimeType(file),
       isSequence: (file) => this.app.vault.adapter.exists(framesPaths(file.path, this.settings.originalsFolder).record),
+      textAreas: (file, fingerprint) => this.screenshotTextAreas(file, fingerprint),
     });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
     this.addCommand({
@@ -165,6 +167,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
       if (file instanceof TFile) this.imageText.noteRenamed(file, oldPath);
+      if (this.isScreenshot(file)) this.imageText.screenshotRenamed(file, oldPath);
       if (!this.movingOriginals && this.isScreenshot(file) && !this.becomingSequences.has(file.path)
         && !isInOriginalsFolder(oldPath, this.settings.originalsFolder)) {
         void this.moveOriginal(oldPath, file.path);
@@ -295,20 +298,31 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     if (!(await confirm(this.app, t, t.indexTitle, t.indexBody(notes.length), t.indexConfirm))) return;
     const status = this.addStatusBarItem();
     this.indexingRun = (async () => {
-      const missing = !(await this.imageText.hasLanguages());
-      const downloading = missing ? new Notice(t.languageDownloading, 0) : null;
-      this.setIndexingState(missing ? { downloading: true } : { downloading: false, done: 0, total: notes.length });
+      let progress = { done: 0, total: notes.length };
+      let languageError: string | null = null;
+      const showProgress = ({ done, total }: typeof progress) => {
+        progress = { done, total };
+        status.setText(t.indexing(Math.min(done + 1, total), total));
+        this.setIndexingState({ downloading: false, done, total });
+      };
       try {
-        await this.imageText.prepareLanguages();
-        downloading?.hide();
-        const { changed, failed } = await this.imageText.update(notes, ({ done, total }) => {
-          status.setText(t.indexing(Math.min(done + 1, total), total));
-          this.setIndexingState({ downloading: false, done, total });
+        const { changed, failed } = await this.imageText.update(notes, showProgress, async () => {
+          const missing = !(await this.imageText.hasLanguages());
+          const downloading = missing ? new Notice(t.languageDownloading, 0) : null;
+          if (missing) this.setIndexingState({ downloading: true });
+          try {
+            await this.imageText.prepareLanguages();
+          } catch (error) {
+            languageError = languageErrorMessage(t, error);
+            throw error;
+          } finally {
+            downloading?.hide();
+            if (missing) showProgress(progress);
+          }
         });
         new Notice(this.imageText.wasCancelled ? t.indexStopped : t.indexDone(changed));
-        if (failed) new Notice(t.indexFailed(failed));
+        if (failed) new Notice(languageError ?? t.indexFailed(failed));
       } catch (error) {
-        downloading?.hide();
         const message = languageErrorMessage(t, error);
         if (!message) console.error('Editable Screenshots: indexing failed', error);
         new Notice(message ?? t.indexFailed(notes.length));
@@ -417,6 +431,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         await this.saveSettings();
       },
       pixelation: () => this.settings.pixelation,
+      textAreas: () => this.settings.imageText,
       onClosed: () => { this.editor = null; },
     });
     this.editor.open();
@@ -494,6 +509,50 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return this.isScreenshot(file) ? file : null;
   }
 
+  // The Text areas a Screenshot's text is read from, one entry per Frame (a plain Screenshot has one), in the pixels
+  // of the image the note shows; null for a Frame read whole. After an Outside edit the marks no longer describe the
+  // image, so it is read whole too, as it is with no entries at all.
+  private async screenshotTextAreas(file: TFile, fingerprint: string): Promise<(Rect[] | null)[]> {
+    const { adapter } = this.app.vault;
+    const frames = framesPaths(file.path, this.settings.originalsFolder);
+    if (await adapter.exists(frames.record)) return this.sequenceTextAreas(file, frames.folder, await adapter.read(frames.record), fingerprint);
+    const paths = originalPaths(file.path, this.settings.originalsFolder);
+    if (!(await adapter.exists(paths.marks))) return [];
+    const text = await adapter.read(paths.marks);
+    const saved = readRecord(text).fingerprint;
+    if (saved && saved !== fingerprint) return [];
+    return [screenshotTextAreas(readAnnotations(text, { width: Infinity, height: Infinity }))];
+  }
+
+  // Each Frame's Text areas, moved to where the Frame sits on the sequence's canvas.
+  private async sequenceTextAreas(file: TFile, folder: string, record: string, fingerprint: string): Promise<(Rect[] | null)[]> {
+    const sequence = readSequence(record);
+    if (!sequence || (sequence.fingerprint && sequence.fingerprint !== fingerprint)) return [];
+    if (!sequence.frames.some((frame) => frame.state.textAreas.length)) return [];
+    const [first] = demuxFrames(new Uint8Array(await this.app.vault.readBinary(file)));
+    if (!first) return [];
+    const canvas = { width: first.width, height: first.height };
+    const areas: (Rect[] | null)[] = [];
+    for (const frame of sequence.frames) {
+      if (!frame.state.textAreas.length) {
+        areas.push(null);
+        continue;
+      }
+      const { crop } = frame.state;
+      const shown = crop ? { width: crop.w, height: crop.h } : await this.imageSize(`${folder}/${frame.original}`);
+      areas.push(frameTextAreas(frame.state, shown, canvas));
+    }
+    return areas;
+  }
+
+  private async imageSize(path: string): Promise<{ width: number; height: number }> {
+    const bytes = await this.app.vault.adapter.readBinary(path);
+    const image = await createImageBitmap(new Blob([bytes]));
+    const size = { width: image.width, height: image.height };
+    image.close();
+    return size;
+  }
+
   private async loadScreenshot(file: TFile): Promise<Shots> {
     const sequence = await this.loadSequence(file);
     if (sequence) return sequence;
@@ -564,7 +623,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private async writePlain(file: TFile, shot: Shot, state: Annotations): Promise<void> {
-    if (!state.crop && !state.marks.length) {
+    if (!state.crop && !state.marks.length && !state.textAreas.length) {
       // Nothing left to keep apart: the Original becomes the embedded image again.
       await this.app.vault.modifyBinary(file, shot.bytes);
       await this.removeOriginal(file.path);
@@ -600,7 +659,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   // A Screenshot sequence: each Frame's Original in the sequence's folder, the animated WebP, and `sequence.json` with
-  // its Fingerprint last (ADR 0002, 0012). A Screenshot that becomes one is renamed to `.webp` first, and its own
+  // its Fingerprint last (ADR 0002, 0013). A Screenshot that becomes one is renamed to `.webp` first, and its own
   // Original moves in as a Frame.
   private async writeSequence(file: TFile, shots: Shots, states: Annotations[]): Promise<void> {
     const { vault, fileManager } = this.app;

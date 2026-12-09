@@ -6,9 +6,9 @@ import {
   tools, undoCode, type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, dragHandle, emptyAnnotations, fullCrop, handleAt, hitMark, markHandles, markVisible, moveMark, pixelationArea, placedMark,
-  rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
-  type Annotations, type Handle, type Mark, type Point, type Rect, type StepMark,
+  clampRect, cropOf, dragHandle, emptyAnnotations, fullCrop, handleAt, hitMark, hitTextArea, markHandles, markVisible, moveMark, pixelationArea,
+  placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
+  type Annotations, type Handle, type Item, type Mark, type Point, type Rect, type StepMark, type TextArea,
 } from './marks';
 import { pastedExtensions } from './files';
 import { drawCropFrame, drawShot, type MarkStyle } from './render';
@@ -59,12 +59,14 @@ export interface EditorHost {
   setStepStyle(style: StepStyle): Promise<void>;
   /** How pixelation is kept: burned into the Original on save, or only in the Screenshot. */
   pixelation(): Pixelation;
+  /** Image text recognition is on, so Text areas can be drawn and are shown (ADR 0012). */
+  textAreas(): boolean;
   onClosed(): void;
 }
 
 type Drag =
-  | { kind: 'move'; mark: Mark; last: Point; before: string; from: string | null; moved: boolean }
-  | { kind: 'resize'; mark: Mark; handle: Handle; before: string; from: string | null; moved: boolean }
+  | { kind: 'move'; mark: Item; last: Point; before: string; from: string | null; moved: boolean }
+  | { kind: 'resize'; mark: Item; handle: Handle; before: string; from: string | null; moved: boolean }
   | { kind: 'crop'; handle: Handle; from: Rect }
   | { kind: 'draw'; start: Point };
 
@@ -73,7 +75,7 @@ const handleCursors: Record<Handle, string> = {
   nw: 'nwse', se: 'nwse', ne: 'nesw', sw: 'nesw', n: 'ns', s: 'ns', e: 'ew', w: 'ew', start: 'move', end: 'move',
 };
 
-type Shape = Mark | ({ type: 'crop' } & Rect);
+type Shape = Item | ({ type: 'crop' } & Rect);
 
 // The drawing tool chosen last, so an image without marks opens ready to mark, the way the last one was marked.
 let lastDrawingTool: ToolId = 'highlight';
@@ -121,11 +123,11 @@ export class ScreenshotEditor extends Modal {
   private history: string[] = [];
   /** States undone since the last change, for Redo. */
   private future: string[] = [];
-  private selected: Mark | null = null;
+  private selected: Item | null = null;
   private drag: Drag | null = null;
   /** The mark being moved or resized from the keyboard: a run of arrow keys on it is undone in one step. */
-  private nudged: Mark | null = null;
-  private draft: Mark | null = null;
+  private nudged: Item | null = null;
+  private draft: Item | null = null;
   private cropDraft: Rect | null = null;
   /** Every Frame in order, a plain Screenshot's single one included. `shot` and `state` are the current Frame's. */
   private frames: FrameEntry[] = [];
@@ -184,7 +186,7 @@ export class ScreenshotEditor extends Modal {
       return element;
     };
     const toolGroup = toolbar.createDiv({ cls: 'editable-screenshots-tools', attr: { role: 'toolbar', 'aria-label': t.tools } });
-    for (const tool of tools) {
+    for (const tool of this.tools()) {
       const element = button(toolGroup, tool.label(t), {
         icon: tool.icon, keys: toolKeys(t, tool), ariaKeys: toolAriaKeys(tool), cls: 'editable-screenshots-tool',
       });
@@ -245,9 +247,28 @@ export class ScreenshotEditor extends Modal {
     this.initial = this.contentKey();
     this.ctx = this.canvas.getContext('2d');
     this.showFrame(0);
-    this.setTool(this.state?.marks.length ? 'select' : lastDrawingTool);
+    const ready = this.tools().some(({ id }) => id === lastDrawingTool) ? lastDrawingTool : 'highlight';
+    this.setTool(this.state?.marks.length ? 'select' : ready);
     this.updateControls();
     this.stage.focus();
+  }
+
+  // The Text area tool only while Image text recognition is on.
+  private tools(): typeof tools {
+    return this.host.textAreas() ? tools : tools.filter(({ id }) => id !== 'text');
+  }
+
+  // The Text areas the editor shows and lets the user pick: none while recognition is off, though they are kept.
+  private textAreas(): TextArea[] {
+    return this.host.textAreas() ? this.state!.textAreas : [];
+  }
+
+  // The mark or Text area at a point, Text areas first because they are drawn on top.
+  private hit(point: Point): Item | null {
+    const crop = cropOf(this.state!, this.image);
+    const unit = this.unit();
+    return hitTextArea(this.textAreas().filter((area) => markVisible(area, crop)), point, unit)
+      ?? hitMark(this.state!.marks.filter((mark) => markVisible(mark, crop)), point, unit);
   }
 
   private get image(): ImageBitmap {
@@ -395,7 +416,8 @@ export class ScreenshotEditor extends Modal {
     if (!mark || !this.state) return;
     const area = mark.type === 'pixelate' ? pixelationArea(mark) : null;
     this.commit(() => {
-      this.state!.marks.splice(this.state!.marks.indexOf(mark), 1);
+      if (mark.type === 'text') this.state!.textAreas.splice(this.state!.textAreas.indexOf(mark), 1);
+      else this.state!.marks.splice(this.state!.marks.indexOf(mark), 1);
       this.selected = null;
     });
     this.noteBurnedArea(area);
@@ -418,7 +440,7 @@ export class ScreenshotEditor extends Modal {
       return;
     }
     if (isMod(event) && !event.altKey) {
-      const tool = tools.find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
+      const tool = this.tools().find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
       if (tool) this.setTool(tool.id);
       else if (event.code === undoCode && !event.shiftKey) this.undo();
       else if ((event.code === undoCode && event.shiftKey) || (event.code === redoCode && !event.shiftKey)) this.redo();
@@ -462,10 +484,11 @@ export class ScreenshotEditor extends Modal {
     return false;
   }
 
-  // Tab and Shift+Tab walk through the visible marks in the order they were made; past the last one, focus leaves the image.
+  // Tab and Shift+Tab walk through the visible marks in the order they were made, then the Text areas; past the last
+  // one, focus leaves the image.
   private selectNext(direction: 1 | -1): boolean {
     const crop = cropOf(this.state!, this.image);
-    const marks = this.state!.marks.filter((mark) => markVisible(mark, crop));
+    const marks: Item[] = [...this.state!.marks, ...this.textAreas()].filter((mark) => markVisible(mark, crop));
     const current = this.selected ? marks.indexOf(this.selected) : -1;
     const next = current === -1 ? (direction === 1 ? 0 : marks.length - 1) : current + direction;
     const mark = marks[next];
@@ -480,7 +503,7 @@ export class ScreenshotEditor extends Modal {
     return true;
   }
 
-  private nudge(mark: Mark, dx: number, dy: number, resize: boolean, far: boolean): void {
+  private nudge(mark: Item, dx: number, dy: number, resize: boolean, far: boolean): void {
     if (mark.type === 'step' && resize) return;
     if (this.nudged !== mark) {
       this.record(this.snapshot());
@@ -498,14 +521,19 @@ export class ScreenshotEditor extends Modal {
   private place(): boolean {
     if (this.tool === 'select' || this.tool === 'crop') return false;
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), stepStyleOf(this.host.stepStyle()));
-    this.commit(() => this.state!.marks.push(mark));
+    this.commit(() => this.add(mark));
     this.selected = mark;
     this.render();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
     return true;
   }
 
-  private markLabel(mark: Mark): string {
+  private add(item: Item): void {
+    if (item.type === 'text') this.state!.textAreas.push(item);
+    else this.state!.marks.push(item);
+  }
+
+  private markLabel(mark: Item): string {
     const label = tools.find(({ id }) => id === mark.type)!.label(this.t);
     return mark.type === 'step' ? `${label} ${stepNumbers(this.state!.marks, this.firstStep()).get(mark) ?? ''}`.trim() : label;
   }
@@ -525,8 +553,7 @@ export class ScreenshotEditor extends Modal {
     } else if (cropHandle) {
       this.drag = { kind: 'crop', handle: cropHandle, from: cropOf(this.state, this.image) };
     } else if (this.tool === 'select' || this.tool === 'step') {
-      const crop = cropOf(this.state, this.image);
-      const hit = hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), point, this.unit());
+      const hit = this.hit(point);
       if (hit && (this.tool === 'select' || hit.type === 'step')) {
         this.selected = hit;
         const from = hit.type === 'pixelate' ? pixelationArea(hit) : null;
@@ -603,7 +630,7 @@ export class ScreenshotEditor extends Modal {
       return;
     }
     if (shape.type === 'crop') this.applyCrop(shape);
-    else this.commit(() => this.state!.marks.push(shape));
+    else this.commit(() => this.add(shape));
   };
 
   private onPointerCancel = (): void => {
@@ -724,9 +751,8 @@ export class ScreenshotEditor extends Modal {
       hover = handle ? handleCursors[handle] : null;
     } else {
       const handle = this.selected ? handleAt(markHandles(this.selected), point, reach) : null;
-      const crop = cropOf(this.state, this.image);
       const grabs = this.tool === 'select' || this.tool === 'step';
-      const hit = handle || !grabs ? null : hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), point, this.unit());
+      const hit = handle || !grabs ? null : this.hit(point);
       if (handle) hover = handleCursors[handle];
       else if (hit && (this.tool === 'select' || hit.type === 'step')) hover = 'move';
     }
@@ -740,6 +766,7 @@ export class ScreenshotEditor extends Modal {
     }
     const rect = clampRect(rectBetween(start, end), this.image);
     if (this.tool === 'crop') return { type: 'crop', ...rect };
+    if (this.tool === 'text') return { type: 'text', ...rect };
     return { type: this.tool === 'pixelate' ? 'pixelate' : 'highlight', ...rect };
   }
 
@@ -967,6 +994,7 @@ export class ScreenshotEditor extends Modal {
     const cropping = this.tool === 'crop';
     drawShot(this.ctx, this.image, this.state, this.host.style(), {
       view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selected, firstStep: this.firstStep(),
+      textAreas: this.host.textAreas(),
     });
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
   }

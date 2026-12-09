@@ -14,10 +14,17 @@ export interface PixelateMark extends Rect { type: 'pixelate' }
 export type Mark = StepMark | ArrowMark | HighlightMark | PixelateMark;
 export type MarkType = Mark['type'];
 
+// A Text area limits Recognized text to what the Screenshot shows inside it (ADR 0012). It is not a Mark: the
+// Screenshot never shows it, only the editor does.
+export interface TextArea extends Rect { type: 'text' }
+// Anything the editor can select, move and resize.
+export type Item = Mark | TextArea;
+
 export interface Annotations {
   version: 1;
   crop: Rect | null;
   marks: Mark[];
+  textAreas: TextArea[];
 }
 
 // Marks are drawn in this order, so steps and arrows always sit on top of highlights and pixelation.
@@ -40,7 +47,7 @@ export function stepRadius(mark: StepMark, unit: number): number {
 }
 
 export function emptyAnnotations(): Annotations {
-  return { version: 1, crop: null, marks: [] };
+  return { version: 1, crop: null, marks: [], textAreas: [] };
 }
 
 export function shotUnit(width: number): number {
@@ -88,7 +95,7 @@ export function readAnnotations(text: string, image: Size, fallback: StepStyle =
     return state;
   }
   if (!data || typeof data !== 'object') return state;
-  const record = data as { crop?: Record<string, unknown>; marks?: unknown };
+  const record = data as { crop?: Record<string, unknown>; marks?: unknown; textAreas?: unknown };
   const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
   const crop = record.crop;
   if (crop && markFields.highlight.every((key) => finite(crop[key]))) {
@@ -108,6 +115,12 @@ export function readAnnotations(text: string, image: Size, fallback: StepStyle =
       read.ink = isColour(values.ink) ? values.ink : fallback.ink;
     }
     state.marks.push(read);
+  }
+  for (const area of Array.isArray(record.textAreas) ? record.textAreas : []) {
+    const values = (area && typeof area === 'object' ? area : {}) as Record<string, unknown>;
+    if (!markFields.highlight.every((key) => finite(values[key]))) continue;
+    const clamped = clampRect(values as unknown as Rect, image);
+    if (clamped.w >= 1 && clamped.h >= 1) state.textAreas.push({ type: 'text', ...clamped });
   }
   return state;
 }
@@ -133,10 +146,55 @@ export function readRecord(text: string): MarksRecord {
 }
 
 export function serializeAnnotations(state: Annotations, record?: MarksRecord): string {
-  const data = record
-    ? { ...state, ...(record.fingerprint ? { fingerprint: record.fingerprint } : {}), ...(record.burned ? { burned: true } : {}) }
-    : state;
+  const { version, crop, marks, textAreas } = state;
+  // Without Text areas the file stays as plugin versions before them wrote it.
+  const areas = textAreas.map(({ x, y, w, h }) => ({ x, y, w, h }));
+  const data = {
+    version, crop, marks,
+    ...(areas.length ? { textAreas: areas } : {}),
+    ...(record?.fingerprint ? { fingerprint: record.fingerprint } : {}),
+    ...(record?.burned ? { burned: true } : {}),
+  };
   return `${JSON.stringify(data, null, 2)}\n`;
+}
+
+/**
+ * The Text areas as they lie in the Screenshot, in its pixels, top to bottom: each clipped to the crop and moved
+ * with it. Null when there are none, which means the whole Screenshot is read. An empty list means every Text area
+ * lies outside the crop, so nothing is read.
+ */
+export function screenshotTextAreas(state: Annotations): Rect[] | null {
+  if (!state.textAreas.length) return null;
+  const crop = state.crop;
+  const areas: Rect[] = [];
+  for (const area of state.textAreas) {
+    if (!crop) {
+      areas.push({ x: area.x, y: area.y, w: area.w, h: area.h });
+      continue;
+    }
+    const left = Math.max(area.x, crop.x);
+    const top = Math.max(area.y, crop.y);
+    const right = Math.min(area.x + area.w, crop.x + crop.w);
+    const bottom = Math.min(area.y + area.h, crop.y + crop.h);
+    if (right - left >= 1 && bottom - top >= 1) areas.push({ x: left - crop.x, y: top - crop.y, w: right - left, h: bottom - top });
+  }
+  return areas.sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+/** Text areas as one comparable value: empty for the whole Screenshot, `none` when nothing is to be read. */
+export function textAreaKey(areas: Rect[] | null): string {
+  if (!areas) return '';
+  return areas.length ? areas.map(({ x, y, w, h }) => `${x},${y},${w},${h}`).join(';') : 'none';
+}
+
+/**
+ * The Text areas of every Frame as one comparable value. A plain Screenshot, and a Screenshot sequence where no
+ * Frame has any, keep `textAreaKey`'s form. Otherwise each Frame's key, `all` for a Frame read whole, joined by `/`.
+ */
+export function framesTextAreaKey(frames: (Rect[] | null)[]): string {
+  if (frames.length <= 1) return textAreaKey(frames[0] ?? null);
+  if (frames.every((areas) => areas === null)) return '';
+  return frames.map((areas) => (areas ? textAreaKey(areas) : 'all')).join('/');
 }
 
 export function pixelations(state: Annotations): PixelateMark[] {
@@ -154,7 +212,7 @@ export function pixelationKey(state: Annotations): string {
 }
 
 // A mark outside the crop is kept but not drawn, so widening the crop brings it back.
-export function markVisible(mark: Mark, crop: Rect): boolean {
+export function markVisible(mark: Item, crop: Rect): boolean {
   const inside = (x: number, y: number) => x >= crop.x && x <= crop.x + crop.w && y >= crop.y && y <= crop.y + crop.h;
   if (mark.type === 'step') return inside(mark.x, mark.y);
   if (mark.type === 'arrow') return inside(mark.x2, mark.y2);
@@ -169,13 +227,26 @@ export function stepNumbers(marks: Mark[], first = 1): Map<Mark, number> {
   return numbers;
 }
 
-export function markBounds(mark: Mark, unit: number): Rect {
+export function markBounds(mark: Item, unit: number): Rect {
   if (mark.type === 'step') {
     const radius = stepRadius(mark, unit);
     return { x: mark.x - radius, y: mark.y - radius, w: radius * 2, h: radius * 2 };
   }
   if (mark.type === 'arrow') return rectBetween({ x: mark.x1, y: mark.y1 }, { x: mark.x2, y: mark.y2 });
   return mark;
+}
+
+// The topmost Text area at a point. Like a highlight it is picked at its outline, so the marks inside stay clickable.
+export function hitTextArea(areas: TextArea[], point: Point, unit: number): TextArea | null {
+  const reach = 7 * unit;
+  for (const area of [...areas].reverse()) if (onOutline(area, point, reach)) return area;
+  return null;
+}
+
+function onOutline(rect: Rect, point: Point, reach: number): boolean {
+  const inside = (pad: number) => point.x >= rect.x - pad && point.x <= rect.x + rect.w + pad
+    && point.y >= rect.y - pad && point.y <= rect.y + rect.h + pad;
+  return inside(reach) && !(rect.w > reach * 2 && rect.h > reach * 2 && inside(-reach));
 }
 
 // The topmost mark at a point, in drawing order reversed.
@@ -195,11 +266,10 @@ export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null 
         if (Math.hypot(point.x - (mark.x1 + t * dx), point.y - (mark.y1 + t * dy)) <= reach) return mark;
         continue;
       }
-      const inside = (pad: number) => point.x >= mark.x - pad && point.x <= mark.x + mark.w + pad
-        && point.y >= mark.y - pad && point.y <= mark.y + mark.h + pad;
       // A highlight is picked at its outline, so the steps inside it stay clickable.
-      if (mark.type === 'highlight' && inside(reach) && !(mark.w > reach * 2 && mark.h > reach * 2 && inside(-reach))) return mark;
-      if (mark.type === 'pixelate' && inside(0)) return mark;
+      if (mark.type === 'highlight' && onOutline(mark, point, reach)) return mark;
+      const inside = point.x >= mark.x && point.x <= mark.x + mark.w && point.y >= mark.y && point.y <= mark.y + mark.h;
+      if (mark.type === 'pixelate' && inside) return mark;
     }
   }
   return null;
@@ -218,7 +288,7 @@ export function rectHandles({ x, y, w, h }: Rect): HandlePoint[] {
   ];
 }
 
-export function markHandles(mark: Mark): HandlePoint[] {
+export function markHandles(mark: Item): HandlePoint[] {
   if (mark.type === 'step') return [];
   if (mark.type === 'arrow') return [{ handle: 'start', x: mark.x1, y: mark.y1 }, { handle: 'end', x: mark.x2, y: mark.y2 }];
   return rectHandles(mark);
@@ -252,7 +322,7 @@ export function resizeRect(rect: Rect, handle: Handle, point: Point, minimum: nu
 }
 
 // Drags one handle of a mark to a point: an end of an arrow, or the edges of a rectangle.
-export function dragHandle(mark: Mark, handle: Handle, point: Point, minimum: number): void {
+export function dragHandle(mark: Item, handle: Handle, point: Point, minimum: number): void {
   if (mark.type === 'step') return;
   if (mark.type === 'arrow') {
     if (handle === 'start') { mark.x1 = point.x; mark.y1 = point.y; }
@@ -263,7 +333,7 @@ export function dragHandle(mark: Mark, handle: Handle, point: Point, minimum: nu
 }
 
 // Resizes a mark from the keyboard: a rectangle by its bottom-right corner, an arrow by its tip. A step marker keeps its size.
-export function resizeMark(mark: Mark, dx: number, dy: number, minimum: number): void {
+export function resizeMark(mark: Item, dx: number, dy: number, minimum: number): void {
   if (mark.type === 'arrow') {
     mark.x2 += dx; mark.y2 += dy;
   } else if (mark.type !== 'step') {
@@ -273,7 +343,8 @@ export function resizeMark(mark: Mark, dx: number, dy: number, minimum: number):
 }
 
 // A mark placed from the keyboard, in the middle of what is visible, to be moved and resized from there.
-export function placedMark(type: Mark['type'], view: Rect, stepStyle: StepStyle = defaultStepStyle): Mark {
+export function placedMark<T extends Item['type']>(type: T, view: Rect, stepStyle?: StepStyle): Extract<Item, { type: T }>;
+export function placedMark(type: Item['type'], view: Rect, stepStyle: StepStyle = defaultStepStyle): Item {
   const cx = Math.round(view.x + view.w / 2);
   const cy = Math.round(view.y + view.h / 2);
   if (type === 'step') return { type, x: cx, y: cy, ...stepStyle };
@@ -283,7 +354,7 @@ export function placedMark(type: Mark['type'], view: Rect, stepStyle: StepStyle 
   return { type, x: cx - Math.round(w / 2), y: cy - Math.round(h / 2), w, h };
 }
 
-export function moveMark(mark: Mark, dx: number, dy: number): void {
+export function moveMark(mark: Item, dx: number, dy: number): void {
   if (mark.type === 'arrow') {
     mark.x1 += dx; mark.x2 += dx; mark.y1 += dy; mark.y2 += dy;
   } else {
@@ -291,7 +362,7 @@ export function moveMark(mark: Mark, dx: number, dy: number): void {
   }
 }
 
-export function roundMark(mark: Mark): void {
+export function roundMark(mark: Item): void {
   const values = mark as unknown as Record<string, number>;
-  for (const key of markFields[mark.type]) values[key] = Math.round(values[key] ?? 0);
+  for (const key of mark.type === 'text' ? markFields.highlight : markFields[mark.type]) values[key] = Math.round(values[key] ?? 0);
 }

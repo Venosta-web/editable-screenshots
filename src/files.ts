@@ -57,7 +57,7 @@ export interface FramesPaths {
   record: string;
 }
 
-// A folder of its own, which plugin versions without Screenshot sequences never read or rewrite (ADR 0012).
+// A folder of its own, which plugin versions without Screenshot sequences never read or rewrite (ADR 0013).
 export function framesPaths(imagePath: string, folderName: string): FramesPaths {
   return framesPathsOf(originalPaths(imagePath, folderName));
 }

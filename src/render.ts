@@ -1,7 +1,7 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
 import {
   cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
-  type Annotations, type HandlePoint, type Mark, type Rect,
+  type Annotations, type HandlePoint, type Item, type Mark, type Rect, type TextArea,
 } from './marks';
 import type { StepColours } from './stepStyle';
 
@@ -15,10 +15,12 @@ export interface MarkStyle {
 export interface DrawOptions {
   view: Rect;
   showHidden?: boolean;
-  draft?: Mark | null;
-  selected?: Mark | null;
+  draft?: Item | null;
+  selected?: Item | null;
   /** The number of the first Step marker: in a Screenshot sequence, numbering continues across Frames. */
   firstStep?: number;
+  /** Outline the Text areas, which only the editor shows (ADR 0012). */
+  textAreas?: boolean;
 }
 
 type Canvas2D = CanvasRenderingContext2D;
@@ -105,13 +107,39 @@ export function drawStep(ctx: Canvas2D, x: number, y: number, radius: number, un
   ctx.restore();
 }
 
+// A Text area: a dashed outline in white and blue, so it shows on any Screenshot and never looks like a Highlight,
+// with a small "T" in its corner.
+function drawTextArea(ctx: Canvas2D, area: Rect, unit: number): void {
+  ctx.save();
+  ctx.lineWidth = 2 * unit;
+  ctx.setLineDash([8 * unit, 5 * unit]);
+  for (const [colour, offset] of [['#ffffff', 0], ['#1c7ed6', 8 * unit]] as const) {
+    ctx.strokeStyle = colour;
+    ctx.lineDashOffset = offset;
+    ctx.strokeRect(area.x, area.y, area.w, area.h);
+  }
+  const size = 14 * unit;
+  if (area.w >= size && area.h >= size) {
+    ctx.fillStyle = '#1c7ed6';
+    ctx.fillRect(area.x, area.y, size, size);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 ${size * 0.8}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('T', area.x + size / 2, area.y + size / 2 + unit * 0.5);
+  }
+  ctx.restore();
+}
+
 export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, style: MarkStyle, options: DrawOptions): void {
-  const { view, showHidden = false, draft = null, selected = null, firstStep = 1 } = options;
+  const { view, showHidden = false, draft = null, selected = null, firstStep = 1, textAreas = false } = options;
   const crop = cropOf(state, image);
   const unit = shotUnit(crop.w);
   const numbers = stepNumbers(state.marks, firstStep);
   const marks = state.marks.filter((mark) => showHidden || markVisible(mark, crop));
-  if (draft) marks.push(draft);
+  const areas: TextArea[] = textAreas ? state.textAreas.filter((area) => showHidden || markVisible(area, crop)) : [];
+  if (draft?.type === 'text') areas.push(draft);
+  else if (draft) marks.push(draft);
   ctx.save();
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.translate(-view.x, -view.y);
@@ -119,7 +147,9 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
   for (const type of markOrder) {
     for (const mark of marks) if (mark.type === type) drawMark(ctx, image, mark, unit, numbers.get(mark), style);
   }
-  if (selected && marks.includes(selected)) {
+  // Above every mark: a Text area may cover marks, and must stay visible over pixelation.
+  for (const area of areas) drawTextArea(ctx, area, unit);
+  if (selected && (selected.type === 'text' ? areas.includes(selected) : marks.includes(selected))) {
     const bounds = markBounds(selected, unit);
     const pad = 4 * unit;
     ctx.lineWidth = 1.5 * unit;
@@ -180,7 +210,7 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
 
 /**
  * One Frame of a Screenshot sequence as a lossless still WebP the size of the whole canvas: its crop with every visible
- * mark drawn in, at `offset`, on a transparent background (ADR 0012).
+ * mark drawn in, at `offset`, on a transparent background (ADR 0013).
  */
 export async function renderFrame(image: ImageBitmap, state: Annotations, style: MarkStyle, frame: FramePlacement, failure: string): Promise<ArrayBuffer> {
   const canvas = createEl('canvas');

@@ -1,6 +1,6 @@
 // A Screenshot sequence: its Frames, their order and the interval, kept in `sequence.json` in the sequence's own
-// folder beside the Originals (ADR 0012). Nothing here touches Obsidian or the DOM.
-import { clampRect, readAnnotations, type Annotations, type Point, type Size } from './marks';
+// folder beside the Originals (ADR 0013). Nothing here touches Obsidian or the DOM.
+import { clampRect, readAnnotations, screenshotTextAreas, type Annotations, type Point, type Rect, type Size } from './marks';
 import { defaultStepStyle, type StepStyle } from './stepStyle';
 
 /** How long each Frame shows, in milliseconds. */
@@ -74,17 +74,22 @@ export function serializeSequence(sequence: SequenceRecord): string {
     interval: sequence.interval,
     ...(sequence.fingerprint ? { fingerprint: sequence.fingerprint } : {}),
     frames: sequence.frames.map(({ id, original, state, burned }) => ({
-      id, original, crop: state.crop, marks: state.marks, ...(burned ? { burned: true } : {}),
+      id, original, crop: state.crop, marks: state.marks,
+      ...(state.textAreas.length ? { textAreas: state.textAreas.map(({ x, y, w, h }) => ({ x, y, w, h })) } : {}),
+      ...(burned ? { burned: true } : {}),
     })),
   };
   return `${JSON.stringify(data, null, 2)}\n`;
 }
 
-/** The Frame's crop, now that its image size is known, as `readAnnotations` would have read it. */
+/** The Frame's crop and Text areas, now that its image size is known, as `readAnnotations` would have read them. */
 export function fitToImage(state: Annotations, image: Size): Annotations {
-  if (!state.crop) return state;
-  const crop = clampRect(state.crop, image);
-  return { ...state, crop: crop.w >= 1 && crop.h >= 1 ? crop : null };
+  const crop = state.crop ? clampRect(state.crop, image) : null;
+  const textAreas = state.textAreas.flatMap((area) => {
+    const clamped = clampRect(area, image);
+    return clamped.w >= 1 && clamped.h >= 1 ? [{ type: 'text' as const, ...clamped }] : [];
+  });
+  return { ...state, crop: crop && crop.w >= 1 && crop.h >= 1 ? crop : null, textAreas };
 }
 
 /** A new Frame id, unlike any in `taken`. */
@@ -105,17 +110,29 @@ export interface SequenceLayout {
 
 /**
  * The one canvas an animated image has, from the size each Frame shows at (its crop). Smaller Frames are centred,
- * never scaled, so their text stays sharp and their Step markers keep their size (ADR 0012).
+ * never scaled, so their text stays sharp and their Step markers keep their size (ADR 0013).
  */
 export function sequenceLayout(frames: Size[]): SequenceLayout {
   const canvas = {
     width: Math.max(1, ...frames.map((frame) => frame.width)),
     height: Math.max(1, ...frames.map((frame) => frame.height)),
   };
-  const offsets = frames.map((frame) => ({
-    x: Math.floor((canvas.width - frame.width) / 2), y: Math.floor((canvas.height - frame.height) / 2),
-  }));
-  return { canvas, offsets };
+  return { canvas, offsets: frames.map((frame) => centred(frame, canvas)) };
+}
+
+function centred(frame: Size, canvas: Size): Point {
+  return { x: Math.floor((canvas.width - frame.width) / 2), y: Math.floor((canvas.height - frame.height) / 2) };
+}
+
+/**
+ * A Frame's Text areas in the pixels of the animated image: clipped to the Frame's crop, which shows at `shown`
+ * size, and moved to where the Frame sits on the canvas. Null when the Frame has none and is read whole.
+ */
+export function frameTextAreas(state: Annotations, shown: Size, canvas: Size): Rect[] | null {
+  const areas = screenshotTextAreas(state);
+  if (!areas) return null;
+  const offset = centred(shown, canvas);
+  return areas.map((area) => ({ ...area, x: area.x + offset.x, y: area.y + offset.y }));
 }
 
 /** The number of each Frame's first Step marker: numbering continues from one Frame to the next. */

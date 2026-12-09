@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyAnnotations, stepNumbers, type Annotations, type StepMark } from '../src/marks';
 import {
   clampInterval, defaultInterval, firstStepNumbers, fitToImage, maxInterval, minInterval, newFrameId, readSequence,
-  sequenceLayout, serializeSequence, type SequenceRecord,
+  frameTextAreas, sequenceLayout, serializeSequence, type SequenceRecord,
 } from '../src/sequence';
 import { defaultStepStyle } from '../src/stepStyle';
 
@@ -14,7 +14,14 @@ function sequence(): SequenceRecord {
     interval: 1500,
     fingerprint,
     frames: [
-      { id: 'k3f9a2b1', original: 'k3f9a2b1.png', state: { version: 1, crop: { x: 10, y: 20, w: 300, h: 200 }, marks: [step(50, 60)] }, burned: true },
+      {
+        id: 'k3f9a2b1',
+        original: 'k3f9a2b1.png',
+        state: {
+          version: 1, crop: { x: 10, y: 20, w: 300, h: 200 }, marks: [step(50, 60)], textAreas: [{ type: 'text', x: 20, y: 30, w: 100, h: 40 }],
+        },
+        burned: true,
+      },
       { id: 'p2a7c0d4', original: 'p2a7c0d4.jpg', state: emptyAnnotations(), burned: false },
     ],
   };
@@ -77,12 +84,16 @@ describe('readSequence', () => {
 });
 
 describe('fitToImage', () => {
-  const state = (crop: Annotations['crop']): Annotations => ({ version: 1, crop, marks: [] });
+  const state = (crop: Annotations['crop']): Annotations => ({ version: 1, crop, marks: [], textAreas: [] });
   it('clamps the crop to the image once its size is known', () => {
     expect(fitToImage(state({ x: 50, y: 0, w: 500, h: 100 }), { width: 200, height: 100 }).crop).toEqual({ x: 50, y: 0, w: 150, h: 100 });
   });
   it('drops a crop that misses the image', () => {
     expect(fitToImage(state({ x: 500, y: 0, w: 10, h: 10 }), { width: 200, height: 100 }).crop).toBeNull();
+  });
+  it('clamps Text areas to the image and drops those that miss it', () => {
+    const areas = { ...state(null), textAreas: [{ type: 'text' as const, x: 150, y: 0, w: 100, h: 50 }, { type: 'text' as const, x: 300, y: 0, w: 5, h: 5 }] };
+    expect(fitToImage(areas, { width: 200, height: 100 }).textAreas).toEqual([{ type: 'text', x: 150, y: 0, w: 50, h: 50 }]);
   });
 });
 
@@ -108,12 +119,26 @@ describe('sequenceLayout', () => {
   });
 });
 
+describe('frameTextAreas', () => {
+  const canvas = { width: 600, height: 400 };
+  it('moves a Frame\'s Text areas, clipped to its crop, to where the Frame sits on the canvas', () => {
+    const state: Annotations = {
+      version: 1, crop: { x: 50, y: 40, w: 200, h: 100 }, marks: [],
+      textAreas: [{ type: 'text', x: 0, y: 50, w: 100, h: 20 }, { type: 'text', x: 400, y: 0, w: 10, h: 10 }],
+    };
+    expect(frameTextAreas(state, { width: 200, height: 100 }, canvas)).toEqual([{ x: 200, y: 160, w: 50, h: 20 }]);
+  });
+  it('reads a Frame without Text areas whole', () => {
+    expect(frameTextAreas(emptyAnnotations(), { width: 600, height: 400 }, canvas)).toBeNull();
+  });
+});
+
 describe('Step marker numbering across Frames', () => {
   it('continues from one Frame to the next', () => {
     const frames: Annotations[] = [
-      { version: 1, crop: null, marks: [step(0, 0), { type: 'highlight', x: 0, y: 0, w: 1, h: 1 }, step(1, 1)] },
+      { version: 1, crop: null, marks: [step(0, 0), { type: 'highlight', x: 0, y: 0, w: 1, h: 1 }, step(1, 1)], textAreas: [] },
       emptyAnnotations(),
-      { version: 1, crop: null, marks: [step(2, 2), step(3, 3)] },
+      { version: 1, crop: null, marks: [step(2, 2), step(3, 3)], textAreas: [] },
     ];
     expect(firstStepNumbers(frames)).toEqual([1, 3, 3]);
     expect([...stepNumbers(frames[2]!.marks, 3).values()]).toEqual([3, 4]);

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  countImageText, embedLinks, embeddedScreenshots, escapeLine, imageTextSections, tidyText, withImageText, withoutImageText,
-  type ImageText, joinFrameTexts } from '../src/imageText';
+  countImageText, embedLinks, embeddedScreenshots, escapeLine, imageTextSections, joinFrameTexts, recognitionVersion, tidyText, withImageText,
+  withoutImageText, type ImageText,
+} from '../src/imageText';
 
 // Every link that ends in an image extension is a Screenshot at `img/<link>`.
 const resolve = (link: string) => (/\.(png|jpe?g|webp)$/i.test(link) ? `img/${link.split('/').pop() ?? link}` : null);
-const text = (body: string, fingerprint = 'ab12', languages = 'eng+deu', recognition = 2): ImageText => ({ fingerprint, languages, recognition, text: body });
+const text = (body: string, fingerprint = 'ab12', languages = 'eng+deu', recognition = 2): ImageText => ({ fingerprint, languages, areas: '', recognition, text: body });
 
 describe('embedLinks', () => {
   it('finds wiki and Markdown embeds in order, without size or heading', () => {
@@ -86,6 +87,22 @@ describe('withImageText', () => {
 });
 
 describe('imageTextSections', () => {
+  it('does not give a different Screenshot the removed embed’s pending recognition', () => {
+    const pending = { ...text('', '', '', 3), pending: true as const };
+    const saved = text('Text from b');
+    const note = withImageText('![[a.png]] ![[b.png]]\n', resolve, (path) => path === 'img/a.png' ? pending : saved);
+    const edited = note.replace('![[a.png]] ', '');
+    expect([...imageTextSections(edited, resolve)]).toEqual([['img/b.png', saved]]);
+  });
+
+  it('copies newer sections as written, including extra hidden metadata', () => {
+    const note = '![[a.png]]\n\n> [!image-text]- Image text\n'
+      + `> <!-- fingerprint: ab12 languages: eng -->\n> <!-- recognition: ${recognitionVersion + 1} -->\n`
+      + '> <!-- extra metadata -->\n> Searchable text\n\n';
+    const existing = imageTextSections(note, resolve);
+    expect(withImageText(note, resolve, (path) => existing.get(path) ?? null)).toBe(note);
+  });
+
   it('reads the Fingerprint, languages and text back', () => {
     const out = withImageText('![[a.png]]', resolve, () => text('# not a heading\n[[not a link]] $5 <b>', 'ff00', 'eng'));
     expect(imageTextSections(out, resolve).get('img/a.png')).toEqual(text('# not a heading\n[[not a link]] $5 <b>', 'ff00', 'eng'));
@@ -145,5 +162,32 @@ describe('joinFrameTexts', () => {
   it('keeps Frame order, a blank line apart, and leaves out Frames without text', () => {
     expect(joinFrameTexts(['Step one  \n', '', '\n\n', 'Step two\nNext'])).toBe('Step one\n\nStep two\nNext');
     expect(joinFrameTexts(['', ''])).toBe('');
+  });
+});
+
+describe('Text areas in Image text sections', () => {
+  const note = '![[a.png]]\n';
+  it('are written on the fingerprint line and read back', () => {
+    const content = { ...text('Only this'), areas: '0,20,50,30;50,200,100,50' };
+    const out = withImageText(note, resolve, () => content);
+    expect(out).toContain('<!-- fingerprint: ab12 languages: eng+deu areas: 0,20,50,30;50,200,100,50 -->');
+    expect(imageTextSections(out, resolve).get('img/a.png')).toEqual(content);
+  });
+  it('are written for each Frame of a Screenshot sequence', () => {
+    const content = { ...text('Frame text'), areas: '0,20,50,30/all/none' };
+    expect(imageTextSections(withImageText(note, resolve, () => content), resolve).get('img/a.png')).toEqual(content);
+  });
+  it('record when nothing is to be read', () => {
+    const content = { ...text(''), areas: 'none' };
+    expect(imageTextSections(withImageText(note, resolve, () => content), resolve).get('img/a.png')?.areas).toBe('none');
+  });
+  it('are left out for a whole Screenshot, as before', () => {
+    expect(withImageText(note, resolve, () => text('All'))).toContain('<!-- fingerprint: ab12 languages: eng+deu -->');
+  });
+  it('make the line one that plugin versions before them do not take for a fingerprint', () => {
+    const before = /^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*) -->$/;
+    const line = withImageText(note, resolve, () => ({ ...text('x'), areas: '1,2,3,4' })).split('\n')[3]?.replace(/^> /, '') ?? '';
+    expect(line).toMatch(/^<!-- fingerprint/);
+    expect(before.test(line)).toBe(false);
   });
 });
