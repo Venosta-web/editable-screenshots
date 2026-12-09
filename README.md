@@ -74,7 +74,7 @@ Obsidian's search can't read the text inside an image. With **Recognize text in 
 > Speicherpool erstellen
 ```
 
-Searching for an error message or a dialog title then finds the note that shows the screenshot. The text is part of the note, so it syncs, shows up in Git and is found by other search tools too. It is off by default.
+Searching for an error message or a dialog title then finds the note that shows the screenshot. The text is part of the note, so it syncs, shows up in Git and is found by other search tools too. Recognition is off by default. Reading view hides Image text sections by default. Turn on **Show image text in Reading view** to see them. They remain searchable either way and are available in Live Preview and Source mode.
 
 1. Turn on **Recognize text in screenshots** and add your **Indexed folders**. A folder counts for the notes in it, wherever their images are stored.
 2. Run **Index embedded images** from the settings or the command palette. It says how many notes it will change before it writes anything, and shows its progress in the status bar. **Stop indexing** stops it.
@@ -106,7 +106,7 @@ The plugin works with files only through Obsidian's API. It doesn't use Node's f
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
 - **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
 - **Highlights and arrows**: their colour.
-- **Text in screenshots**: whether to recognize text, the **Indexed folders**, the **Second language**, and whether this device indexes. See [Text in screenshots](#text-in-screenshots).
+- **Text in screenshots** includes **Recognize text in screenshots**, **Show image text in Reading view**, **Indexed folders**, **Second language**, and whether this device indexes. See [Text in screenshots](#text-in-screenshots).
 - **Language data on this device**: **Import language data file**, for a device without internet access. Otherwise language data downloads when first needed. See [Network, files and privacy](#network-files-and-privacy).
 
 The interface follows Obsidian's language: German or English.
