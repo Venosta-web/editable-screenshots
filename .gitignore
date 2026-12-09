@@ -4,3 +4,4 @@ main.js
 .DS_Store
 test-vault/
 language-data/
+ocr-benchmark/

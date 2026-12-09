@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { background: #1f1f1f; color: #cccccc; }
+.tree { position: absolute; left: 0; top: 0; bottom: 0; width: 230px; background: #181818; padding: 10px; font-size: 13px; color: #c5c5c5; line-height: 1.7; }
+.tree .head { font-size: 11px; color: #999; }
+.code { position: absolute; left: 230px; top: 0; right: 0; bottom: 0; }
+.tabbar { height: 35px; background: #181818; }
+.tabbar span { display: inline-block; padding: 9px 16px; background: #1f1f1f; color: #fff; font-size: 13px; }
+pre { padding: 8px 20px; font-size: 14px; line-height: 1.45; }
+.k { color: #569cd6; } .s { color: #ce9178; } .f { color: #dcdcaa; } .c { color: #6a9955; } .t { color: #4ec9b0; }
+</style>
+<div class="tree"><div class="head">EXPLORER</div><div>src</div><div>&nbsp;&nbsp;ocr</div><div>&nbsp;&nbsp;&nbsp;&nbsp;engine.ts</div><div>&nbsp;&nbsp;&nbsp;&nbsp;indexer.ts</div><div>&nbsp;&nbsp;main.ts</div><div>package.json</div><div>README.md</div></div>
+<div class="code"><div class="tabbar"><span>invoice.ts</span></div>
+<pre class="mono"><span class="c">// Calculates the total of an invoice including tax.</span>
+<span class="k">export function</span> <span class="f">invoiceTotal</span>(items: <span class="t">LineItem</span>[], taxRate: <span class="t">number</span>): <span class="t">number</span> {
+  <span class="k">const</span> subtotal = items.<span class="f">reduce</span>((sum, item) =&gt; sum + item.price * item.quantity, 0);
+  <span class="k">if</span> (taxRate &lt; 0) <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">'Tax rate must not be negative'</span>);
+  <span class="k">return</span> <span class="f">roundCents</span>(subtotal * (1 + taxRate));
+}
+
+<span class="k">export function</span> <span class="f">roundCents</span>(amount: <span class="t">number</span>): <span class="t">number</span> {
+  <span class="k">return</span> Math.<span class="f">round</span>(amount * 100) / 100;
+}
+</pre></div>

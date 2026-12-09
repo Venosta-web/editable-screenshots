@@ -40,9 +40,10 @@ const context = await esbuild.context({
 
 if (production) {
   await context.rebuild();
-  const required = nodeRequires(await readFile('main.js', 'utf8'));
+  // child_process starts Windows OCR (ADR 0011); any other Node module, such as fs, must not reach main.js (ADR 0009).
+  const required = nodeRequires(await readFile('main.js', 'utf8')).filter((name) => name !== 'child_process');
   if (required.length) {
-    console.error(`main.js requires ${required.join(', ')}; the plugin may require only obsidian (ADR 0009).`);
+    console.error(`main.js requires ${required.join(', ')}; the plugin may require only obsidian and child_process (ADRs 0009, 0011).`);
     process.exit(1);
   }
   process.exit(0);

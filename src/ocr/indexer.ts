@@ -2,8 +2,8 @@
 import { MarkdownView, TFile, getLanguage, getLinkpath, type App, type CachedMetadata } from 'obsidian';
 import { fingerprintOf } from '../fingerprint';
 import {
-  countImageText, embeddedScreenshots, imageTextSections, tidyText, withImageText, withoutImageText, type ImageText,
-  type Resolve,
+  countImageText, embeddedScreenshots, imageTextSections, recognitionVersion, tidyText, withImageText, withoutImageText,
+  type ImageText, type Resolve,
 } from '../imageText';
 import { OcrEngine } from './engine';
 import { LanguageStore } from './languageStore';
@@ -31,7 +31,7 @@ const settleDelay = 3000;
 // The OCR worker holds a lot of memory: it stops when nothing was read for this long.
 const idleTimeout = 60_000;
 // Stands in for Recognized text not read yet, when counting what would change.
-const pending: ImageText = { fingerprint: '', languages: '', text: '\u0000' };
+const pending: ImageText = { fingerprint: '', languages: '', recognition: recognitionVersion, text: '\u0000' };
 
 export class ImageTextIndexer {
   private readonly engine = new OcrEngine();
@@ -60,24 +60,39 @@ export class ImageTextIndexer {
     return languagesToRead(this.host.secondLanguage(), getLanguage());
   }
 
-  /** Whether this device has the Language data for every language to read. */
+  /** Whether this device can read every language: with Windows OCR, or with Tesseract and its Language data. */
   async hasLanguages(): Promise<boolean> {
+    if (await this.engine.usesWindows(this.languages())) return true;
     for (const code of this.languages()) if (!(await this.store.has(code))) return false;
     return true;
   }
 
-  /** Downloads the Language data this device lacks. Throws a LanguageDataError when it can't. */
+  /** Downloads the Language data this device lacks, unless Windows OCR reads. Throws a LanguageDataError when it can't. */
   async prepareLanguages(): Promise<void> {
+    if (await this.engine.usesWindows(this.languages())) return;
     for (const code of this.languages()) await this.store.get(code);
   }
 
-  /** Notes in Indexed folders whose Image text sections would change, and how many Screenshots they embed. */
+  /**
+   * Notes in Indexed folders whose Image text sections would change when the user runs indexing, including sections
+   * read by an older recognition.
+   */
   async notesToUpdate(): Promise<TFile[]> {
     const notes: TFile[] = [];
     for (const note of this.host.app.vault.getMarkdownFiles()) {
-      if (this.inScope(note) && await this.needsUpdate(note)) notes.push(note);
+      if (this.inScope(note) && await this.needsUpdate(note, true)) notes.push(note);
     }
     return notes;
+  }
+
+  /** Whether any note in an Indexed folder holds a section read by an older recognition. */
+  async hasOlderRecognition(): Promise<boolean> {
+    for (const note of this.host.app.vault.getMarkdownFiles()) {
+      if (!this.inScope(note)) continue;
+      const sections = imageTextSections(await this.host.app.vault.cachedRead(note), this.resolverFor(note));
+      if ([...sections.values()].some((section) => section.recognition < recognitionVersion)) return true;
+    }
+    return false;
   }
 
   /** Notes anywhere in the vault that hold Image text sections. */
@@ -98,7 +113,7 @@ export class ImageTextIndexer {
     for (const [index, note] of notes.entries()) {
       if (this.cancelled) break;
       onProgress({ done: index, total: notes.length });
-      const result = await this.enqueue(() => this.updateNote(note));
+      const result = await this.enqueue(() => this.updateNote(note, true));
       if (result.changed) changed++;
       failed += result.failed;
     }
@@ -191,10 +206,10 @@ export class ImageTextIndexer {
       this.waiting.delete(note.path);
       void this.enqueue(async () => {
         // Most edits leave the embeds alone: only a note whose sections no longer match gets read.
-        if (!(await this.needsUpdate(note))) return;
+        if (!(await this.needsUpdate(note, false))) return;
         try {
           await this.prepareLanguages();
-          await this.updateNote(note);
+          await this.updateNote(note, false);
         } catch (error) {
           console.error(`Editable Screenshots: the image text of ${note.path} could not be updated`, error);
         }
@@ -216,8 +231,15 @@ export class ImageTextIndexer {
     };
   }
 
+  // Whether a section can stay: read from the Screenshot as it is now, with these languages, and, when older
+  // recognitions are to be refreshed, by the current one.
+  private isCurrent(section: ImageText | undefined, fingerprint: string, languages: string, refreshOlder: boolean): section is ImageText {
+    return !!section && section.fingerprint === fingerprint && section.languages === languages
+      && (!refreshOlder || section.recognition >= recognitionVersion);
+  }
+
   // Whether the note's sections differ from what its embeds call for, counting unread text as different.
-  private async needsUpdate(note: TFile): Promise<boolean> {
+  private async needsUpdate(note: TFile, refreshOlder: boolean): Promise<boolean> {
     const text = await this.host.app.vault.cachedRead(note);
     const resolve = this.resolverFor(note);
     const existing = imageTextSections(text, resolve);
@@ -226,13 +248,15 @@ export class ImageTextIndexer {
     for (const path of embeddedScreenshots(text, resolve)) {
       const section = existing.get(path);
       const file = this.host.app.vault.getFileByPath(path);
-      if (!section || !file || section.languages !== languages) continue;
-      if (section.fingerprint === await fingerprintOf(await this.host.app.vault.readBinary(file))) current.set(path, section);
+      if (!section || !file) continue;
+      if (this.isCurrent(section, await fingerprintOf(await this.host.app.vault.readBinary(file)), languages, refreshOlder)) {
+        current.set(path, section);
+      }
     }
     return withImageText(text, resolve, (path) => current.get(path) ?? pending) !== text;
   }
 
-  private async updateNote(note: TFile): Promise<{ changed: boolean; failed: number }> {
+  private async updateNote(note: TFile, refreshOlder: boolean): Promise<{ changed: boolean; failed: number }> {
     const { vault } = this.host.app;
     const text = await vault.cachedRead(note);
     const resolve = this.resolverFor(note);
@@ -247,13 +271,13 @@ export class ImageTextIndexer {
       const bytes = await vault.readBinary(file);
       const fingerprint = await fingerprintOf(bytes);
       const section = existing.get(path);
-      if (section && section.fingerprint === fingerprint && section.languages === languages) {
+      if (this.isCurrent(section, fingerprint, languages, refreshOlder)) {
         contents.set(path, section);
         continue;
       }
       try {
         const recognized = await this.recognize(bytes, this.host.mimeType(file), fingerprint, codes);
-        contents.set(path, { fingerprint, languages, text: recognized });
+        contents.set(path, { fingerprint, languages, recognition: recognitionVersion, text: recognized });
       } catch (error) {
         failed++;
         console.error(`Editable Screenshots: the text of ${path} could not be recognized`, error);

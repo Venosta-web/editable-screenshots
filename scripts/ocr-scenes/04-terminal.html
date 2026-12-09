@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { background: #0c0c0c; color: #cccccc; }
+.title { height: 32px; background: #1f1f1f; color: #ddd; padding: 8px 14px; font-size: 12px; }
+pre { padding: 10px 14px; font-size: 14px; line-height: 1.35; white-space: pre; }
+.err { color: #f14c4c; }
+.ps { color: #f9f1a5; }
+</style>
+<div class="title">Administrator: Windows PowerShell</div>
+<pre class="mono"><span class="ps">PS C:\Users\admin&gt;</span> Get-Service -Name Spooler, WSearch, BITS
+
+Status   Name               DisplayName
+------   ----               -----------
+Running  Spooler            Print Spooler
+Stopped  WSearch            Windows Search
+Running  BITS               Background Intelligent Transfer Service
+
+<span class="ps">PS C:\Users\admin&gt;</span> Restart-Service -Name WSearch
+<span class="err">Restart-Service : Service 'Windows Search (WSearch)' cannot be started due to the following error:
+Cannot start service WSearch on computer '.'.
+At line:1 char:1
++ Restart-Service -Name WSearch
+    + CategoryInfo          : OpenError: (System.ServiceProcess.ServiceController:ServiceController) [Restart-Service], ServiceCommandException
+    + FullyQualifiedErrorId : CouldNotStartService,Microsoft.PowerShell.Commands.RestartServiceCommand</span>
+
+<span class="ps">PS C:\Users\admin&gt;</span> Test-NetConnection fileserver01 -Port 445
+
+ComputerName     : fileserver01
+RemoteAddress    : 10.20.30.41
+RemotePort       : 445
+InterfaceAlias   : Ethernet
+TcpTestSucceeded : True
+</pre>

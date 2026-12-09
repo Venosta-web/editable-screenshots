@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Annotations, Mark } from '../src/marks';
-import { burnPixelation, drawShot, renderShot, type MarkStyle } from '../src/render';
+import { burnPixelation, drawShot, encodingQuality, renderShot, type MarkStyle } from '../src/render';
 
 // Obsidian's `Node.createEl` appends the new element to the node it is called on. Called on a Document,
 // that is a second root element, which the DOM refuses. Its global `createEl` makes a detached element.
@@ -98,5 +98,12 @@ describe('burning pixelation into the Original', () => {
     expect(main?.calls[0]).toBe('drawImage(0,0)');
     expect(main?.calls).toContain('drawImage(0,0,10,6,10,10,100,60)');
     expect(main?.calls.some((call) => call.startsWith('strokeRect'))).toBe(false);
+  });
+});
+
+describe('encodingQuality', () => {
+  it('saves WebP losslessly and JPEG at 0.92', () => {
+    expect(encodingQuality('image/webp')).toBe(1);
+    expect(encodingQuality('image/jpeg')).toBe(0.92);
   });
 });

@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+.page { background: #f5f6f8; padding: 20px 28px; color: #1f2328; }
+h1 { font-size: 18px; margin-bottom: 12px; }
+table { border-collapse: collapse; width: 100%; background: #fff; font-size: 12px; }
+th { text-align: left; background: #eef0f3; padding: 7px 10px; font-weight: 600; color: #444; }
+td { padding: 7px 10px; border-top: 1px solid #e5e7eb; }
+.badge { padding: 1px 8px; border-radius: 10px; font-size: 11px; }
+.ok { background: #dafbe1; color: #1a7f37; } .locked { background: #ffebe9; color: #cf222e; } .pending { background: #fff8c5; color: #9a6700; }
+</style>
+<div class="browser light">
+  <div class="tabs"><div class="tab">User management – Admin Portal</div><div class="tab inactive">Dashboard</div></div>
+  <div class="address"><span>←</span><span>→</span><span>⟳</span><div class="url">https://admin.example.com/users?filter=all</div></div>
+  <div class="page"><h1>Users</h1>
+  <table><tr><th>Name</th><th>Email</th><th>Department</th><th>Last sign-in</th><th>Status</th></tr>
+  <tr><td>Jonas Weber</td><td>jonas.weber@example.com</td><td>Accounting</td><td>2026-12-01 08:14</td><td><span class="badge ok">Active</span></td></tr>
+  <tr><td>Lena Fischer</td><td>lena.fischer@example.com</td><td>Marketing</td><td>2026-11-28 16:40</td><td><span class="badge locked">Locked</span></td></tr>
+  <tr><td>Tobias Schulz</td><td>tobias.schulz@example.com</td><td>Engineering</td><td>2026-12-02 09:02</td><td><span class="badge ok">Active</span></td></tr>
+  <tr><td>Mia Hoffmann</td><td>mia.hoffmann@example.com</td><td>Human Resources</td><td>never</td><td><span class="badge pending">Invited</span></td></tr>
+  <tr><td>Paul Wagner</td><td>paul.wagner@example.com</td><td>Engineering</td><td>2026-11-30 11:27</td><td><span class="badge ok">Active</span></td></tr>
+  </table></div>
+</div>

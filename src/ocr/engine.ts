@@ -1,8 +1,15 @@
-// The OCR engine: Tesseract compiled to WebAssembly, run in a Web Worker. Everything it needs is bundled into
-// main.js, so nothing is fetched from a CDN (ADR 0006); Language data is handed over by the caller.
-import { createWorker, OEM, type Worker } from 'tesseract.js';
+// The OCR engines (ADR 0011): Windows' built-in OCR on Windows, and Tesseract compiled to WebAssembly everywhere
+// else and whenever Windows OCR can't run. Tesseract runs in a Web Worker from code bundled into main.js, so nothing
+// is fetched from a CDN (ADR 0006); its Language data is handed over by the caller.
+import { Platform } from 'obsidian';
+import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
 import core from 'inline:tesseract.js-core/tesseract-core-simd-lstm.wasm.js';
 import workerScript from 'inline:tesseract.js/dist/worker.min.js';
+import {
+  prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare, type OcrWord,
+  type PrepareOptions,
+} from './prepare';
+import { WindowsOcr } from './windowsOcr';
 import { fixedWorkerScript } from './workerFix';
 
 export interface LanguageData {
@@ -12,29 +19,58 @@ export interface LanguageData {
   data: Uint8Array;
 }
 
-// Screenshots hold small interface text: Tesseract reads it better from an image scaled up to this size.
-const targetSide = 2400;
-const maxSide = 4000;
+/** Supplies the Language data of a language, downloading it when needed. */
+export type LoadLanguage = (code: string) => Promise<Uint8Array>;
 
 export class OcrEngine {
-  private worker: Promise<Worker> | null = null;
-  private languages = '';
-  private workerUrl: string | null = null;
-  // One recognition at a time: a Tesseract worker can't run two jobs at once.
+  private readonly tesseract = new TesseractEngine();
+  private readonly windows = Platform.isWin ? new WindowsOcr() : null;
+  // Once Windows OCR failed to start, Tesseract reads until the plugin is reloaded.
+  private windowsBroken = false;
+  // One recognition at a time: each engine reads one image after another.
   private queue: Promise<unknown> = Promise.resolve();
 
-  /**
-   * Recognizes the text in an image, as Tesseract lays it out in lines. `load` supplies the Language data of each
-   * language when the worker has to start with them.
-   */
-  recognize(image: Blob, codes: string[], load: (code: string) => Promise<Uint8Array>): Promise<string> {
+  /** Whether Windows OCR reads these languages here, so no Language data is needed. */
+  async usesWindows(codes: string[]): Promise<boolean> {
+    if (!this.windows || this.windowsBroken) return false;
+    try {
+      await this.windows.start(codes);
+      return true;
+    } catch (error) {
+      console.warn('Editable Screenshots: Windows OCR is not available, reading text with Tesseract', error);
+      this.windowsBroken = true;
+      return false;
+    }
+  }
+
+  /** Recognizes the text in an image, line by line. */
+  recognize(image: Blob, codes: string[], load: LoadLanguage): Promise<string> {
     const job = this.queue.then(async () => {
-      const worker = await this.workerFor(codes, load);
-      const { data } = await worker.recognize(await scaledForOcr(image));
-      return data.text;
+      if (this.windows && await this.usesWindows(codes)) {
+        const words = await this.windows.recognize(codes, await pngForOcr(image, windowsPrepare));
+        return textFromLines(words, 0);
+      }
+      return textFromLines(await this.tesseract.recognize(await pngForOcr(image, tesseractPrepare), codes, load), tesseractMinConfidence);
     });
     this.queue = job.catch(() => undefined);
     return job;
+  }
+
+  async terminate(): Promise<void> {
+    this.windows?.terminate();
+    await this.tesseract.terminate();
+  }
+}
+
+class TesseractEngine {
+  private worker: Promise<Worker> | null = null;
+  private languages = '';
+  private workerUrl: string | null = null;
+
+  async recognize(png: Uint8Array<ArrayBuffer>, codes: string[], load: LoadLanguage): Promise<OcrWord[][]> {
+    const worker = await this.workerFor(codes, load);
+    const { data } = await worker.recognize(new Blob([png], { type: 'image/png' }), {}, { text: true, blocks: true });
+    return (data.blocks ?? []).flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines.map((line) => line.words)));
   }
 
   async terminate(): Promise<void> {
@@ -46,7 +82,7 @@ export class OcrEngine {
     this.workerUrl = null;
   }
 
-  private async workerFor(codes: string[], load: (code: string) => Promise<Uint8Array>): Promise<Worker> {
+  private async workerFor(codes: string[], load: LoadLanguage): Promise<Worker> {
     const key = codes.join('+');
     if (this.worker && key === this.languages) return this.worker;
     await this.terminate();
@@ -58,27 +94,32 @@ export class OcrEngine {
       languages,
       OEM.LSTM_ONLY,
       { workerPath: this.workerUrl, workerBlobURL: false, cacheMethod: 'none', gzip: true },
-    );
+    ).then(async (worker) => {
+      // Tesseract's API reads one block of text by default. Screenshots hold many: automatic layout reads 87 % of the
+      // benchmark's phrases instead of 80 % (scripts/ocr-benchmark.mjs).
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
+      return worker;
+    });
     this.worker.catch(() => { this.worker = null; this.languages = ''; });
     return this.worker;
   }
 }
 
-// A PNG of the image, scaled up when it is small so interface text is large enough to read.
-async function scaledForOcr(image: Blob): Promise<Blob> {
+// A PNG of the image as the engine should read it, prepared exactly as the OCR benchmark does (src/ocr/prepare.ts).
+async function pngForOcr(image: Blob, options: PrepareOptions): Promise<Uint8Array<ArrayBuffer>> {
   const bitmap = await createImageBitmap(image);
   try {
-    const longest = Math.max(bitmap.width, bitmap.height);
-    const scale = longest >= targetSide ? Math.min(1, maxSide / longest) : Math.min(3, targetSide / longest);
-    const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
+    const source = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const sourceContext = source.getContext('2d');
+    if (!sourceContext) throw new Error('No 2D context for OCR');
+    sourceContext.drawImage(bitmap, 0, 0);
+    const { width, height, data } = sourceContext.getImageData(0, 0, bitmap.width, bitmap.height);
+    const prepared = toRgba(prepareForOcr({ width, height, data }, options));
+    const canvas = new OffscreenCanvas(prepared.width, prepared.height);
     const context = canvas.getContext('2d');
     if (!context) throw new Error('No 2D context for OCR');
-    context.imageSmoothingQuality = 'high';
-    // Transparent areas become white, as they look in a light theme.
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return await canvas.convertToBlob({ type: 'image/png' });
+    context.putImageData(new ImageData(prepared.data, prepared.width, prepared.height), 0, 0);
+    return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
   } finally {
     bitmap.close();
   }

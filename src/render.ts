@@ -149,6 +149,14 @@ export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: numbe
   ctx.restore();
 }
 
+/**
+ * The quality to encode a saved image at. At 1, Chromium writes WebP losslessly, so small interface text stays sharp
+ * for OCR however often the Screenshot is saved. JPEG has no lossless mode and keeps 0.92; PNG ignores quality.
+ */
+export function encodingQuality(type: string): number {
+  return type === 'image/webp' ? 1 : 0.92;
+}
+
 // The flattened image the note embeds: the crop with every visible mark drawn in.
 export async function renderShot(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
   const crop = cropOf(state, image);
@@ -159,7 +167,7 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
   if (!ctx) throw new Error(failure);
   drawShot(ctx, image, state, style, { view: crop });
   const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, 0.92);
+    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
   });
   return blob.arrayBuffer();
 }
@@ -176,7 +184,7 @@ export async function burnPixelation(image: ImageBitmap, state: Annotations, sty
   ctx.drawImage(image, 0, 0);
   for (const mark of state.marks) if (mark.type === 'pixelate') drawMark(ctx, image, mark, unit, undefined, style);
   const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, 0.92);
+    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
   });
   return blob.arrayBuffer();
 }
