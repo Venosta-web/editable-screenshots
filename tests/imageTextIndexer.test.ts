@@ -3,7 +3,7 @@ import type { App, TFile } from 'obsidian';
 import { fingerprintOf } from '../src/fingerprint';
 import { recognitionVersion } from '../src/imageText';
 import type { Rect } from '../src/marks';
-import { ImageTextIndexer } from '../src/ocr/indexer';
+import { ImageTextIndexer, areasToRead } from '../src/ocr/indexer';
 
 const recognize = vi.hoisted(() => vi.fn(async () => 'Fresh text'));
 
@@ -40,7 +40,7 @@ function signal() {
   return { wait, release };
 }
 
-function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage = 'none') {
+function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage = 'none', areasOnly = false) {
   let contents = markdown;
   let bytes = image;
   const activeScreenshot = { ...screenshot };
@@ -65,6 +65,7 @@ function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage
     mimeType: () => 'image/png',
     isSequence: async () => false,
     textAreas: async () => (areas ? [areas] : []),
+    areasOnly: () => areasOnly,
   });
   return {
     indexer,
@@ -293,6 +294,70 @@ describe('Background indexing', () => {
     } finally {
       await indexer.destroy();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('Text-area-only recognition (ADR 0018)', () => {
+  const area = { x: 0, y: 0, w: 40, h: 40 };
+
+  it('reads nothing of a Screenshot or Frame without Text areas, and leaves the rule alone when off', () => {
+    expect(areasToRead([], false)).toEqual([]);
+    expect(areasToRead([null, [area]], false)).toEqual([null, [area]]);
+    expect(areasToRead([], true)).toBeNull();
+    expect(areasToRead([null, null], true)).toBeNull();
+    expect(areasToRead([null, [area]], true)).toEqual([[], [area]]);
+  });
+
+  it('removes the section of a Screenshot without Text areas on request, without reading it', async () => {
+    const { indexer, contents } = vaultWith(section(await fingerprintOf(image), recognitionVersion), null, 'none', true);
+    try {
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 0 });
+      expect(contents()).toBe(embed);
+      expect(await indexer.notesToUpdate()).toEqual([]);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('removes Pending recognition of a Screenshot without Text areas', async () => {
+    const markdown = embed + `
+<!-- image-text-pending: ${recognitionVersion} screenshot: image.png -->
+
+`;
+    const { indexer, contents } = vaultWith(markdown, null, 'none', true);
+    try {
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+      await indexer.update([note], () => {});
+      expect(contents()).toBe(embed);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('offers nothing for an embed without Text areas and without a section', async () => {
+    const { indexer, contents } = vaultWith(embed, null, 'none', true);
+    try {
+      expect(await indexer.notesToUpdate()).toEqual([]);
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, failed: 0 });
+      expect(contents()).toBe(embed);
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('still reads a Screenshot within its Text areas', async () => {
+    const { indexer, contents } = vaultWith(embed, [area], 'none', true);
+    try {
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+      await indexer.update([note], () => {});
+      expect(contents()).toContain('> Fresh text');
+      expect(recognize).toHaveBeenCalledWith(expect.anything(), ['eng'], expect.any(Function), [area]);
+    } finally {
+      await indexer.destroy();
     }
   });
 });

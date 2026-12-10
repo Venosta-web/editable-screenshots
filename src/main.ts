@@ -131,6 +131,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       mimeType: (file) => this.mimeType(file),
       isSequence: (file) => this.isSequence(file.path),
       textAreas: (file, fingerprint) => this.screenshotTextAreas(file, fingerprint),
+      areasOnly: () => this.settings.textAreasOnly,
     });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
     this.addCommand({
@@ -471,6 +472,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       },
       pixelation: () => this.settings.pixelation,
       textAreas: () => this.settings.imageText,
+      textAreasOnly: () => this.settings.imageText && this.settings.textAreasOnly,
       onClosed: () => { this.editor = null; },
     });
     this.editor.open();

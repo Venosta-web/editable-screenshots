@@ -33,7 +33,8 @@ without recorded areas means "the whole Screenshot", so the recognition version 
 ## Considered options
 
 - **A global mode, "Whole Screenshot" or "Only drawn areas".** In the second mode every Screenshot nobody has drawn
-  on would lose its Recognized text and disappear from Search. Rejected.
+  on would lose its Recognized text and disappear from Search. Rejected as the default; later
+  offered as an opt-in mode (ADR 18).
 - **A visible Mark, such as a Highlight that also limits recognition.** It would force the user to show a frame
   just to steer OCR, and it would tie two unrelated purposes to one mark. Rejected.
 - **Keep the areas only in the Image text section.** A section sits under one embed in one note, and the plugin may

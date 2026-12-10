@@ -164,6 +164,11 @@
   color: var(--text-normal);
 }
 
+/* In the editor, above the hint line: the Screenshot has no Text area to read (ADR 0018). */
+.editable-screenshots-editor-warning {
+  font-size: var(--font-ui-small);
+}
+
 .editable-screenshots-warning-icon {
   display: flex;
   flex: none;

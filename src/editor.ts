@@ -68,6 +68,8 @@ export interface EditorHost {
   pixelation(): Pixelation;
   /** Image text recognition is on, so Text areas can be drawn and are shown (ADR 0012). */
   textAreas(): boolean;
+  /** Text-area-only recognition is on, so a Screenshot without Text areas gets no Recognized text (ADR 0018). */
+  textAreasOnly(): boolean;
   onClosed(): void;
 }
 
@@ -170,6 +172,8 @@ export class ScreenshotEditor extends Modal {
   private stage!: HTMLDivElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
+  private noTextAreaWarning!: HTMLDivElement;
+  private noTextAreaText!: HTMLSpanElement;
   private unsavedBadge!: HTMLSpanElement;
   private undoButton!: HTMLButtonElement;
   private redoButton!: HTMLButtonElement;
@@ -230,6 +234,10 @@ export class ScreenshotEditor extends Modal {
     this.stage = contentEl.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
     this.canvas = this.stage.createEl('canvas', { attr: { role: 'img', 'aria-label': t.imageLabel(this.file.name) } });
     this.createFilmstrip(contentEl);
+    this.noTextAreaWarning = contentEl.createDiv({ cls: 'editable-screenshots-warning editable-screenshots-editor-warning' });
+    setIcon(this.noTextAreaWarning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
+    this.noTextAreaText = this.noTextAreaWarning.createSpan();
+    this.noTextAreaWarning.hide();
     this.status = contentEl.createDiv({ cls: 'editable-screenshots-status', attr: { 'aria-live': 'polite' } });
     this.modalEl.addEventListener('paste', this.onPaste);
 
@@ -389,6 +397,17 @@ export class ScreenshotEditor extends Modal {
     this.redoButton.disabled = !this.future.length;
     this.saveButton.disabled = !this.state || this.saving || this.addingNoteFrames;
     this.unsavedBadge.toggle(this.isDirty());
+    this.showTextAreaWarning();
+  }
+
+  // With Text-area-only recognition, says while the Screenshot, or the current Frame, has no Text areas (ADR 0018).
+  private showTextAreaWarning(): void {
+    const missing = Boolean(this.state) && this.host.textAreasOnly() && !this.state!.textAreas.length;
+    if (missing) {
+      const text = this.frames.length > 1 ? this.t.noTextAreaInFrameWarning : this.t.noTextAreaWarning;
+      this.noTextAreaText.setText(text);
+    }
+    this.noTextAreaWarning.toggle(missing);
   }
 
   private point(event: MouseEvent): Point {

@@ -92,8 +92,12 @@ The text that OCR extracts from a Screenshot as the note displays it, including 
 _Avoid_: Screenshot metadata, transcription, OCR result
 
 **Text area**:
-A rectangle drawn on a Screenshot in the editor to limit its Recognized text to what the note displays inside it. A Screenshot may have several; one without any is read whole. Text areas belong to the Screenshot, like its marks, so every Embedding note sees the same ones. Unlike a Mark, a Text area is never shown in the note, and it can't reveal what a Pixelation hides or what lies outside the Crop.
+A rectangle drawn on a Screenshot in the editor to limit its Recognized text to what the note displays inside it. A Screenshot may have several; one without any is read whole, unless Text-area-only recognition is on. Text areas belong to the Screenshot, like its marks, so every Embedding note sees the same ones. Unlike a Mark, a Text area is never shown in the note, and it can't reveal what a Pixelation hides or what lies outside the Crop.
 _Avoid_: OCR region, selection, OCR mark
+
+**Text-area-only recognition**:
+An optional vault-wide mode in which only text inside Text areas is ever recognized. A Screenshot, or a Frame of a Screenshot sequence, without Text areas contributes no Recognized text, and a Screenshot with none at all gets no Image text section, much like a Standalone image.
+_Avoid_: Selection mode, strict mode, areas-only OCR
 
 **Embedding note**:
 A note that displays a Screenshot as an embed. Search matches on the Screenshot's Recognized text lead to this note.
