@@ -3,8 +3,9 @@ import {
   type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
-import { ScreenshotEditor, type EditedFrame, type NoteImage, type ScreenshotFrames, type Shot } from './editor';
+import { ScreenshotEditor, type EditedFrame, type NoteImage, type NoteImageGroup, type ScreenshotFrames, type Shot } from './editor';
 import { refreshImages } from './embeds';
+import { framePickerNotes, listOnce } from './noteImages';
 import {
   baseName, framesPaths, imageType, isInOriginalsFolder, isSequenceRecord, originalForMarks, originalPaths, originalPathsForFrames,
   parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName, screenshotForFrames, screenshotForOriginal,
@@ -453,11 +454,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private openEditor(file: TFile, context: EditContext): void {
-    const note = context.notePath ? this.app.vault.getFileByPath(context.notePath) : null;
     this.editor = new ScreenshotEditor(this.app, file, {
       load: (image) => this.loadScreenshot(image),
       save: (image, edited, unchanged) => this.saveScreenshot(image, edited, unchanged, context),
-      noteImages: note ? () => this.noteFrameImages(note, file) : undefined,
+      noteImages: () => this.noteFrameImages(file, context.notePath),
       noteFrame: (image) => this.noteFrame(image),
       style: () => this.style(),
       stepStyle: () => defaultStepStyleOf(this.settings),
@@ -479,7 +479,29 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.editor.open();
   }
 
-  private async noteFrameImages(note: TFile, current: TFile): Promise<NoteImage[]> {
+  // The Note images the Add Frame picker offers for `current`, by note; see framePickerNotes for which notes.
+  private async noteFrameImages(current: TFile, openedFrom?: string): Promise<NoteImageGroup[]> {
+    const { vault, workspace } = this.app;
+    const opened = openedFrom ? vault.getFileByPath(openedFrom) : null;
+    const embedding = opened ? [] : this.embeddingNotes(current);
+    const paths = framePickerNotes(opened?.path ?? null, workspace.getActiveFile()?.path ?? null, embedding);
+    const notes = paths.flatMap((path) => vault.getFileByPath(path) ?? []);
+    const groups: NoteImageGroup[] = [];
+    for (const note of notes) groups.push({ note, items: await this.noteImagesIn(note, current) });
+    return listOnce(groups, ({ file }) => file.path);
+  }
+
+  // The notes that embed `file`, not merely link to it.
+  private embeddingNotes(file: TFile): string[] {
+    const { metadataCache } = this.app;
+    return Object.entries(metadataCache.resolvedLinks)
+      .filter(([path, targets]) => path.endsWith('.md') && targets[file.path])
+      .map(([path]) => path)
+      .filter((path) => (metadataCache.getCache(path)?.embeds ?? [])
+        .some((embed) => metadataCache.getFirstLinkpathDest(getLinkpath(embed.link), path)?.path === file.path));
+  }
+
+  private async noteImagesIn(note: TFile, current: TFile): Promise<NoteImage[]> {
     const { vault, metadataCache } = this.app;
     const embeds = [...(metadataCache.getFileCache(note)?.embeds ?? [])];
     embeds.sort((a, b) => a.position.start.offset - b.position.start.offset);

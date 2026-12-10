@@ -37,7 +37,7 @@ One image in a Screenshot sequence, with its own Original, marks, Crop and Text 
 _Avoid_: Slide, page
 
 **Note image**:
-A still Screenshot embedded in the same note as the Screenshot sequence being edited, offered when adding Frames. Adding one makes a Frame from it the way a Screenshot copy is made, so its marks stay editable; the Note image itself stays in the note. A Note image that still matches the Fingerprint of an image a Frame of the sequence was made from is shown but can't be picked again; once edited, it can be picked again.
+A still Screenshot embedded in a note that also embeds the Screenshot sequence being edited, offered when adding Frames. That note is the one the editor was opened from or, failing that, the active note if it embeds the sequence, or else every Embedding note of the sequence. Adding one makes a Frame from it the way a Screenshot copy is made, so its marks stay editable; the Note image itself stays in the note. A Note image that still matches the Fingerprint of an image a Frame of the sequence was made from is shown but can't be picked again; once edited, it can be picked again.
 _Avoid_: Source image, note attachment
 
 **Crop**:
