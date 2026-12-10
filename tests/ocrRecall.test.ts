@@ -7,6 +7,7 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { createWorker, type Worker } from 'tesseract.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readingOrder } from '../src/ocr/readingOrder';
 import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba } from '../src/ocr/prepare';
 import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract';
 
@@ -27,8 +28,9 @@ describe('Tesseract recognition of the OCR fixtures', () => {
   // fixes for the plugin's own worker.
   const langPath = mkdtempSync(path.join(tmpdir(), 'ocr-recall-'));
   const workers = new Map<string, Worker>();
-  // Each fixture is read with its own languages, as in the benchmark.
-  async function workerFor(languages: string[]): Promise<Worker> {
+  // Each fixture is read with its own languages, in the plugin's order, as in the benchmark.
+  async function workerFor(fixtureLanguages: string[]): Promise<Worker> {
+    const languages = readingOrder(fixtureLanguages);
     const key = languages.join('+');
     const known = workers.get(key);
     if (known) return known;

@@ -8,6 +8,30 @@
     "words": "Änderungen übernehmen? Die gewählten Einstellungen werden für alle Geräte gespeichert. Übersicht anschließend öffnen Zurück Bestätigen"
   },
   {
+    "file": "10-cropped-dialog.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "Freigabe beenden? Andere Personen verlieren den Zugriff auf „Projektplan 2027.xlsx“. Bereits heruntergeladene Kopien bleiben erhalten. ☑ Personen per E-Mail benachrichtigen ☐ Link dauerhaft löschen Abbrechen Freigabe beenden"
+  },
+  {
+    "file": "08-windows-settings-de-dark.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "System Bluetooth und Geräte Netzwerk und Internet Personalisierung Apps Konten Zeit und Sprache Datenschutz und Sicherheit Bluetooth und Geräte Bluetooth Auffindbar als „ARBEITSPLATZ-07“ Ein Drucker und Scanner Einstellungen, Problembehandlung › Maus Tasten, Zeigergeschwindigkeit, Bildlauf › Kameras Verbundene Kameras, Standardbildeinstellungen › Automatische Wiedergabe Standardeinstellungen für Wechselmedien ›"
+  },
+  {
+    "file": "20-german-drive-properties.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "Eigenschaften von Datenträger (D:) Allgemein Tools Hardware Freigabe Sicherheit Kontingent Typ: Lokaler Datenträger Dateisystem: NTFS Belegter Speicher: 412 GB Freier Speicher: 519 GB Geschätzter Zeitaufwand: 3 Minuten Größe der Benutzeroberfläche: Mittel Zuletzt geprüft: Dienstag, 4. März Laufwerk komprimieren, um Speicherplatz zu sparen. Dateien auf diesem Laufwerk zusätzlich zu Dateieigenschaften indizieren lassen. Für Änderungen sind Administratorrechte erforderlich. Bereinigen Übernehmen Schließen"
+  },
+  {
     "file": "16-workspace-tree.png",
     "languages": [
       "eng"

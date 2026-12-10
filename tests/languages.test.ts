@@ -11,9 +11,9 @@ import { isSecondLanguage, languageForHash, languageForInterface, languagesToRea
 const require = createRequire(import.meta.url);
 
 describe('languagesToRead', () => {
-  it('reads English plus the interface language by default', () => {
-    expect(languagesToRead('auto', 'de')).toEqual(['eng', 'deu']);
-    expect(languagesToRead('auto', 'pt-BR')).toEqual(['eng', 'por']);
+  it('reads the interface language first, then English, by default', () => {
+    expect(languagesToRead('auto', 'de')).toEqual(['deu', 'eng']);
+    expect(languagesToRead('auto', 'pt-BR')).toEqual(['por', 'eng']);
   });
   it('reads English alone for English or an interface language without data', () => {
     expect(languagesToRead('auto', 'en')).toEqual(['eng']);
@@ -21,7 +21,7 @@ describe('languagesToRead', () => {
     expect(languagesToRead('none', 'de')).toEqual(['eng']);
   });
   it('reads a chosen language whatever the interface', () => {
-    expect(languagesToRead('fra', 'de')).toEqual(['eng', 'fra']);
+    expect(languagesToRead('fra', 'de')).toEqual(['fra', 'eng']);
   });
   it('accepts only known second languages', () => {
     expect(isSecondLanguage('deu')).toBe(true);

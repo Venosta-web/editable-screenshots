@@ -2,7 +2,7 @@
 // and writes cases.json beside them: each Screenshot's languages, the phrases Search should find, and every word it
 // really shows (taken from the scene's HTML), so the benchmark can count garbage words.
 //   node scripts/render-ocr-scenes.mjs [out folder, default ocr-benchmark]
-// Add --quality to render the five quality fixtures and write quality-cases.json.
+// Add --quality to render the quality fixtures and write quality-cases.json.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';

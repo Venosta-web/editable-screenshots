@@ -1,6 +1,7 @@
-// The languages OCR can read, and which ones it reads by default: English plus the language of Obsidian's
-// interface. Nothing here touches Obsidian.
+// The languages OCR can read, and which ones it reads by default: the language of Obsidian's interface, then English.
+// Nothing here touches Obsidian.
 import { languageFiles } from './languageFiles';
+import { readingOrder } from './readingOrder';
 
 export interface OcrLanguage {
   /** Tesseract's code, which also names the Language data file. */
@@ -39,10 +40,10 @@ export function languageForInterface(interfaceLanguage: string): string | null {
   return ocrLanguages.find((language) => language.interface.some((prefix) => lower.startsWith(prefix)))?.code ?? null;
 }
 
-/** The languages to read, English first. */
+/** The languages to read: the second language first, then English. */
 export function languagesToRead(second: SecondLanguage, interfaceLanguage: string): string[] {
   const other = second === 'auto' ? languageForInterface(interfaceLanguage) : second === 'none' ? null : second;
-  return other && other !== 'eng' ? ['eng', other] : ['eng'];
+  return readingOrder(other && other !== 'eng' ? ['eng', other] : ['eng']);
 }
 
 /** The language whose Language data file has this SHA-256, or null for any other file. */

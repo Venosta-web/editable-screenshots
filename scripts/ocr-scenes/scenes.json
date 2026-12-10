@@ -13,11 +13,11 @@
     "phrases": ["invoiceTotal", "Tax rate must not be negative", "roundCents", "invoice.ts"] },
   { "scene": "07-mail-list", "width": 1600, "height": 900, "scale": 1, "languages": ["eng"],
     "phrases": ["Scheduled maintenance on Saturday", "VPN gateway", "Quarterly report draft", "Parking garage closed", "payslip"] },
-  { "scene": "08-windows-settings-de-dark", "width": 1600, "height": 900, "scale": 1, "languages": ["eng", "deu"],
+  { "scene": "08-windows-settings-de-dark", "width": 1600, "height": 900, "scale": 1, "languages": ["eng", "deu"], "quality": true,
     "phrases": ["Bluetooth und Geräte", "Drucker und Scanner", "Zeigergeschwindigkeit", "Datenschutz und Sicherheit", "Automatische Wiedergabe"] },
   { "scene": "09-admin-table", "width": 1920, "height": 1080, "scale": 1, "languages": ["eng"],
     "phrases": ["lena.fischer@example.com", "Human Resources", "Locked", "Last sign-in", "User management"] },
-  { "scene": "10-cropped-dialog", "width": 420, "height": 190, "scale": 1, "languages": ["eng", "deu"],
+  { "scene": "10-cropped-dialog", "width": 420, "height": 190, "scale": 1, "languages": ["eng", "deu"], "quality": true,
     "phrases": ["Freigabe beenden", "Projektplan 2027.xlsx", "Personen per E-Mail benachrichtigen", "Abbrechen"] },
   { "scene": "11-toast-on-photo", "width": 1920, "height": 1080, "scale": 1, "languages": ["eng", "deu"],
     "phrases": ["Synchronisierung angehalten", "Speicher ist fast voll", "Rechnungen", "OneDrive"] },
@@ -32,5 +32,6 @@
   { "scene": "16-workspace-tree", "width": 1440, "height": 720, "scale": 1, "languages": ["eng"], "quality": true },
   { "scene": "17-phone-heading", "width": 328, "height": 138, "scale": 1, "languages": ["eng"], "quality": true },
   { "scene": "18-checklist", "width": 670, "height": 410, "scale": 1, "languages": ["eng"], "quality": true },
-  { "scene": "19-german-dialog", "width": 500, "height": 215, "scale": 1, "languages": ["eng", "deu"], "quality": true }
+  { "scene": "19-german-dialog", "width": 500, "height": 215, "scale": 1, "languages": ["eng", "deu"], "quality": true },
+  { "scene": "20-german-drive-properties", "width": 560, "height": 330, "scale": 1, "languages": ["eng", "deu"], "quality": true }
 ]
