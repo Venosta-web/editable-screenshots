@@ -72,8 +72,9 @@ The renderer requires Chrome or Edge.
 
 ### Baseline
 
-Tesseract.js 7.0.0 with Recognition version 5: lines that are noise left out (ADR 0016), and Screenshots scaled up so
-their text reaches an x-height of 19 pixels (ADR 0017). The last column is the size of the image Tesseract reads.
+Tesseract.js 7.0.0 with Recognition version 6: lines that are noise left out (ADR 0016), Screenshots scaled up so
+their text reaches an x-height of 19 pixels (ADR 0017), and dark-theme Screenshots turned into dark text on white
+(ADR 0018). The last column is the size of the image Tesseract reads.
 
 | Screenshot | Word recall | Accented | Junk lines | Prepared |
 | --- | ---: | ---: | ---: | ---: |
@@ -82,11 +83,13 @@ their text reaches an x-height of 19 pixels (ADR 0017). The last column is the s
 | German dark settings | 97.7% (42/43) | 2/3 | 0 | 4343×2443 |
 | German drive properties | 100.0% (59/59) | 12/12 | 0 | 1680×990 |
 | Full window with navigation tree | 100.0% (98/98) | 0/0 | 0 | 4320×2160 |
-| Dark settings | 98.8% (81/82) | 0/0 | 0 | 4343×2443 |
+| Dark settings | 97.6% (80/82) | 0/0 | 0 | 4343×2443 |
 | Phone browser crop | 100.0% (4/4) | 0/0 | 0 | 984×414 |
 | Checklist with icons | 100.0% (26/26) | 0/0 | 0 | 2010×1230 |
 | Dense full window (1920×1080) | 96.0% (215/224) | 0/0 | 0 | 5333×3000 |
-| **Total** | **97.2% (562/578)** | **23/26** | **0** | |
+| Dense dark window (1920×1080) | 100.0% (257/257) | 0/0 | 0 | 5333×3000 |
+| Light page with dark sidebar | 97.5% (115/118) | 0/0 | 0 | 3840×2160 |
+| **Total** | **97.9% (933/953)** | **23/26** | **0** | |
 
 The phrase fixtures in [cases.json](tests/fixtures/ocr/cases.json), which `tests/ocrRecall.test.ts` also reads, find
 27 of 29 phrases. Check them per Screenshot as well after a change to scaling, because Tesseract's layout analysis can
@@ -99,10 +102,11 @@ node --experimental-strip-types scripts/ocr-benchmark.mjs tests/fixtures/ocr
 ### Limits
 
 A prepared image never exceeds 6000 pixels a side or 16 megapixels (`maxSide` and `maxPixels` in
-`src/ocr/prepare.ts`). The dense full window reaches that limit. Read alone with
-`npm run benchmark:ocr -- --only dense`, it must take under 10 seconds, and the peak memory the benchmark prints at
-the end, the Tesseract worker included, must stay under 350 MB; on the development machine they are about 7.4 seconds
-and 270 MB. Try other settings with `--x-height`, `--target`, `--max-scale`, `--max-side` and `--max-pixels`.
+`src/ocr/prepare.ts`). Both dense windows reach that limit. Read alone with
+`npm run benchmark:ocr -- --only dense-full` or `--only dense-dark`, each must take under 10 seconds, and the peak
+memory the benchmark prints at the end, the Tesseract worker included, must stay under 350 MB; on the development
+machine they are about 7.4 seconds and 270 MB. Try other settings with `--x-height`, `--target`, `--max-scale`,
+`--max-side` and `--max-pixels`, and read dark-theme Screenshots as they are with `--invert no`.
 
 ## Pull requests
 

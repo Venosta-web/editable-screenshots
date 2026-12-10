@@ -8,7 +8,7 @@ import {
 import { encodedCommand, parseAnswer, windowsLanguagePrefixes, windowsOcrScript } from '../src/ocr/windowsOcr';
 
 describe('ocrScale', () => {
-  const options: PrepareOptions = { targetSide: 2400, xHeight: 18, maxScale: 4, maxSide: 6000, maxPixels: 16_000_000 };
+  const options: PrepareOptions = { targetSide: 2400, xHeight: 18, maxScale: 4, maxSide: 6000, maxPixels: 16_000_000, invertDark: true };
 
   it('scales so the text reaches the x-height, whatever the size of the image', () => {
     expect(ocrScale(1440, 720, 6, options)).toBe(3);
@@ -109,6 +109,40 @@ describe('prepareForOcr', () => {
     // 1600 pixels wide would be enlarged 1.5× by its size; text 6 pixels high needs 3×.
     const prepared = prepareForOcr(toRgba(page(Array<[number, number]>(10).fill([4, 6]), { width: 1600 })), tesseractPrepare);
     expect([prepared.width, prepared.height]).toEqual([4800, 120]);
+  });
+
+  // The shade the engine gets at the centre of a glyph and at a point of the background, given in the image's pixels.
+  const inkAndBackground = (image: Gray, options: PrepareOptions, glyphAt = [12, 15], backgroundAt = [0, 0]) => {
+    const prepared = prepareForOcr(toRgba(image), options);
+    const scale = prepared.width / image.width;
+    const at = ([x = 0, y = 0]: number[]) => prepared.data[Math.round(y * scale) * prepared.width + Math.round(x * scale)] ?? 0;
+    return { ink: at(glyphAt), background: at(backgroundAt) };
+  };
+  const glyphs = Array<[number, number]>(20).fill([4, 9]);
+
+  it('turns light text on a dark theme into dark text on white for Tesseract', () => {
+    const { ink, background } = inkAndBackground(page(glyphs, { ink: 230, background: 30 }), tesseractPrepare);
+    expect(ink).toBeLessThan(40);
+    expect(background).toBeGreaterThan(245);
+  });
+  it('turns every panel of a dark theme white, whatever its shade', () => {
+    // The right half is a lighter panel, as a dark theme's sidebar or dialog.
+    const image = page(glyphs, { ink: 230, background: 30 });
+    for (let i = 0; i < image.data.length; i++) if (i % image.width >= 96 && image.data[i] === 30) image.data[i] = 64;
+    const left = inkAndBackground(image, tesseractPrepare, [12, 15], [40, 3]);
+    const right = inkAndBackground(image, tesseractPrepare, [102, 15], [160, 3]);
+    expect([left.ink, right.ink].every((ink) => ink < 40)).toBe(true);
+    expect([left.background, right.background].every((background) => background > 245)).toBe(true);
+  });
+  it('leaves a dark theme as it is for Windows OCR, which reads it as well', () => {
+    const { ink, background } = inkAndBackground(page(glyphs, { ink: 230, background: 30 }), windowsPrepare);
+    expect(ink).toBeGreaterThan(210);
+    expect(background).toBeLessThan(40);
+  });
+  it('leaves dark text on a light page as it is', () => {
+    const { ink, background } = inkAndBackground(page(glyphs), tesseractPrepare);
+    expect(ink).toBeLessThan(40);
+    expect(background).toBeGreaterThan(240);
   });
 });
 

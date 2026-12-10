@@ -34,5 +34,7 @@
   { "scene": "18-checklist", "width": 670, "height": 410, "scale": 1, "languages": ["eng"], "quality": true },
   { "scene": "19-german-dialog", "width": 500, "height": 215, "scale": 1, "languages": ["eng", "deu"], "quality": true },
   { "scene": "20-german-drive-properties", "width": 560, "height": 330, "scale": 1, "languages": ["eng", "deu"], "quality": true },
-  { "scene": "21-dense-full-window", "width": 1920, "height": 1080, "scale": 1, "languages": ["eng"], "quality": true }
+  { "scene": "21-dense-full-window", "width": 1920, "height": 1080, "scale": 1, "languages": ["eng"], "quality": true },
+  { "scene": "22-dense-dark-window", "width": 1920, "height": 1080, "scale": 1, "languages": ["eng"], "quality": true },
+  { "scene": "23-mixed-dark-sidebar", "width": 1280, "height": 720, "scale": 1, "languages": ["eng"], "quality": true }
 ]

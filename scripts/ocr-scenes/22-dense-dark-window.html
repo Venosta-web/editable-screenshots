@@ -1,0 +1,91 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { color: #c9d1d9; background: #0d1117; font-size: 11px; }
+.title { height: 30px; padding: 8px 14px; color: #e6edf3; background: #010409; }
+.menu { height: 26px; padding: 6px 14px; background: #161b22; border-bottom: 1px solid #30363d; }
+.menu span { margin-right: 16px; }
+.toolbar { height: 34px; padding: 8px 14px; background: #161b22; border-bottom: 1px solid #30363d; }
+.toolbar span { margin-right: 10px; padding: 3px 8px; border: 1px solid #30363d; border-radius: 3px; background: #21262d; }
+.layout { position: absolute; top: 90px; bottom: 24px; left: 0; right: 0; display: grid; grid-template-columns: 260px 1fr 360px; }
+aside { padding: 10px 12px; background: #010409; border-right: 1px solid #30363d; }
+aside strong { display: block; margin-bottom: 4px; color: #8b949e; }
+ul { padding-left: 14px; list-style: none; line-height: 20px; }
+li::before { content: '▸'; margin-right: 5px; color: #6e7681; }
+main { padding: 12px 16px; }
+h1 { margin-bottom: 6px; font-size: 14px; color: #e6edf3; }
+p { color: #8b949e; }
+table { width: 100%; margin-top: 10px; border-collapse: collapse; text-align: left; }
+th, td { padding: 4px 8px; border-bottom: 1px solid #21262d; }
+th { background: #161b22; color: #8b949e; }
+tbody tr:nth-child(even) { background: #10151c; }
+.details { padding: 12px 14px; background: #161b22; border-left: 1px solid #30363d; line-height: 19px; }
+.details h2 { margin-bottom: 6px; font-size: 13px; color: #e6edf3; }
+.details dt { margin-top: 6px; color: #8b949e; }
+.status { position: absolute; bottom: 0; left: 0; right: 0; height: 24px; padding: 5px 14px; color: #e6edf3; background: #1f6feb; }
+.status span { margin-right: 24px; }
+</style>
+<div class="title">Service Desk</div>
+<div class="menu"><span>File</span><span>Edit</span><span>Selection</span><span>View</span><span>Window</span><span>Help</span></div>
+<div class="toolbar"><span>New ticket</span><span>Assign</span><span>Merge</span><span>Escalate</span><span>Close</span><span>Export</span><span>Refresh</span></div>
+<div class="layout">
+  <aside>
+    <strong>Queues</strong>
+    <ul>
+      <li>Support
+        <ul>
+          <li>Hardware
+            <ul><li>Laptops</li><li>Monitors</li><li>Printers</li><li>Phones</li></ul>
+          </li>
+          <li>Software
+            <ul><li>Licences</li><li>Updates</li><li>Installations</li></ul>
+          </li>
+          <li>Accounts
+            <ul><li>Passwords</li><li>Permissions</li><li>Mailboxes</li></ul>
+          </li>
+          <li>Network
+            <ul><li>Wireless</li><li>Remote</li><li>Firewall</li></ul>
+          </li>
+        </ul>
+      </li>
+      <li>Saved filters</li>
+      <li>Closed tickets</li>
+    </ul>
+  </aside>
+  <main>
+    <h1>Open tickets</h1>
+    <p>Every request in the queue with its priority, team and current owner.</p>
+    <table>
+      <thead><tr><th>Ticket</th><th>Subject</th><th>Priority</th><th>Team</th><th>Updated</th><th>Owner</th></tr></thead>
+      <tbody>
+        <tr><td>T4810</td><td>Docking station flickers</td><td>Low</td><td>Hardware</td><td>Monday</td><td>Andersen</td></tr>
+        <tr><td>T4811</td><td>Cannot open shared calendar</td><td>Normal</td><td>Accounts</td><td>Monday</td><td>Brandt</td></tr>
+        <tr><td>T4812</td><td>Printer jams on duplex</td><td>Normal</td><td>Hardware</td><td>Tuesday</td><td>Carlsen</td></tr>
+        <tr><td>T4813</td><td>Licence expired for drawing tool</td><td>High</td><td>Software</td><td>Tuesday</td><td>Dietrich</td></tr>
+        <tr><td>T4814</td><td>Guest wireless drops hourly</td><td>High</td><td>Network</td><td>Wednesday</td><td>Engel</td></tr>
+        <tr><td>T4815</td><td>New starter needs mailbox</td><td>Normal</td><td>Accounts</td><td>Wednesday</td><td>Fischer</td></tr>
+        <tr><td>T4816</td><td>Second monitor stays black</td><td>Low</td><td>Hardware</td><td>Thursday</td><td>Andersen</td></tr>
+        <tr><td>T4817</td><td>Remote desktop refuses login</td><td>Urgent</td><td>Network</td><td>Thursday</td><td>Engel</td></tr>
+        <tr><td>T4818</td><td>Update stuck at restart</td><td>Normal</td><td>Software</td><td>Friday</td><td>Dietrich</td></tr>
+        <tr><td>T4819</td><td>Phone shows wrong extension</td><td>Low</td><td>Hardware</td><td>Friday</td><td>Carlsen</td></tr>
+        <tr><td>T4820</td><td>Folder permissions for auditors</td><td>High</td><td>Accounts</td><td>Friday</td><td>Brandt</td></tr>
+        <tr><td>T4821</td><td>Firewall blocks supplier portal</td><td>Urgent</td><td>Network</td><td>Saturday</td><td>Engel</td></tr>
+        <tr><td>T4822</td><td>Install statistics package</td><td>Normal</td><td>Software</td><td>Saturday</td><td>Dietrich</td></tr>
+        <tr><td>T4823</td><td>Battery swells on laptop</td><td>Urgent</td><td>Hardware</td><td>Sunday</td><td>Andersen</td></tr>
+        <tr><td>T4824</td><td>Reset password for kiosk</td><td>Low</td><td>Accounts</td><td>Sunday</td><td>Fischer</td></tr>
+        <tr><td>T4825</td><td>Slow connection in warehouse</td><td>Normal</td><td>Network</td><td>Sunday</td><td>Engel</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <section class="details">
+    <h2>Remote desktop refuses login</h2>
+    <dl>
+      <dt>Ticket</dt><dd>T4817, priority urgent</dd>
+      <dt>Team</dt><dd>Network</dd>
+      <dt>Reported by</dt><dd>Reception on the ground floor</dd>
+      <dt>Description</dt><dd>The gateway rejects every account since the certificate was renewed.</dd>
+      <dt>Related tickets</dt><dd>Firewall blocks supplier portal, Slow connection in warehouse</dd>
+      <dt>Next step</dt><dd>Compare the gateway certificate with the one the clients trust.</dd>
+    </dl>
+  </section>
+</div>
+<div class="status"><span>16 tickets</span><span>1 selected</span><span>Synchronized</span></div>
