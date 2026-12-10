@@ -1,54 +1,105 @@
 name: Release
 
+# Publishes the release Obsidian downloads: the one tagged with the version in manifest.json.
+# It runs when a version bump lands on main (and creates the tag itself), when a version tag is
+# pushed by hand, or by hand from the Actions tab to retry a version whose release is missing.
+
 on:
   push:
+    branches:
+      - main
+    paths:
+      - manifest.json
     tags:
       - '*'
       # The Language data release has its own workflow (language-data.yml, ADR 0009).
       - '!language-data-*'
+  workflow_dispatch:
 
 permissions:
   contents: write
   id-token: write
   attestations: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - name: Work out the version to release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="$(jq -r .version manifest.json)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_TYPE" != tag ] && git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            # The tag exists without a release: its own tag-triggered run publishes it (or did, and failed).
+            echo "::warning::Tag $tag exists but has no release. Re-run the workflow for tag $tag."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Tag must match the version files
+        if: steps.version.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           for v in "$(jq -r .version manifest.json)" "$(jq -r .version package.json)"; do
-            if [ "$v" != "$GITHUB_REF_NAME" ]; then
-              echo "::error::Tag $GITHUB_REF_NAME does not match version $v in manifest.json/package.json. Bump with npm version first."
+            if [ "$v" != "$TAG" ]; then
+              echo "::error::Tag $TAG does not match version $v in manifest.json/package.json. Bump with npm version first."
               exit 1
             fi
           done
-          jq -e --arg v "$GITHUB_REF_NAME" 'has($v)' versions.json >/dev/null \
-            || { echo "::error::versions.json has no entry for $GITHUB_REF_NAME."; exit 1; }
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+          jq -e --arg v "$TAG" 'has($v)' versions.json >/dev/null \
+            || { echo "::error::versions.json has no entry for $TAG."; exit 1; }
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.skip != 'true'
+        with:
+          node-version: 22
+      - if: steps.version.outputs.skip != 'true'
+        run: npm ci
+      - if: steps.version.outputs.skip != 'true'
+        run: npm test
+      - if: steps.version.outputs.skip != 'true'
+        run: npm run build
       # The plugin downloads Language data from the Language data release pinned in src/ocr/languageFiles.ts. Without
       # that release, or with other files in it, OCR would fail on first use (ADR 0009).
       - name: Language data release must be published
+        if: steps.version.outputs.skip != 'true'
         run: node language-data.mjs verify "$GITHUB_REPOSITORY"
       - name: Attest build provenance
+        if: steps.version.outputs.skip != 'true'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             main.js
             manifest.json
             styles.css
+      # On main the tag doesn't exist yet: gh creates it on the commit that was built. A tag made with the
+      # workflow's own token starts no further workflow runs, so this doesn't release twice.
       - name: Publish release
+        if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag main.js manifest.json styles.css
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag main.js manifest.json styles.css
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes --target "$GITHUB_SHA" main.js manifest.json styles.css
+          fi
       - name: Check the published release
+        if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/check-release.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+        run: scripts/check-release.sh "$GITHUB_REPOSITORY" "${{ steps.version.outputs.tag }}"
