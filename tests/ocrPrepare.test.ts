@@ -117,6 +117,46 @@ describe('textFromLines', () => {
     const lines = [[{ text: 'App-Kennwort', confidence: 91 }, { text: 'benennen', confidence: 88 }], [{ text: 'Sior-Ins', confidence: 22 }]];
     expect(textFromLines(lines, 40)).toBe('App-Kennwort benennen');
   });
+
+  // Each line as Tesseract read it: words with their confidence.
+  const line = (...words: [string, number][]) => words.map(([text, confidence]) => ({ text, confidence }));
+
+  it('drops a line read from icons, whose words are all uncertain', () => {
+    const lines = [line(['Export', 96], ['options', 95]), line(['8', 76], ['U8', 48], ['03', 48]), line(['Include', 96], ['preview', 96])];
+    expect(textFromLines(lines, 40)).toBe('Export options\nInclude preview');
+  });
+
+  it('drops symbols at the start of a line and lines of symbols alone', () => {
+    const lines = [
+      line(['»', 92], ['Sample', 95], ['workspace', 96]),
+      line(['|', 55], ['Bereinigen', 76], ['||', 84], ['Übernehmen', 95]),
+      line(['[™)', 90]),
+      line(['©', 85]),
+    ];
+    expect(textFromLines(lines, 40)).toBe('Sample workspace\nBereinigen || Übernehmen');
+  });
+
+  it('keeps symbols after the first word, such as units', () => {
+    const lines = [line(['Speicher', 96], ['100', 95], ['%', 90]), line(['Total', 96], ['12', 95], ['€', 90])];
+    expect(textFromLines(lines, 40)).toBe('Speicher 100 %\nTotal 12 €');
+  });
+
+  it('drops a line of short fragments read with middling confidence', () => {
+    const lines = [line(['ms', 72], ['Mae', 70], ['Gn', 66], ['rr', 68], ['mt', 74], ['be', 71], ['soa', 69], ['vee', 70])];
+    expect(textFromLines(lines, 40)).toBe('');
+  });
+
+  it('keeps short labels, numbers and sizes read with the same confidence', () => {
+    const lines = [
+      line(['UPN', 70]),
+      line(['36.36', 70], ['TB', 70]),
+      line(['12', 70], ['GB', 70]),
+      line(['OK', 70]),
+      line(['Seite', 70], ['1', 70], ['von', 70], ['2', 70]),
+      line(['4.', 70], ['März', 70]),
+    ];
+    expect(textFromLines(lines, 40)).toBe('UPN\n36.36 TB\n12 GB\nOK\nSeite 1 von 2\n4. März');
+  });
 });
 
 describe('Windows OCR', () => {

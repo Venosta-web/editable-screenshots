@@ -68,7 +68,8 @@ PNG, JPEG and WebP images are supported. Animated images can't be edited, except
 
 A **Screenshot sequence** shows several screenshots in one place, one after another in a loop, for example each step of a setup. The note embeds it like any other image: it is an animated WebP, so it plays on GitHub, in exports and on devices without the plugin.
 
-- **Paste** a screenshot while the editor is open, or click **Add Frame** beneath the image, to add it as the next **Frame**. Each Frame has its own marks and crop.
+- Click **Add Frame** beneath the image to choose other still images embedded in the same note. Select one or more thumbnails and click **Add selected**. The images go after the current Frame in note order. Each Frame gets a copy of the image as it appears in the note, with its own editable marks and crop. The source images stay in the note.
+- Choose **From clipboard** or **paste** a screenshot directly into the editor to add it as the next Frame. When you open the editor from the file explorer, **Add Frame** reads the clipboard directly.
 - The **filmstrip** beneath the image shows every Frame. Click one to edit it. Drag a Frame, or press Alt/Option+Left or Right on it, to move it. Right-click it, or press Shift+F10, to duplicate or delete it. Delete removes the focused Frame.
 - **Each Frame shows for** sets how long every Frame stays on screen, from 0.5 to 10 seconds. The default is 2.
 - Step markers are numbered across Frames: when the first Frame has steps 1 and 2, the second starts at 3.

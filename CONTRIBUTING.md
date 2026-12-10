@@ -57,7 +57,8 @@ The synthetic Screenshots and their expected text are listed in
 [quality-cases.json](tests/fixtures/ocr/quality-cases.json). Word recall matches complete words case-insensitively,
 keeps accents, and credits each expected occurrence at most once. A junk line contains no expected word and has more
 than half of its non-whitespace characters in symbols or fragments of at most two characters. Both metrics score the
-text after the plugin's confidence filter. Total recall divides the sum of matched words by the sum of expected words.
+text after the plugin's filters for uncertain words and noise lines (ADR 0016). Total recall divides the sum of matched
+words by the sum of expected words.
 The accented count is the same word recall for the expected words with letters beyond A to Z, such as umlauts.
 
 Each Screenshot is read with its languages in the plugin's reading order. Add `--second deu` to read every
@@ -71,8 +72,8 @@ The renderer requires Chrome or Edge.
 
 ### Baseline
 
-Tesseract.js 7.0.0 with Recognition version 4: Screenshots scaled up so their text reaches an x-height of 19 pixels
-(ADR 0016). The last column is the size of the image Tesseract reads.
+Tesseract.js 7.0.0 with Recognition version 5: lines that are noise left out (ADR 0016), and Screenshots scaled up so
+their text reaches an x-height of 19 pixels (ADR 0017). The last column is the size of the image Tesseract reads.
 
 | Screenshot | Word recall | Accented | Junk lines | Prepared |
 | --- | ---: | ---: | ---: | ---: |
@@ -83,9 +84,9 @@ Tesseract.js 7.0.0 with Recognition version 4: Screenshots scaled up so their te
 | Full window with navigation tree | 100.0% (98/98) | 0/0 | 0 | 4320×2160 |
 | Dark settings | 98.8% (81/82) | 0/0 | 0 | 4343×2443 |
 | Phone browser crop | 100.0% (4/4) | 0/0 | 0 | 984×414 |
-| Checklist with icons | 100.0% (26/26) | 0/0 | 2 | 2010×1230 |
+| Checklist with icons | 100.0% (26/26) | 0/0 | 0 | 2010×1230 |
 | Dense full window (1920×1080) | 96.0% (215/224) | 0/0 | 0 | 5333×3000 |
-| **Total** | **97.2% (562/578)** | **23/26** | **2** | |
+| **Total** | **97.2% (562/578)** | **23/26** | **0** | |
 
 The phrase fixtures in [cases.json](tests/fixtures/ocr/cases.json), which `tests/ocrRecall.test.ts` also reads, find
 27 of 29 phrases. Check them per Screenshot as well after a change to scaling, because Tesseract's layout analysis can

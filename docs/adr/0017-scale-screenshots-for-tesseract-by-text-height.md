@@ -1,4 +1,4 @@
-# 16. Scale Screenshots for Tesseract by the height of their text
+# 17. Scale Screenshots for Tesseract by the height of their text
 
 Date: 2026-12-10
 
@@ -64,7 +64,7 @@ Screenshots over 4000 pixels a side, which were shrunk to 4000, now keep their s
 Windows OCR keeps its scaling by image size (ADR 0011).
 
 The estimate and the scale live in `src/ocr/prepare.ts`, which the plugin, the benchmark and the recall test share.
-The change raises the Recognition version to 4; following ADR 0010, older sections are read again only when the user
+The change raises the Recognition version to 5; following ADR 0010, older sections are read again only when the user
 runs **Index embedded images**.
 
 ## Consequences
@@ -73,6 +73,8 @@ runs **Index embedded images**.
   96.0%, total word recall from 90.1% to 97.2% and no fixture finds fewer words; read with German as the second
   language, the English fixtures find 209 of 210 words instead of 204. Screenshots up to 800 pixels, such as small
   crops and dialogs, are scaled exactly as before.
+  These measurements predate the line filter of ADR 0016. With both, word recall is the same and the benchmark
+  finds no junk lines.
 - Recognition of a large Screenshot takes longer. Read alone, the dense fixture takes about 1.5 times as long (7.4 s
   instead of 4.8 s on the development machine, starting the worker included), and the benchmark's peak memory rises
   from about 250 MB to about 270 MB.

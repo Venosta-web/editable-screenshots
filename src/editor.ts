@@ -13,7 +13,8 @@ import {
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
-import { pastedExtensions } from './files';
+import { imageType, pastedExtensions } from './files';
+import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
 import { clampInterval, defaultInterval, firstStepNumbers, maxInterval, minInterval } from './sequence';
 import { isAnimatedImage } from './webp';
@@ -56,6 +57,7 @@ const thumbnailSize = 96;
 export interface EditorHost {
   load(file: TFile): Promise<ScreenshotFrames>;
   save(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
+  noteImages?: () => Promise<TFile[]>;
   style(): MarkStyle;
   /** The Default step style. */
   stepStyle(): StepStyle;
@@ -158,6 +160,8 @@ export class ScreenshotEditor extends Modal {
   private opened = false;
   private closing = false;
   private saving = false;
+  private addingNoteFrames = false;
+  private framePicker: FramePicker | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
   private ctx: CanvasRenderingContext2D | null = null;
@@ -383,7 +387,7 @@ export class ScreenshotEditor extends Modal {
   private updateControls(): void {
     this.undoButton.disabled = !this.history.length;
     this.redoButton.disabled = !this.future.length;
-    this.saveButton.disabled = !this.state || this.saving;
+    this.saveButton.disabled = !this.state || this.saving || this.addingNoteFrames;
     this.unsavedBadge.toggle(this.isDirty());
   }
 
@@ -875,7 +879,7 @@ export class ScreenshotEditor extends Modal {
     setIcon(add.createSpan({ cls: 'editable-screenshots-icon', attr: { 'aria-hidden': 'true' } }), 'plus');
     add.createSpan({ text: t.addFrame });
     setTooltip(add, t.addFrameTip, { placement: 'top' });
-    add.addEventListener('click', () => void this.addFrameFromClipboard());
+    add.addEventListener('click', () => this.chooseFrameSource());
     this.intervalSetting = row.createEl('label', { cls: 'editable-screenshots-interval' });
     this.intervalSetting.createSpan({ text: t.intervalLabel });
     this.intervalInput = this.intervalSetting.createEl('input', {
@@ -1011,7 +1015,7 @@ export class ScreenshotEditor extends Modal {
 
   // Pasting an image anywhere in the editor adds it as the Frame after the current one.
   private onPaste = (event: ClipboardEvent): void => {
-    if (!this.state || this.saving) return;
+    if (!this.state || this.saving || this.addingNoteFrames) return;
     const target = event.target as HTMLElement | null;
     if (target?.tagName === 'INPUT') return;
     const file = [...(event.clipboardData?.files ?? [])].find((item) => pastedExtensions.has(item.type));
@@ -1020,6 +1024,44 @@ export class ScreenshotEditor extends Modal {
     event.stopPropagation();
     void this.addFrame(file);
   };
+
+  private chooseFrameSource(): void {
+    if (!this.state || this.saving || this.addingNoteFrames || this.framePicker) return;
+    if (!this.host.noteImages) {
+      void this.addFrameFromClipboard();
+      return;
+    }
+    this.framePicker = new FramePicker(this.app, this.t, this.host.noteImages, (choice) => {
+      this.framePicker = null;
+      if (choice === 'clipboard') void this.addFrameFromClipboard();
+      else if (choice?.length) void this.addNoteFrames(choice);
+    });
+    this.framePicker.open();
+  }
+
+  private async addNoteFrames(files: TFile[]): Promise<void> {
+    this.addingNoteFrames = true;
+    this.updateControls();
+    const shots: Shot[] = [];
+    let inserted = false;
+    try {
+      for (const file of files) {
+        if (!this.opened) return;
+        const bytes = await this.app.vault.readBinary(file);
+        const shot = await this.decodeFrame(bytes, imageType(file.path));
+        if (!shot) return;
+        shots.push(shot);
+      }
+      inserted = this.insertFrames(shots);
+    } catch (error) {
+      console.error('Editable Screenshots: a note image could not be read', error);
+      new Notice(this.t.openFailed);
+    } finally {
+      if (!inserted) for (const shot of shots) shot.image.close();
+      this.addingNoteFrames = false;
+      if (this.opened) this.updateControls();
+    }
+  }
 
   private async addFrameFromClipboard(): Promise<void> {
     try {
@@ -1034,31 +1076,35 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async addFrame(blob: Blob): Promise<void> {
-    const bytes = await blob.arrayBuffer();
+    const shot = await this.decodeFrame(await blob.arrayBuffer(), blob.type);
+    if (shot && !this.insertFrames([shot])) shot.image.close();
+  }
+
+  private async decodeFrame(bytes: ArrayBuffer, type: string): Promise<Shot | null> {
     if (isAnimatedImage(new Uint8Array(bytes))) {
       new Notice(this.t.animatedRefused);
-      return;
+      return null;
     }
     let image: ImageBitmap;
     try {
-      image = await createImageBitmap(new Blob([bytes], { type: blob.type }));
+      image = await createImageBitmap(new Blob([bytes], { type }));
     } catch (error) {
-      console.error('Editable Screenshots: the pasted image could not be read', error);
+      console.error('Editable Screenshots: the Frame image could not be read', error);
       new Notice(this.t.openFailed);
-      return;
+      return null;
     }
-    if (!this.opened || !this.state) {
-      image.close();
-      return;
-    }
-    const shot = this.holdShot({
-      id: null, bytes, type: blob.type, image, hasOriginal: false, state: emptyAnnotations(), burnedAreas: null,
-    });
+    return { id: null, bytes, type, image, hasOriginal: false, state: emptyAnnotations(), burnedAreas: null };
+  }
+
+  private insertFrames(shots: Shot[]): boolean {
+    if (!this.opened || !this.state || this.saving) return false;
+    const frames = shots.map((shot) => ({ shot: this.holdShot(shot), state: emptyAnnotations() }));
     const index = this.current + 1;
-    this.commit(() => this.frames.splice(index, 0, { shot, state: emptyAnnotations() }));
+    this.commit(() => this.frames.splice(index, 0, ...frames));
     this.showFrame(index);
     this.setTool(lastDrawingTool);
     this.stage.focus();
+    return true;
   }
 
   private render(): void {
@@ -1086,7 +1132,7 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async save(): Promise<void> {
-    if (!this.state || this.saving) return;
+    if (!this.state || this.saving || this.addingNoteFrames) return;
     this.saving = true;
     this.updateControls();
     this.status.setText(this.t.saving);
@@ -1142,6 +1188,7 @@ export class ScreenshotEditor extends Modal {
 
   override onClose(): void {
     this.opened = false;
+    this.framePicker?.close();
     this.unsavedPrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
     for (const shot of this.heldShots.values()) shot.image.close();
