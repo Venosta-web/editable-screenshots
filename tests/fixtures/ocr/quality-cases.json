@@ -65,5 +65,26 @@
       "eng"
     ],
     "words": "Project Browser File Edit Selection View Window Help New folder Upload Download Rename Move Delete Refresh Folders Library Drawings Sketches Elevations Sections Details Specifications Materials Finishes Fixtures Schedules Doors Windows Lighting Correspondence Minutes Requests Approvals Shared templates Recycle bin Drawing register Every sheet in the library with its revision, author group and review state. Sheet Title Revision Group Modified State A100 Site plan C Planning Monday Approved A101 Ground floor plan D Planning Monday Approved A102 First floor plan B Planning Tuesday Checking A103 Roof plan A Planning Tuesday Draft A200 North elevation B Facades Wednesday Approved A201 South elevation B Facades Wednesday Checking A202 East elevation A Facades Thursday Draft A203 West elevation A Facades Thursday Draft A300 Longitudinal section C Structure Friday Approved A301 Cross section B Structure Friday Checking A400 Stair details A Interiors Friday Draft A401 Window details A Interiors Saturday Withdrawn A402 Door schedule D Interiors Saturday Approved A403 Lighting layout B Services Sunday Checking A404 Ceiling grid A Services Sunday Draft A405 Drainage layout C Services Sunday Approved Ground floor plan Sheet A101, revision D Group Planning Scale 1:100 on landscape paper Description Room layout with corridors, stairs and the main entrance. Linked sheets Door schedule, Stair details, Lighting layout Review notes Check the clear width of the second corridor before issue. 16 sheets 1 selected Synchronized"
+  },
+  {
+    "file": "22-dense-dark-window.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Service Desk File Edit Selection View Window Help New ticket Assign Merge Escalate Close Export Refresh Queues Support Hardware Laptops Monitors Printers Phones Software Licences Updates Installations Accounts Passwords Permissions Mailboxes Network Wireless Remote Firewall Saved filters Closed tickets Open tickets Every request in the queue with its priority, team and current owner. Ticket Subject Priority Team Updated Owner T4810 Docking station flickers Low Hardware Monday Andersen T4811 Cannot open shared calendar Normal Accounts Monday Brandt T4812 Printer jams on duplex Normal Hardware Tuesday Carlsen T4813 Licence expired for drawing tool High Software Tuesday Dietrich T4814 Guest wireless drops hourly High Network Wednesday Engel T4815 New starter needs mailbox Normal Accounts Wednesday Fischer T4816 Second monitor stays black Low Hardware Thursday Andersen T4817 Remote desktop refuses login Urgent Network Thursday Engel T4818 Update stuck at restart Normal Software Friday Dietrich T4819 Phone shows wrong extension Low Hardware Friday Carlsen T4820 Folder permissions for auditors High Accounts Friday Brandt T4821 Firewall blocks supplier portal Urgent Network Saturday Engel T4822 Install statistics package Normal Software Saturday Dietrich T4823 Battery swells on laptop Urgent Hardware Sunday Andersen T4824 Reset password for kiosk Low Accounts Sunday Fischer T4825 Slow connection in warehouse Normal Network Sunday Engel Remote desktop refuses login Ticket T4817, priority urgent Team Network Reported by Reception on the ground floor Description The gateway rejects every account since the certificate was renewed. Related tickets Firewall blocks supplier portal, Slow connection in warehouse Next step Compare the gateway certificate with the one the clients trust. 16 tickets 1 selected Synchronized"
+  },
+  {
+    "file": "23-mixed-dark-sidebar.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Handbook Welcome Equipment Working remotely Travel expenses Holidays Teams Finance Purchasing Reception Workshop Archive Older policies Meeting minutes Working remotely Staff may work from home on up to three days a week when their manager agrees and their duties allow it. Before the first day Collect a laptop and headset from the service desk. Install the authenticator app on your phone. Check that you can open the shared drives over the gateway. During the day Keep your calendar current so colleagues can see when you are available. Lock the screen whenever you leave the desk. Costs A monthly allowance covers electricity and internet. Furniture is reimbursed once, with receipts, up to the amount in the travel expenses policy."
+  },
+  {
+    "file": "24-dark-light-dialog.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Inbox Drafts Sent Archive Junk Deleted items Drafts Budget review for the spring quarter Agenda for the supplier meeting Notes from the safety inspection Invitation to the summer party Reply to the facilities request Discard this draft? The message to the supplier will be deleted. Attachments you added stay in your downloads folder. Keep editing Discard"
   }
 ]

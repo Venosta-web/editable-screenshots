@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { background: #1e1e1e; color: #cccccc; font-size: 13px; }
+.side { position: absolute; left: 0; top: 0; bottom: 0; width: 240px; padding: 18px 14px; background: #181818; }
+.side div { padding: 4px 8px; }
+.side .active { background: #37373d; color: #ffffff; border-radius: 3px; }
+.main { position: absolute; left: 240px; right: 0; top: 0; bottom: 0; padding: 24px 32px; line-height: 22px; }
+.main h1 { margin-bottom: 10px; color: #ffffff; font-size: 17px; }
+.dialog { position: absolute; left: 440px; top: 230px; width: 480px; padding: 20px 22px; background: #f6f6f6; color: #1f1f1f; border-radius: 6px; }
+.dialog h2 { margin-bottom: 8px; font-size: 15px; }
+.dialog p { margin-bottom: 14px; color: #3b3b3b; line-height: 19px; }
+.buttons { text-align: right; }
+.buttons span { margin-left: 8px; padding: 5px 14px; border: 1px solid #c4c4c4; border-radius: 4px; background: #ffffff; }
+</style>
+<div class="side">
+  <div>Inbox</div><div class="active">Drafts</div><div>Sent</div><div>Archive</div><div>Junk</div><div>Deleted items</div>
+</div>
+<div class="main">
+  <h1>Drafts</h1>
+  <div>Budget review for the spring quarter</div>
+  <div>Agenda for the supplier meeting</div>
+  <div>Notes from the safety inspection</div>
+  <div>Invitation to the summer party</div>
+  <div>Reply to the facilities request</div>
+</div>
+<div class="dialog">
+  <h2>Discard this draft?</h2>
+  <p>The message to the supplier will be deleted. Attachments you added stay in your downloads folder.</p>
+  <div class="buttons"><span>Keep editing</span><span>Discard</span></div>
+</div>

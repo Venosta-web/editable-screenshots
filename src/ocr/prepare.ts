@@ -30,15 +30,21 @@ export interface PrepareOptions {
   maxSide: number;
   /** Never let the image grow past this many pixels, which bounds the memory and time recognition takes. */
   maxPixels: number;
+  /** Turn a Screenshot that is mostly light text on a dark background into dark text on white (ADR 0018). */
+  invertDark: boolean;
 }
 
 /**
  * Tesseract reads small interface text better from an image scaled up to about 2400 pixels, and from text with an
  * x-height of about 19 pixels, which a full-window Screenshot needs more enlarging to reach (ADR 0017).
  */
-export const tesseractPrepare: PrepareOptions = { targetSide: 2400, xHeight: 19, maxScale: 3, maxSide: 6000, maxPixels: 16_000_000 };
+export const tesseractPrepare: PrepareOptions = {
+  targetSide: 2400, xHeight: 19, maxScale: 3, maxSide: 6000, maxPixels: 16_000_000, invertDark: true,
+};
 /** Windows OCR reads best at twice the size; it refuses images over 10,000 pixels a side. */
-export const windowsPrepare: PrepareOptions = { targetSide: 4000, xHeight: null, maxScale: 2, maxSide: 9000, maxPixels: Infinity };
+export const windowsPrepare: PrepareOptions = {
+  targetSide: 4000, xHeight: null, maxScale: 2, maxSide: 9000, maxPixels: Infinity, invertDark: false,
+};
 
 /** Tesseract words read with less confidence (0–100) are left out of Recognized text (ADR 0010). */
 export const tesseractMinConfidence = 40;
@@ -247,9 +253,56 @@ export function measureXHeight(image: Gray): number | null {
   return heights[Math.floor((heights.length - 1) / 2)] ?? null;
 }
 
-/** The image as OCR should read it: grayscale, scaled for the engine. */
+// Dark themes. Tesseract reads dark text on a light background best, and reads an inverted dark theme worse than the
+// same Screenshot in a light theme: the panels of a dark theme come out in several light grays, with less contrast
+// than black on white (ADR 0018). So a Screenshot whose tiles are mostly dark is inverted, and each pixel is then
+// divided by the background around it, which turns every panel white and keeps the text dark.
+
+/** Tiles whose background is darker than this are dark. */
+const darkBackground = 128;
+
+/**
+ * The background around one pixel, interpolated between the backgrounds of the four tiles whose centres surround it,
+ * so it changes smoothly instead of in steps at tile borders.
+ */
+function backgroundAt(backgrounds: Uint8Array, columns: number, rows: number, x: number, y: number): number {
+  const tx = Math.min(columns - 1, Math.max(0, (x + 0.5) / tileSize - 0.5));
+  const ty = Math.min(rows - 1, Math.max(0, (y + 0.5) / tileSize - 0.5));
+  const x0 = Math.floor(tx);
+  const y0 = Math.floor(ty);
+  const x1 = Math.min(columns - 1, x0 + 1);
+  const y1 = Math.min(rows - 1, y0 + 1);
+  const fx = tx - x0;
+  const fy = ty - y0;
+  const tile = (column: number, row: number) => backgrounds[row * columns + column] ?? 0;
+  return (tile(x0, y0) * (1 - fx) + tile(x1, y0) * fx) * (1 - fy) + (tile(x0, y1) * (1 - fx) + tile(x1, y1) * fx) * fy;
+}
+
+/**
+ * Dark text on a white background: a Screenshot that is mostly a dark background, as in a dark theme, inverted and
+ * with every dark panel turned white. A light panel in it, such as a dialog, comes out as light text on dark. Any other Screenshot is returned as it is, so light Screenshots and light pages with
+ * a dark sidebar are read exactly as before.
+ */
+function darkOnLight(image: Gray): Gray {
+  const backgrounds = tileBackgrounds(image);
+  if (backgrounds.filter((background) => background < darkBackground).length * 2 <= backgrounds.length) return image;
+  const { width, height, data } = image;
+  const columns = Math.ceil(width / tileSize);
+  const rows = Math.ceil(height / tileSize);
+  const out = new Uint8ClampedArray(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      // A light panel's inverted background is dark; dividing by it would wash out its text, so it stays inverted.
+      const background = Math.max(darkBackground, 255 - backgroundAt(backgrounds, columns, rows, x, y));
+      out[y * width + x] = (255 - (data[y * width + x] ?? 0)) * 255 / background;
+    }
+  }
+  return { width, height, data: out };
+}
+
+/** The image as OCR should read it: grayscale, dark text on white where the engine needs it, scaled for the engine. */
 export function prepareForOcr(pixels: Pixels, options: PrepareOptions): Gray {
-  const gray = toGray(pixels);
+  const gray = options.invertDark ? darkOnLight(toGray(pixels)) : toGray(pixels);
   const scale = ocrScale(pixels.width, pixels.height, options.xHeight ? measureXHeight(gray) : null, options);
   const width = Math.max(1, Math.round(pixels.width * scale));
   const height = Math.max(1, Math.round(pixels.height * scale));

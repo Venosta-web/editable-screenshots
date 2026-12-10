@@ -3,6 +3,7 @@
 // With --quality, a custom folder needs quality-cases.json with each Screenshot's file, languages and words.
 //   node scripts/ocr-benchmark.mjs [folder, default ocr-benchmark] [--engine tesseract|windows] [--only <name part>]
 //        [--x-height <px>] [--target <px>] [--max-scale <n>] [--max-side <px>] [--max-pixels <n>]
+//        [--invert yes|no]
 //        [--min-confidence <0-100>] [--psm <mode>] [--save]
 //        [--second <code|none>]
 // Each Screenshot is read in the plugin's order of its languages. --second reads every Screenshot as a user with that
@@ -40,6 +41,7 @@ const { values, positionals } = parseArgs({
     'max-scale': { type: 'string' },
     'max-side': { type: 'string' },
     'max-pixels': { type: 'string' },
+    invert: { type: 'string' },
     'min-confidence': { type: 'string' },
     psm: { type: 'string' },
     quality: { type: 'boolean', default: false },
@@ -56,6 +58,7 @@ const prepare = {
   maxScale: Number(values['max-scale'] ?? preset.maxScale),
   maxSide: Number(values['max-side'] ?? preset.maxSide),
   maxPixels: Number(values['max-pixels'] ?? preset.maxPixels),
+  invertDark: values.invert === undefined ? preset.invertDark : values.invert === 'yes',
 };
 const minConfidence = Number(values['min-confidence'] ?? (windows ? 0 : tesseractMinConfidence));
 const folder = path.resolve(positionals[0] ?? (values.quality ? 'tests/fixtures/ocr' : 'ocr-benchmark'));
