@@ -94,7 +94,7 @@ describe('Index embedded images', () => {
     try {
       expect(await indexer.notesToUpdate()).toEqual([note]);
       await indexer.update([note], () => {});
-      expect(contents()).toBe(section(fingerprint, 3, 'deu+eng', 'Fresh text'));
+      expect(contents()).toBe(section(fingerprint, recognitionVersion, 'deu+eng', 'Fresh text'));
     } finally {
       await indexer.destroy();
     }

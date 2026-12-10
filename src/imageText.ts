@@ -7,8 +7,9 @@ export const calloutType = 'image-text';
  * The version of the plugin's recognition. Raise it when a change to recognition should replace text read before;
  * sections from an older version are refreshed only when the user runs indexing (ADR 0010). Version 1 is every
  * section written before versions were recorded. Version 3 reads the second language before English (ADR 0015).
+ * Version 4 leaves out lines that are noise, such as text read from icons, and symbols before a line (ADR 0016).
  */
-export const recognitionVersion = 3;
+export const recognitionVersion = 4;
 const title = 'Image text';
 
 export interface ImageText {
