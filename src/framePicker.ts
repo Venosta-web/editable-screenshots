@@ -1,14 +1,16 @@
-import { Modal, Setting, type App, type TFile } from 'obsidian';
+import { Modal, Setting, type App } from 'obsidian';
+import type { NoteImage } from './editor';
 import type { Strings } from './i18n';
 
-type FrameSource = TFile[] | 'clipboard';
+type FrameSource = NoteImage[] | 'clipboard';
 
 export class FramePicker extends Modal {
   private opened = false;
   private choice: FrameSource | null = null;
 
-  constructor(app: App, private readonly t: Strings, private readonly images: () => Promise<TFile[]>,
-    private readonly done: (choice: FrameSource | null) => void) {
+  /** `taken` holds the Fingerprints of the Note images the sequence already has Frames of (ADR 0018). */
+  constructor(app: App, private readonly t: Strings, private readonly images: () => Promise<NoteImage[]>,
+    private readonly taken: ReadonlySet<string>, private readonly done: (choice: FrameSource | null) => void) {
     super(app);
   }
 
@@ -20,8 +22,8 @@ export class FramePicker extends Modal {
     const list = contentEl.createDiv({
       cls: 'editable-screenshots-frame-picker', attr: { role: 'group', 'aria-label': t.noteImages },
     });
-    const choices: { file: TFile; checkbox: HTMLInputElement }[] = [];
-    const select = () => choices.filter(({ checkbox }) => checkbox.checked).map(({ file }) => file);
+    const choices: { image: NoteImage; checkbox: HTMLInputElement }[] = [];
+    const select = () => choices.filter(({ checkbox }) => checkbox.checked).map(({ image }) => image);
     const actions = new Setting(contentEl).addButton((button) => {
       button.setButtonText(t.fromClipboard).onClick(() => this.finish('clipboard'));
     });
@@ -30,15 +32,24 @@ export class FramePicker extends Modal {
     });
     actions.addButton((button) => {
       button.setButtonText(t.addSelectedFrames).setCta().setDisabled(true).onClick(() => this.finish(select()));
-      void this.images().then((files) => {
+      void this.images().then((images) => {
         if (!this.opened) return;
-        status.setText(files.length ? '' : t.noNoteImages);
-        for (const file of files) {
+        status.setText(images.length ? '' : t.noNoteImages);
+        for (const image of images) {
+          const { file } = image;
+          // Already a Frame: shown, so the list explains itself, but it can't be picked again.
+          const added = this.taken.has(image.fingerprint);
           const label = list.createEl('label', { attr: { title: file.path } });
           const checkbox = label.createEl('input', { type: 'checkbox' });
+          checkbox.disabled = added;
           label.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: '', loading: 'lazy' } });
-          label.createSpan({ text: file.name });
-          choices.push({ file, checkbox });
+          const name = label.createSpan({ text: file.name });
+          if (added) {
+            label.addClass('is-added');
+            name.createDiv({ cls: 'setting-item-description', text: t.alreadyFrame });
+            continue;
+          }
+          choices.push({ image, checkbox });
           checkbox.addEventListener('change', () => button.setDisabled(!select().length));
         }
       }).catch((error: unknown) => {

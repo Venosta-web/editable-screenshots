@@ -20,6 +20,8 @@ export interface FrameRecord {
   state: Annotations;
   /** Every pixelation is burned into the Frame's Original as well (Secure pixelation). */
   burned: boolean;
+  /** The Fingerprint of the Note image the Frame was made from, or null (ADR 0018). */
+  source: string | null;
 }
 
 export interface SequenceRecord {
@@ -56,16 +58,21 @@ export function readSequence(text: string, fallback: StepStyle = defaultStepStyl
   const ids = new Set<string>();
   for (const frame of Array.isArray(record.frames) ? record.frames as unknown[] : []) {
     if (!frame || typeof frame !== 'object') continue;
-    const { id, original, burned } = frame as { id?: unknown; original?: unknown; burned?: unknown };
+    const { id, original, burned, source } = frame as { id?: unknown; original?: unknown; burned?: unknown; source?: unknown };
     if (typeof id !== 'string' || !frameIdPattern.test(id) || ids.has(id)) continue;
     if (typeof original !== 'string' || originalPattern.exec(original)?.[1] !== id) continue;
     ids.add(id);
-    frames.push({ id, original, state: readAnnotations(JSON.stringify(frame), unbounded, fallback, legacyLineColour), burned: burned === true });
+    const state = readAnnotations(JSON.stringify(frame), unbounded, fallback, legacyLineColour);
+    frames.push({ id, original, state, burned: burned === true, source: isFingerprint(source) ? source : null });
   }
   if (!frames.length) return null;
-  const fingerprint = typeof record.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(record.fingerprint) ? record.fingerprint : null;
+  const fingerprint = isFingerprint(record.fingerprint) ? record.fingerprint : null;
   const interval = typeof record.interval === 'number' ? clampInterval(record.interval) : defaultInterval;
   return { interval, fingerprint, frames };
+}
+
+function isFingerprint(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 }
 
 export function serializeSequence(sequence: SequenceRecord): string {
@@ -73,10 +80,11 @@ export function serializeSequence(sequence: SequenceRecord): string {
     version: 1,
     interval: sequence.interval,
     ...(sequence.fingerprint ? { fingerprint: sequence.fingerprint } : {}),
-    frames: sequence.frames.map(({ id, original, state, burned }) => ({
+    frames: sequence.frames.map(({ id, original, state, burned, source }) => ({
       id, original, crop: state.crop, marks: state.marks,
       ...(state.textAreas.length ? { textAreas: state.textAreas.map(({ x, y, w, h }) => ({ x, y, w, h })) } : {}),
       ...(burned ? { burned: true } : {}),
+      ...(source ? { source } : {}),
     })),
   };
   return `${JSON.stringify(data, null, 2)}\n`;

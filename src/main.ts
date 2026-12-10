@@ -3,7 +3,7 @@ import {
   type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
-import { ScreenshotEditor, type EditedFrame, type ScreenshotFrames, type Shot } from './editor';
+import { ScreenshotEditor, type EditedFrame, type NoteImage, type ScreenshotFrames, type Shot } from './editor';
 import { refreshImages } from './embeds';
 import {
   baseName, framesPaths, imageType, isInOriginalsFolder, isSequenceRecord, originalForMarks, originalPaths, originalPathsForFrames,
@@ -457,6 +457,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       load: (image) => this.loadScreenshot(image),
       save: (image, edited, unchanged) => this.saveScreenshot(image, edited, unchanged, context),
       noteImages: note ? () => this.noteFrameImages(note, file) : undefined,
+      noteFrame: (image) => this.noteFrame(image),
       style: () => this.style(),
       stepStyle: () => defaultStepStyleOf(this.settings),
       setStepStyle: async ({ size, fill, ink }) => {
@@ -476,24 +477,65 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.editor.open();
   }
 
-  private async noteFrameImages(note: TFile, current: TFile): Promise<TFile[]> {
+  private async noteFrameImages(note: TFile, current: TFile): Promise<NoteImage[]> {
     const { vault, metadataCache } = this.app;
     const embeds = [...(metadataCache.getFileCache(note)?.embeds ?? [])];
     embeds.sort((a, b) => a.position.start.offset - b.position.start.offset);
     const seen = new Set([current.path]);
-    const images: TFile[] = [];
+    const images: NoteImage[] = [];
     for (const embed of embeds) {
       const file = metadataCache.getFirstLinkpathDest(getLinkpath(embed.link), note.path);
       if (!this.isScreenshot(file) || seen.has(file.path)) continue;
       seen.add(file.path);
       try {
         // A Frame must be a still image. Inspect the displayed file, including for plugin-made sequences.
-        if (!isAnimatedImage(new Uint8Array(await vault.readBinary(file)))) images.push(file);
+        const bytes = await vault.readBinary(file);
+        if (!isAnimatedImage(new Uint8Array(bytes))) images.push({ file, fingerprint: await fingerprintOf(bytes) });
       } catch (error) {
         console.warn('Editable Screenshots: an embedded image could not be read', error);
       }
     }
     return images;
+  }
+
+  // A Frame made from a Note image the way a Screenshot copy is made: from its Original, marks, Crop and Text areas, so
+  // they stay editable. Without an Original that still matches it (none, or an Outside edit), from the image as the
+  // note shows it. The Frame remembers the Note image's Fingerprint (ADR 0018). Nothing is written until the save.
+  private async noteFrame({ file, fingerprint }: NoteImage): Promise<Shot> {
+    const { vault } = this.app;
+    const original = await this.matchingOriginal(file, fingerprint);
+    const bytes = original ? await vault.adapter.readBinary(original.image) : await vault.readBinary(file);
+    const type = imageType(original ? original.image : file.path);
+    const image = await createImageBitmap(new Blob([bytes], { type }));
+    let state: Annotations = emptyAnnotations();
+    let burnedAreas: string | null = null;
+    if (original?.text) {
+      state = readAnnotations(original.text, image, defaultStepStyleOf(this.settings), this.settings.markColour);
+      if (readRecord(original.text).burned) burnedAreas = pixelationKey(state);
+    }
+    return { id: null, bytes, type, image, hasOriginal: false, state, burnedAreas, source: fingerprint };
+  }
+
+  // The Original of a still Screenshot and its marks JSON text, when they still describe the image with this
+  // Fingerprint: beside the Screenshot, or found by Fingerprint for a renamed one or a Screenshot copy not edited yet.
+  private async matchingOriginal(file: TFile, fingerprint: string): Promise<{ image: string; text: string | null } | null> {
+    const { adapter } = this.app.vault;
+    const own = originalPaths(file.path, this.settings.originalsFolder);
+    let paths: OriginalPaths | null = await adapter.exists(own.image) ? own : null;
+    if (!paths) {
+      const marks = await this.findMarksByFingerprint(fingerprint);
+      if (!marks || isSequenceRecord(marks)) return null;
+      const folder = parentPath(marks);
+      const { files } = await adapter.list(folder);
+      const image = originalForMarks(marks, files.map((path) => path.replace(/^\/+/, '')));
+      if (!image) return null;
+      paths = { folder, image, marks };
+    }
+    const text = await adapter.exists(paths.marks) ? await adapter.read(paths.marks) : null;
+    // Saved before Fingerprints existed: trusted to match, as when the editor opens the Screenshot itself.
+    const saved = text ? readRecord(text).fingerprint : null;
+    if (saved && saved !== fingerprint) return null;
+    return { image: paths.image, text };
   }
 
   // Pasting a single image saves it as an attachment and opens the editor. Everything else keeps Obsidian's paste.
@@ -629,7 +671,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       state = readAnnotations(text, image, defaultStepStyleOf(this.settings), this.settings.markColour);
       if (readRecord(text).burned) burnedAreas = pixelationKey(state);
     }
-    return { frames: [{ id: null, bytes, type, image, hasOriginal, state, burnedAreas }], interval: defaultInterval };
+    return { frames: [{ id: null, bytes, type, image, hasOriginal, state, burnedAreas, source: null }], interval: defaultInterval };
   }
 
   // The Frames of a Screenshot sequence, or null when the Screenshot is not one. A Frame whose Original is missing is
@@ -651,7 +693,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         const type = imageType(frame.original);
         const image = await createImageBitmap(new Blob([bytes], { type }));
         const state = fitToImage(frame.state, image);
-        frames.push({ id: frame.id, bytes, type, image, hasOriginal: true, state, burnedAreas: frame.burned ? pixelationKey(state) : null });
+        const burnedAreas = frame.burned ? pixelationKey(state) : null;
+        frames.push({ id: frame.id, bytes, type, image, hasOriginal: true, state, burnedAreas, source: frame.source });
       }
     } catch (error) {
       for (const frame of frames) frame.image.close();
@@ -751,7 +794,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       const offset = layout.offsets[index] ?? { x: 0, y: 0 };
       const firstStep = firstSteps[index] ?? 1;
       stills.push(new Uint8Array(await renderFrame(shot.image, state, style, { canvas: layout.canvas, offset, firstStep }, failure)));
-      records.push({ id, original, state, burned });
+      records.push({ id, original, state, burned, source: shot.source });
     }
     const rendered = muxAnimated(stills, layout.canvas, edited.interval);
 
