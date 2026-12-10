@@ -35,6 +35,8 @@ export interface Settings {
   showImageTextInReadingView: boolean;
   /** Notes in these folders get Image text sections; `/` is the whole vault. */
   indexedFolders: string[];
+  /** Text-area-only recognition (ADR 0018): synced, so every Indexing device follows the same rule. */
+  textAreasOnly: boolean;
   /** The language read besides English. */
   imageTextLanguage: SecondLanguage;
 }
@@ -58,6 +60,7 @@ export const defaultSettings: Settings = {
   imageText: false,
   showImageTextInReadingView: false,
   indexedFolders: [],
+  textAreasOnly: false,
   imageTextLanguage: 'auto',
 };
 
@@ -108,6 +111,7 @@ export function readSettings(data: unknown): Settings {
     indexedFolders: Array.isArray(stored.indexedFolders)
       ? tidyFolders(stored.indexedFolders.filter((folder): folder is string => typeof folder === 'string'))
       : [],
+    textAreasOnly: flag('textAreasOnly'),
     imageTextLanguage: isSecondLanguage(stored.imageTextLanguage) ? stored.imageTextLanguage : defaultSettings.imageTextLanguage,
   };
 }
@@ -225,7 +229,7 @@ class MoveOriginalsModal extends Modal {
   }
 }
 
-type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted' | 'imageText' | 'showImageTextInReadingView';
+type ToggleKey = 'editButton' | 'openOnPaste' | 'renamePasted' | 'imageText' | 'showImageTextInReadingView' | 'textAreasOnly';
 type ColourKey = 'stepColour' | 'stepInkColour' | `${LineTool}Colour`;
 
 function isSizeKey(key: string): key is 'stepSize' | `${LineTool}Size` {
@@ -233,7 +237,7 @@ function isSizeKey(key: string): key is 'stepSize' | `${LineTool}Size` {
 }
 
 const isToggleKey = (key: string): key is ToggleKey => key === 'editButton' || key === 'openOnPaste' || key === 'renamePasted'
-  || key === 'imageText' || key === 'showImageTextInReadingView';
+  || key === 'imageText' || key === 'showImageTextInReadingView' || key === 'textAreasOnly';
 
 // Declared rather than drawn (Obsidian 1.13+), so every row shows up in Obsidian's settings search.
 export class SettingsTab extends PluginSettingTab {
@@ -340,6 +344,8 @@ export class SettingsTab extends PluginSettingTab {
     await this.plugin.saveSettings();
     // Shows or hides the rows that depend on recognition being on.
     if (key === 'imageText') this.update();
+    // Existing sections change only through the Index preview, never all at once in the background (ADR 0018).
+    if (key === 'textAreasOnly' && this.plugin.indexingHere()) void this.plugin.indexImages();
   }
 
   // A text field and an Apply button: renaming the folder may move Originals, so it waits for a click.
@@ -436,6 +442,7 @@ export class SettingsTab extends PluginSettingTab {
         control: { type: 'toggle', key: 'showImageTextInReadingView' },
       },
       { ...this.foldersSetting(t), visible: on },
+      { name: t.settingTextAreasOnly, desc: t.settingTextAreasOnlyDesc, control: { type: 'toggle', key: 'textAreasOnly' }, visible: on },
       {
         name: t.settingImageTextLanguage,
         desc: t.settingImageTextLanguageDesc,

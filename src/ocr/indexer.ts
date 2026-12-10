@@ -28,6 +28,18 @@ export interface IndexerHost {
    * Frame read whole. No entries read the whole Screenshot (ADR 0012).
    */
   textAreas(file: TFile, fingerprint: string): Promise<(Rect[] | null)[]>;
+  /** Text-area-only recognition is on: only text inside Text areas is read (ADR 0018). */
+  areasOnly(): boolean;
+}
+
+/**
+ * The Text areas to read each Frame within, or null when nothing at all is to be read. With Text-area-only
+ * recognition (ADR 0018) a Frame without Text areas reads nothing, and a Screenshot without any is not read.
+ */
+export function areasToRead(frames: (Rect[] | null)[], areasOnly: boolean): (Rect[] | null)[] | null {
+  if (!areasOnly) return frames;
+  if (frames.every((areas) => areas === null)) return null;
+  return frames.map((areas) => areas ?? []);
 }
 
 export interface Progress {
@@ -295,9 +307,16 @@ export class ImageTextIndexer {
         continue;
       }
       const section = existing.get(path);
-      if (!section) continue;
+      if (!section && !this.host.areasOnly()) continue;
       const fingerprint = await fingerprintOf(bytes);
-      const areas = framesTextAreaKey(await this.host.textAreas(file, fingerprint));
+      const textAreas = await this.textAreas(file, fingerprint);
+      // Nothing to read: no section, and no Pending recognition either (ADR 0018).
+      if (!textAreas) {
+        current.set(path, null);
+        continue;
+      }
+      if (!section) continue;
+      const areas = framesTextAreaKey(textAreas);
       const retained = this.sectionWithoutRecognition(section, { fingerprint, areas }, languages, refreshOlder);
       if (retained) current.set(path, retained);
     }
@@ -315,6 +334,7 @@ export class ImageTextIndexer {
     const languages = codes.join('+');
     const contents = new Map<string, ImageText>();
     const observed = new Map<string, RecognitionSource>();
+    const skipped = new Set<string>();
     let failed = 0;
     let read = false;
     for (const path of embeddedScreenshots(text, resolve)) {
@@ -323,7 +343,11 @@ export class ImageTextIndexer {
       const bytes = await vault.readBinary(file);
       if (!(await this.readable(file, bytes))) continue;
       const fingerprint = await fingerprintOf(bytes);
-      const textAreas = await this.host.textAreas(file, fingerprint);
+      const textAreas = await this.textAreas(file, fingerprint);
+      if (!textAreas) {
+        skipped.add(path);
+        continue;
+      }
       const source = { fingerprint, areas: framesTextAreaKey(textAreas) };
       observed.set(path, source);
       const section = existing.get(path);
@@ -346,19 +370,22 @@ export class ImageTextIndexer {
     }
     if (!read && withImageText(text, resolve, (path) => contents.get(path) ?? null, this.movedPath) === text) return { changed: false, failed };
     // Recognition can take long enough for both the Screenshot and note to change. Check the image bytes again
-    // before comparing them with the latest section inside the write.
-    const sources = new Map<string, RecognitionSource>();
-    for (const path of observed.keys()) {
+    // before comparing them with the latest section inside the write. A Screenshot with nothing to read stays so
+    // only while it still has nothing to read.
+    const sources = new Map<string, RecognitionSource | null>();
+    for (const path of [...observed.keys(), ...skipped]) {
       const file = vault.getFileByPath(path);
       if (!file) continue;
       const fingerprint = await fingerprintOf(await vault.readBinary(file));
-      sources.set(path, { fingerprint, areas: framesTextAreaKey(await this.host.textAreas(file, fingerprint)) });
+      const textAreas = await this.textAreas(file, fingerprint);
+      sources.set(path, textAreas && { fingerprint, areas: framesTextAreaKey(textAreas) });
     }
     const changed = await this.write(note, (current) => {
       const latest = imageTextSections(current, resolve, this.movedPath);
       return withImageText(current, resolve, (path) => {
         const section = latest.get(path);
         const source = sources.get(path);
+        if (source === null) return null;
         if (!source) return section ?? null;
         const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder);
         if (retained) return retained;
@@ -367,6 +394,11 @@ export class ImageTextIndexer {
       }, this.movedPath);
     });
     return { changed, failed };
+  }
+
+  // The Text areas to read a Screenshot within, or null when it has nothing to read.
+  private async textAreas(file: TFile, fingerprint: string): Promise<(Rect[] | null)[] | null> {
+    return areasToRead(await this.host.textAreas(file, fingerprint), this.host.areasOnly());
   }
 
   // An animated image the plugin did not make is not a Screenshot, so its text is not read (ADR 0014).
