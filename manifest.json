@@ -1,7 +1,7 @@
 {
   "id": "editable-screenshots",
   "name": "Editable Screenshots",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "minAppVersion": "1.13.0",
   "description": "Mark up screenshots with step markers, highlights, arrows, pixelation and crops that stay editable after saving, and make their text searchable.",
   "author": "Venosta-web",
