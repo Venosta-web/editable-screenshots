@@ -46,6 +46,12 @@ export interface NoteImage {
   fingerprint: string;
 }
 
+/** The Note images of one note the Add Frame picker draws from; `items` may be empty. */
+export interface NoteImageGroup {
+  note: TFile;
+  items: NoteImage[];
+}
+
 /** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
 export interface ScreenshotFrames<F = Shot> {
   frames: F[];
@@ -65,7 +71,8 @@ const thumbnailSize = 96;
 export interface EditorHost {
   load(file: TFile): Promise<ScreenshotFrames>;
   save(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
-  noteImages?: () => Promise<NoteImage[]>;
+  /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
+  noteImages(): Promise<NoteImageGroup[]>;
   /** A new Frame made from a Note image, with its marks still editable where its Original allows. */
   noteFrame(image: NoteImage): Promise<Shot>;
   style(): MarkStyle;
@@ -1056,12 +1063,8 @@ export class ScreenshotEditor extends Modal {
 
   private chooseFrameSource(): void {
     if (!this.state || this.saving || this.addingNoteFrames || this.framePicker) return;
-    if (!this.host.noteImages) {
-      void this.addFrameFromClipboard();
-      return;
-    }
     const taken = new Set(this.frames.flatMap(({ shot }) => (shot.source ? [shot.source] : [])));
-    this.framePicker = new FramePicker(this.app, this.t, this.host.noteImages, taken, (choice) => {
+    this.framePicker = new FramePicker(this.app, this.t, () => this.host.noteImages(), taken, (choice) => {
       this.framePicker = null;
       if (choice === 'clipboard') void this.addFrameFromClipboard();
       else if (choice?.length) void this.addNoteFrames(choice);

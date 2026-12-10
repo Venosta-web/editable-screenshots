@@ -71,7 +71,10 @@ const en = {
   addFrameTip: 'Add Frames from the current note or clipboard. You can also paste an image directly.',
   noteImages: 'Images in this note',
   loadingNoteImages: 'Loading images from this note…',
-  noNoteImages: 'This note has no other supported still images.',
+  noNoteImages: (notes: number): string => notes === 1
+    ? 'This note has no other supported still images.'
+    : 'These notes have no other supported still images.',
+  inNoNote: 'This screenshot is in no note, so there are no note images to add. Paste an image or add one from the clipboard.',
   noteImagesFailed: 'The images in this note could not be listed.',
   fromClipboard: 'From clipboard',
   addSelectedFrames: 'Add selected',
@@ -330,7 +333,10 @@ const de: Strings = {
   addFrameTip: 'Füge Einzelbilder aus der aktuellen Notiz oder der Zwischenablage hinzu. Du kannst auch direkt ein Bild einfügen.',
   noteImages: 'Bilder in dieser Notiz',
   loadingNoteImages: 'Bilder aus dieser Notiz werden geladen…',
-  noNoteImages: 'Diese Notiz enthält keine weiteren unterstützten Standbilder.',
+  noNoteImages: (notes: number) => notes === 1
+    ? 'Diese Notiz enthält keine weiteren unterstützten Standbilder.'
+    : 'Diese Notizen enthalten keine weiteren unterstützten Standbilder.',
+  inNoNote: 'Dieser Screenshot ist in keiner Notiz, daher gibt es keine Notizbilder zum Hinzufügen. Füge ein Bild ein oder nimm eines aus der Zwischenablage.',
   noteImagesFailed: 'Die Bilder in dieser Notiz konnten nicht aufgelistet werden.',
   fromClipboard: 'Aus der Zwischenablage',
   addSelectedFrames: 'Auswahl hinzufügen',
