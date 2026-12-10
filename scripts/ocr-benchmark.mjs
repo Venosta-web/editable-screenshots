@@ -4,6 +4,7 @@
 //   node scripts/ocr-benchmark.mjs [folder, default ocr-benchmark] [--engine tesseract|windows] [--only <name part>]
 //        [--target <px>] [--max-scale <n>] [--max-side <px>] [--min-confidence <0-100>] [--psm <mode>] [--save]
 //        [--second <code|none>]
+// --psm reads with that one layout mode instead of the plugin's sparse-text and automatic readings (ADR 0017).
 // Each Screenshot is read in the plugin's order of its languages. --second reads every Screenshot as a user with that
 // second language would, so English Screenshots can be checked against a German reading order too.
 // Render the self-made Screenshots first with `node scripts/render-ocr-scenes.mjs`. Any folder works that holds
@@ -25,7 +26,7 @@ import { createWorker } from 'tesseract.js';
 import { languageFiles } from '../src/ocr/languageFiles.ts';
 import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare } from '../src/ocr/prepare.ts';
 import { readingOrder } from '../src/ocr/readingOrder.ts';
-import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract.ts';
+import { readTesseractLines, tesseractLayouts, tesseractOem } from '../src/ocr/tesseract.ts';
 import { WindowsOcr } from '../src/ocr/windowsOcr.ts';
 import { scoreQuality } from './ocr-quality-score.ts';
 
@@ -127,10 +128,9 @@ async function read(png, languages) {
       await Promise.all(languages.map(stageLanguage));
       worker = await createWorker(languages, tesseractOem, { ...options, langPath });
     }
-    await worker.setParameters(values.psm === undefined ? tesseractParameters : { tessedit_pageseg_mode: values.psm });
     workerLanguages = languages.join('+');
   }
-  return readTesseractLines(worker, png);
+  return readTesseractLines(worker, png, values.psm === undefined ? tesseractLayouts : [values.psm]);
 }
 
 const outDir = values.quality && !positionals[0]

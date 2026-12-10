@@ -208,3 +208,22 @@ export function textFromLines(lines: OcrWord[][], minConfidence: number): string
     .map((words) => words.map((word) => word.text).join(' '))
     .join('\n');
 }
+
+const letterAndDigitCount = (text: string): number => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+
+/**
+ * Of several readings of one image, the one whose Recognized text holds the most letters and digits; the earlier one
+ * when they tie (ADR 0017).
+ */
+export function fullestReading(readings: OcrWord[][][], minConfidence: number): OcrWord[][] {
+  let fullest: OcrWord[][] = [];
+  let fullestCount = -1;
+  for (const reading of readings) {
+    const count = letterAndDigitCount(textFromLines(reading, minConfidence));
+    if (count > fullestCount) {
+      fullest = reading;
+      fullestCount = count;
+    }
+  }
+  return fullest;
+}

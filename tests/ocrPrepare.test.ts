@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaPixels, ocrScale, prepareForOcr, resize, tesseractPrepare, textFromLines, toGray, windowsPrepare } from '../src/ocr/prepare';
+import { areaPixels, fullestReading, ocrScale, prepareForOcr, resize, tesseractPrepare, textFromLines, toGray, windowsPrepare } from '../src/ocr/prepare';
 import { encodedCommand, parseAnswer, windowsLanguagePrefixes, windowsOcrScript } from '../src/ocr/windowsOcr';
 
 describe('ocrScale', () => {
@@ -79,6 +79,28 @@ describe('textFromLines', () => {
       line(['4.', 70], ['März', 70]),
     ];
     expect(textFromLines(lines, 40)).toBe('UPN\n36.36 TB\n12 GB\nOK\nSeite 1 von 2\n4. März');
+  });
+});
+
+describe('fullestReading', () => {
+  const line = (...words: [string, number][]) => words.map(([text, confidence]) => ({ text, confidence }));
+
+  it('keeps the reading that finds more text, such as white text on coloured banners', () => {
+    const sparse = [line(['Your', 96], ['trial', 95], ['ends', 96])];
+    const automatic = [line(['Your', 96], ['trial', 95], ['ends', 96]), line(['Retry', 96], ['deployment', 96])];
+    expect(fullestReading([sparse, automatic], 40)).toBe(automatic);
+  });
+
+  it('counts only the text left after uncertain words and noise lines are left out', () => {
+    const sparse = [line(['Backup', 96], ['completed', 96])];
+    const automatic = [line(['Backup', 96]), line(['ms', 72], ['Mae', 70], ['Gn', 66], ['rr', 68], ['mt', 74], ['be', 71]), line(['Sior-Insert', 22])];
+    expect(fullestReading([sparse, automatic], 40)).toBe(sparse);
+  });
+
+  it('keeps the first reading when both find as much text', () => {
+    const sparse = [line(['Resource', 96]), line(['inventory', 96])];
+    const automatic = [line(['Resource', 96], ['inventory', 96])];
+    expect(fullestReading([sparse, automatic], 40)).toBe(sparse);
   });
 });
 

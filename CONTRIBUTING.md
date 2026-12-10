@@ -50,7 +50,7 @@ npm run benchmark:ocr
 ```
 
 The command runs offline. It uses the plugin's bundled Tesseract worker and WebAssembly core, with the same pixel
-preparation, scaling, layout mode, and confidence filter. It loads the pinned English and German Language data
+preparation, scaling, layout modes, and confidence filter. It loads the pinned English and German Language data
 from the installed packages and verifies it against the plugin's release hashes.
 
 The synthetic Screenshots and their expected text are listed in
@@ -72,20 +72,23 @@ The renderer requires Chrome or Edge.
 
 ### Baseline
 
-Tesseract.js 7.0.0 with Recognition version 4: lines read from icons and stray symbols before a line left out
-(ADR 0016). Version 3 had the same word recall with 3 junk lines: 2 in the checklist, read from its icons.
+Tesseract.js 7.0.0 with Recognition version 5: each Screenshot read with the sparse-text and the automatic layout,
+keeping the reading with more text (ADR 0017). Version 4 read with the automatic layout alone and found 95.8%
+(339/354), 23/26 accented words.
 
 | Screenshot | Word recall | Accented | Junk lines |
 | --- | ---: | ---: | ---: |
-| German dialog | 86.7% (13/15) | 8/10 | 0 |
+| German dialog | 93.3% (14/15) | 9/10 | 0 |
 | German cropped dialog | 88.9% (24/27) | 1/1 | 0 |
-| German dark settings | 93.0% (40/43) | 2/3 | 0 |
+| German dark settings | 100.0% (43/43) | 3/3 | 0 |
 | German drive properties | 100.0% (59/59) | 12/12 | 0 |
 | Full window with navigation tree | 95.9% (94/98) | 0/0 | 1 |
-| Dark settings | 96.3% (79/82) | 0/0 | 0 |
+| Dark settings | 100.0% (82/82) | 0/0 | 0 |
 | Phone browser crop | 100.0% (4/4) | 0/0 | 0 |
 | Checklist with icons | 100.0% (26/26) | 0/0 | 0 |
-| **Total** | **95.8% (339/354)** | **23/26** | **1** |
+| **Total** | **97.7% (346/354)** | **25/26** | **1** |
+
+To measure one layout mode alone, add `--psm <mode>`, such as `--psm 3` for automatic or `--psm 11` for sparse text.
 
 ## Pull requests
 
