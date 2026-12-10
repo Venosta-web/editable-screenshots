@@ -452,9 +452,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private openEditor(file: TFile, context: EditContext): void {
+    const note = context.notePath ? this.app.vault.getFileByPath(context.notePath) : null;
     this.editor = new ScreenshotEditor(this.app, file, {
       load: (image) => this.loadScreenshot(image),
       save: (image, edited, unchanged) => this.saveScreenshot(image, edited, unchanged, context),
+      noteImages: note ? () => this.noteFrameImages(note, file) : undefined,
       style: () => this.style(),
       stepStyle: () => defaultStepStyleOf(this.settings),
       setStepStyle: async ({ size, fill, ink }) => {
@@ -472,6 +474,26 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       onClosed: () => { this.editor = null; },
     });
     this.editor.open();
+  }
+
+  private async noteFrameImages(note: TFile, current: TFile): Promise<TFile[]> {
+    const { vault, metadataCache } = this.app;
+    const embeds = [...(metadataCache.getFileCache(note)?.embeds ?? [])];
+    embeds.sort((a, b) => a.position.start.offset - b.position.start.offset);
+    const seen = new Set([current.path]);
+    const images: TFile[] = [];
+    for (const embed of embeds) {
+      const file = metadataCache.getFirstLinkpathDest(getLinkpath(embed.link), note.path);
+      if (!this.isScreenshot(file) || seen.has(file.path)) continue;
+      seen.add(file.path);
+      try {
+        // A Frame must be a still image. Inspect the displayed file, including for plugin-made sequences.
+        if (!isAnimatedImage(new Uint8Array(await vault.readBinary(file)))) images.push(file);
+      } catch (error) {
+        console.warn('Editable Screenshots: an embedded image could not be read', error);
+      }
+    }
+    return images;
   }
 
   // Pasting a single image saves it as an attachment and opens the editor. Everything else keeps Obsidian's paste.
