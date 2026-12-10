@@ -1,0 +1,91 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css">
+<style>
+body { color: #1f2a37; background: #ffffff; font-size: 11px; }
+.title { height: 30px; padding: 8px 14px; color: #e8edf3; background: #2b3a4c; }
+.menu { height: 26px; padding: 6px 14px; background: #f3f5f8; border-bottom: 1px solid #d3dae3; }
+.menu span { margin-right: 16px; }
+.toolbar { height: 34px; padding: 8px 14px; background: #fafbfc; border-bottom: 1px solid #d3dae3; }
+.toolbar span { margin-right: 10px; padding: 3px 8px; border: 1px solid #c9d1db; border-radius: 3px; background: #fff; }
+.layout { position: absolute; top: 90px; bottom: 24px; left: 0; right: 0; display: grid; grid-template-columns: 260px 1fr 360px; }
+aside { padding: 10px 12px; background: #f0f3f7; border-right: 1px solid #d3dae3; }
+aside strong { display: block; margin-bottom: 4px; color: #4a5a6c; }
+ul { padding-left: 14px; list-style: none; line-height: 20px; }
+li::before { content: '▸'; margin-right: 5px; color: #6b7f96; }
+main { padding: 12px 16px; }
+h1 { margin-bottom: 6px; font-size: 14px; }
+p { color: #4a5a6c; }
+table { width: 100%; margin-top: 10px; border-collapse: collapse; text-align: left; }
+th, td { padding: 4px 8px; border-bottom: 1px solid #e1e6ec; }
+th { background: #eef2f6; color: #3d4b5c; }
+tbody tr:nth-child(even) { background: #f8fafc; }
+.details { padding: 12px 14px; background: #fafbfc; border-left: 1px solid #d3dae3; line-height: 19px; }
+.details h2 { margin-bottom: 6px; font-size: 13px; }
+.details dt { margin-top: 6px; color: #6b7f96; }
+.status { position: absolute; bottom: 0; left: 0; right: 0; height: 24px; padding: 5px 14px; color: #e8edf3; background: #3a4d63; }
+.status span { margin-right: 24px; }
+</style>
+<div class="title">Project Browser</div>
+<div class="menu"><span>File</span><span>Edit</span><span>Selection</span><span>View</span><span>Window</span><span>Help</span></div>
+<div class="toolbar"><span>New folder</span><span>Upload</span><span>Download</span><span>Rename</span><span>Move</span><span>Delete</span><span>Refresh</span></div>
+<div class="layout">
+  <aside>
+    <strong>Folders</strong>
+    <ul>
+      <li>Library
+        <ul>
+          <li>Drawings
+            <ul><li>Sketches</li><li>Elevations</li><li>Sections</li><li>Details</li></ul>
+          </li>
+          <li>Specifications
+            <ul><li>Materials</li><li>Finishes</li><li>Fixtures</li></ul>
+          </li>
+          <li>Schedules
+            <ul><li>Doors</li><li>Windows</li><li>Lighting</li></ul>
+          </li>
+          <li>Correspondence
+            <ul><li>Minutes</li><li>Requests</li><li>Approvals</li></ul>
+          </li>
+        </ul>
+      </li>
+      <li>Shared templates</li>
+      <li>Recycle bin</li>
+    </ul>
+  </aside>
+  <main>
+    <h1>Drawing register</h1>
+    <p>Every sheet in the library with its revision, author group and review state.</p>
+    <table>
+      <thead><tr><th>Sheet</th><th>Title</th><th>Revision</th><th>Group</th><th>Modified</th><th>State</th></tr></thead>
+      <tbody>
+        <tr><td>A100</td><td>Site plan</td><td>C</td><td>Planning</td><td>Monday</td><td>Approved</td></tr>
+        <tr><td>A101</td><td>Ground floor plan</td><td>D</td><td>Planning</td><td>Monday</td><td>Approved</td></tr>
+        <tr><td>A102</td><td>First floor plan</td><td>B</td><td>Planning</td><td>Tuesday</td><td>Checking</td></tr>
+        <tr><td>A103</td><td>Roof plan</td><td>A</td><td>Planning</td><td>Tuesday</td><td>Draft</td></tr>
+        <tr><td>A200</td><td>North elevation</td><td>B</td><td>Facades</td><td>Wednesday</td><td>Approved</td></tr>
+        <tr><td>A201</td><td>South elevation</td><td>B</td><td>Facades</td><td>Wednesday</td><td>Checking</td></tr>
+        <tr><td>A202</td><td>East elevation</td><td>A</td><td>Facades</td><td>Thursday</td><td>Draft</td></tr>
+        <tr><td>A203</td><td>West elevation</td><td>A</td><td>Facades</td><td>Thursday</td><td>Draft</td></tr>
+        <tr><td>A300</td><td>Longitudinal section</td><td>C</td><td>Structure</td><td>Friday</td><td>Approved</td></tr>
+        <tr><td>A301</td><td>Cross section</td><td>B</td><td>Structure</td><td>Friday</td><td>Checking</td></tr>
+        <tr><td>A400</td><td>Stair details</td><td>A</td><td>Interiors</td><td>Friday</td><td>Draft</td></tr>
+        <tr><td>A401</td><td>Window details</td><td>A</td><td>Interiors</td><td>Saturday</td><td>Withdrawn</td></tr>
+        <tr><td>A402</td><td>Door schedule</td><td>D</td><td>Interiors</td><td>Saturday</td><td>Approved</td></tr>
+        <tr><td>A403</td><td>Lighting layout</td><td>B</td><td>Services</td><td>Sunday</td><td>Checking</td></tr>
+        <tr><td>A404</td><td>Ceiling grid</td><td>A</td><td>Services</td><td>Sunday</td><td>Draft</td></tr>
+        <tr><td>A405</td><td>Drainage layout</td><td>C</td><td>Services</td><td>Sunday</td><td>Approved</td></tr>
+      </tbody>
+    </table>
+  </main>
+  <section class="details">
+    <h2>Ground floor plan</h2>
+    <dl>
+      <dt>Sheet</dt><dd>A101, revision D</dd>
+      <dt>Group</dt><dd>Planning</dd>
+      <dt>Scale</dt><dd>1:100 on landscape paper</dd>
+      <dt>Description</dt><dd>Room layout with corridors, stairs and the main entrance.</dd>
+      <dt>Linked sheets</dt><dd>Door schedule, Stair details, Lighting layout</dd>
+      <dt>Review notes</dt><dd>Check the clear width of the second corridor before issue.</dd>
+    </dl>
+  </section>
+</div>
+<div class="status"><span>16 sheets</span><span>1 selected</span><span>Synchronized</span></div>

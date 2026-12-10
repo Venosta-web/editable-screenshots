@@ -2,9 +2,9 @@
 //   npm run benchmark:ocr  scores the checked-in quality fixtures, using bundled Tesseract and local Language data.
 // With --quality, a custom folder needs quality-cases.json with each Screenshot's file, languages and words.
 //   node scripts/ocr-benchmark.mjs [folder, default ocr-benchmark] [--engine tesseract|windows] [--only <name part>]
-//        [--target <px>] [--max-scale <n>] [--max-side <px>] [--min-confidence <0-100>] [--psm <mode>] [--save]
+//        [--x-height <px>] [--target <px>] [--max-scale <n>] [--max-side <px>] [--max-pixels <n>]
+//        [--min-confidence <0-100>] [--psm <mode>] [--save]
 //        [--second <code|none>]
-// --psm reads with that one layout mode instead of the plugin's sparse-text and automatic readings (ADR 0017).
 // Each Screenshot is read in the plugin's order of its languages. --second reads every Screenshot as a user with that
 // second language would, so English Screenshots can be checked against a German reading order too.
 // Render the self-made Screenshots first with `node scripts/render-ocr-scenes.mjs`. Any folder works that holds
@@ -26,7 +26,7 @@ import { createWorker } from 'tesseract.js';
 import { languageFiles } from '../src/ocr/languageFiles.ts';
 import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare } from '../src/ocr/prepare.ts';
 import { readingOrder } from '../src/ocr/readingOrder.ts';
-import { readTesseractLines, tesseractLayouts, tesseractOem } from '../src/ocr/tesseract.ts';
+import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract.ts';
 import { WindowsOcr } from '../src/ocr/windowsOcr.ts';
 import { scoreQuality } from './ocr-quality-score.ts';
 
@@ -35,9 +35,11 @@ const { values, positionals } = parseArgs({
   options: {
     engine: { type: 'string', default: 'tesseract' },
     only: { type: 'string' },
+    'x-height': { type: 'string' },
     target: { type: 'string' },
     'max-scale': { type: 'string' },
     'max-side': { type: 'string' },
+    'max-pixels': { type: 'string' },
     'min-confidence': { type: 'string' },
     psm: { type: 'string' },
     quality: { type: 'boolean', default: false },
@@ -49,9 +51,11 @@ if (!['tesseract', 'windows'].includes(values.engine)) throw new Error(`Unknown 
 const windows = values.engine === 'windows';
 const preset = windows ? windowsPrepare : tesseractPrepare;
 const prepare = {
+  xHeight: values['x-height'] ? Number(values['x-height']) : preset.xHeight,
   targetSide: Number(values.target ?? preset.targetSide),
   maxScale: Number(values['max-scale'] ?? preset.maxScale),
   maxSide: Number(values['max-side'] ?? preset.maxSide),
+  maxPixels: Number(values['max-pixels'] ?? preset.maxPixels),
 };
 const minConfidence = Number(values['min-confidence'] ?? (windows ? 0 : tesseractMinConfidence));
 const folder = path.resolve(positionals[0] ?? (values.quality ? 'tests/fixtures/ocr' : 'ocr-benchmark'));
@@ -128,9 +132,10 @@ async function read(png, languages) {
       await Promise.all(languages.map(stageLanguage));
       worker = await createWorker(languages, tesseractOem, { ...options, langPath });
     }
+    await worker.setParameters(values.psm === undefined ? tesseractParameters : { tessedit_pageseg_mode: values.psm });
     workerLanguages = languages.join('+');
   }
-  return readTesseractLines(worker, png, values.psm === undefined ? tesseractLayouts : [values.psm]);
+  return readTesseractLines(worker, png);
 }
 
 const outDir = values.quality && !positionals[0]
@@ -148,9 +153,13 @@ try {
     const second = values.second ?? (entry.languages ?? []).find((code) => code !== 'eng') ?? 'none';
     const languages = readingOrder(second === 'none' ? ['eng'] : ['eng', second]);
     if (windowsOcr) await windowsOcr.start(languages);
+    const pixels = decode(await readFile(path.join(folder, entry.file)), entry.file);
     const started = performance.now();
-    const png = encode(prepareForOcr(decode(await readFile(path.join(folder, entry.file)), entry.file), prepare));
+    const prepared = prepareForOcr(pixels, prepare);
+    const png = encode(prepared);
     const text = textFromLines(await read(png, languages), minConfidence);
+    const elapsed = (performance.now() - started) / 1000;
+    seconds += elapsed;
     const label = `${entry.file} (${languages.join('+')})`.padEnd(44);
     let output = text;
     if (values.quality) {
@@ -160,13 +169,11 @@ try {
       qualityTotal.junk += result.junk;
       qualityTotal.accented.found += result.accented.found;
       qualityTotal.accented.expected += result.accented.expected;
-      console.log(`${label} ${formatQuality(result)}`);
+      console.log(`${label} ${formatQuality(result)} | ${prepared.width}×${prepared.height} ${elapsed.toFixed(1)} s`);
     } else {
-      const elapsed = (performance.now() - started) / 1000;
       const result = score(text, entry);
       phrasesTotal += entry.phrases.length;
       phrasesFound += result.found.length;
-      seconds += elapsed;
       if (result.garbage) {
         wordsTotal += result.recognized;
         garbageTotal += result.garbage.length;
@@ -186,7 +193,9 @@ try {
   await worker?.terminate();
 }
 if (values.quality) {
-  console.log(`\n${'Total'.padEnd(44)} ${formatQuality(qualityTotal)}`);
+  console.log(`\n${'Total'.padEnd(44)} ${formatQuality(qualityTotal)} | ${seconds.toFixed(1)} s`);
+  // Peak memory of the whole process, the Tesseract worker thread included.
+  console.log(`Peak memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
 } else {
   console.log(`\nRecall ${percent(phrasesFound, phrasesTotal)} % (${phrasesFound}/${phrasesTotal})   Garbage ${percent(garbageTotal, wordsTotal)} % (${garbageTotal}/${wordsTotal})   ${seconds.toFixed(1)} s`);
 }

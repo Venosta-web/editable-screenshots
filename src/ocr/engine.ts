@@ -9,7 +9,7 @@ import {
   areaPixels, prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare, type Area,
   type OcrWord, type Pixels, type PrepareOptions,
 } from './prepare';
-import { readTesseractLines, tesseractOem } from './tesseract';
+import { readTesseractLines, tesseractOem, tesseractParameters } from './tesseract';
 import { WindowsOcr } from './windowsOcr';
 import { fixedWorkerScript } from './workerFix';
 
@@ -100,12 +100,16 @@ class TesseractEngine {
     // The core defines `TesseractCore` before the worker script runs, so the worker never imports it from a CDN.
     this.workerUrl ??= URL.createObjectURL(new Blob([core, '\n', fixedWorkerScript(workerScript)], { type: 'application/javascript' }));
     this.languages = key;
-    // readTesseractLines sets the layout mode for each reading (ADR 0017).
     this.worker = createWorker(
       languages,
       tesseractOem,
       { workerPath: this.workerUrl, workerBlobURL: false, cacheMethod: 'none', gzip: true },
-    );
+    ).then(async (worker) => {
+      // Tesseract's API reads one block of text by default. Screenshots hold many: automatic layout reads 87 % of the
+      // benchmark's phrases instead of 80 % (scripts/ocr-benchmark.mjs).
+      await worker.setParameters(tesseractParameters);
+      return worker;
+    });
     this.worker.catch(() => { this.worker = null; this.languages = ''; });
     return this.worker;
   }

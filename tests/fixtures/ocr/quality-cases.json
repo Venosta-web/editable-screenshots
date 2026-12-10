@@ -58,5 +58,12 @@
       "eng"
     ],
     "words": "Export options Include preview images Preserve transparent layers Compress exported files Reduce colour depth Embed colour profiles Create separate folders Include export summary Open destination folder"
+  },
+  {
+    "file": "21-dense-full-window.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Project Browser File Edit Selection View Window Help New folder Upload Download Rename Move Delete Refresh Folders Library Drawings Sketches Elevations Sections Details Specifications Materials Finishes Fixtures Schedules Doors Windows Lighting Correspondence Minutes Requests Approvals Shared templates Recycle bin Drawing register Every sheet in the library with its revision, author group and review state. Sheet Title Revision Group Modified State A100 Site plan C Planning Monday Approved A101 Ground floor plan D Planning Monday Approved A102 First floor plan B Planning Tuesday Checking A103 Roof plan A Planning Tuesday Draft A200 North elevation B Facades Wednesday Approved A201 South elevation B Facades Wednesday Checking A202 East elevation A Facades Thursday Draft A203 West elevation A Facades Thursday Draft A300 Longitudinal section C Structure Friday Approved A301 Cross section B Structure Friday Checking A400 Stair details A Interiors Friday Draft A401 Window details A Interiors Saturday Withdrawn A402 Door schedule D Interiors Saturday Approved A403 Lighting layout B Services Sunday Checking A404 Ceiling grid A Services Sunday Draft A405 Drainage layout C Services Sunday Approved Ground floor plan Sheet A101, revision D Group Planning Scale 1:100 on landscape paper Description Room layout with corridors, stairs and the main entrance. Linked sheets Door schedule, Stair details, Lighting layout Review notes Check the clear width of the second corridor before issue. 16 sheets 1 selected Synchronized"
   }
 ]

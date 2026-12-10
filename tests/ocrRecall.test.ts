@@ -9,7 +9,7 @@ import { createWorker, type Worker } from 'tesseract.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readingOrder } from '../src/ocr/readingOrder';
 import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba } from '../src/ocr/prepare';
-import { readTesseractLines, tesseractOem } from '../src/ocr/tesseract';
+import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract';
 
 interface Case {
   file: string;
@@ -35,6 +35,7 @@ describe('Tesseract recognition of the OCR fixtures', () => {
     const known = workers.get(key);
     if (known) return known;
     const worker = await createWorker(languages, tesseractOem, { langPath, cacheMethod: 'none', gzip: true });
+    await worker.setParameters(tesseractParameters);
     workers.set(key, worker);
     return worker;
   }

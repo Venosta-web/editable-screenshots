@@ -50,7 +50,7 @@ npm run benchmark:ocr
 ```
 
 The command runs offline. It uses the plugin's bundled Tesseract worker and WebAssembly core, with the same pixel
-preparation, scaling, layout modes, and confidence filter. It loads the pinned English and German Language data
+preparation, scaling, layout mode, and confidence filter. It loads the pinned English and German Language data
 from the installed packages and verifies it against the plugin's release hashes.
 
 The synthetic Screenshots and their expected text are listed in
@@ -72,23 +72,37 @@ The renderer requires Chrome or Edge.
 
 ### Baseline
 
-Tesseract.js 7.0.0 with Recognition version 5: each Screenshot read with the sparse-text and the automatic layout,
-keeping the reading with more text (ADR 0017). Version 4 read with the automatic layout alone and found 95.8%
-(339/354), 23/26 accented words.
+Tesseract.js 7.0.0 with Recognition version 5: lines that are noise left out (ADR 0016), and Screenshots scaled up so
+their text reaches an x-height of 19 pixels (ADR 0017). The last column is the size of the image Tesseract reads.
 
-| Screenshot | Word recall | Accented | Junk lines |
-| --- | ---: | ---: | ---: |
-| German dialog | 93.3% (14/15) | 9/10 | 0 |
-| German cropped dialog | 88.9% (24/27) | 1/1 | 0 |
-| German dark settings | 100.0% (43/43) | 3/3 | 0 |
-| German drive properties | 100.0% (59/59) | 12/12 | 0 |
-| Full window with navigation tree | 95.9% (94/98) | 0/0 | 1 |
-| Dark settings | 100.0% (82/82) | 0/0 | 0 |
-| Phone browser crop | 100.0% (4/4) | 0/0 | 0 |
-| Checklist with icons | 100.0% (26/26) | 0/0 | 0 |
-| **Total** | **97.7% (346/354)** | **25/26** | **1** |
+| Screenshot | Word recall | Accented | Junk lines | Prepared |
+| --- | ---: | ---: | ---: | ---: |
+| German dialog | 86.7% (13/15) | 8/10 | 0 | 1500×645 |
+| German cropped dialog | 88.9% (24/27) | 1/1 | 0 | 1260×570 |
+| German dark settings | 97.7% (42/43) | 2/3 | 0 | 4343×2443 |
+| German drive properties | 100.0% (59/59) | 12/12 | 0 | 1680×990 |
+| Full window with navigation tree | 100.0% (98/98) | 0/0 | 0 | 4320×2160 |
+| Dark settings | 98.8% (81/82) | 0/0 | 0 | 4343×2443 |
+| Phone browser crop | 100.0% (4/4) | 0/0 | 0 | 984×414 |
+| Checklist with icons | 100.0% (26/26) | 0/0 | 0 | 2010×1230 |
+| Dense full window (1920×1080) | 96.0% (215/224) | 0/0 | 0 | 5333×3000 |
+| **Total** | **97.2% (562/578)** | **23/26** | **0** | |
 
-To measure one layout mode alone, add `--psm <mode>`, such as `--psm 3` for automatic or `--psm 11` for sparse text.
+The phrase fixtures in [cases.json](tests/fixtures/ocr/cases.json), which `tests/ocrRecall.test.ts` also reads, find
+27 of 29 phrases. Check them per Screenshot as well after a change to scaling, because Tesseract's layout analysis can
+drop a whole row of buttons at one scale and read it at the next:
+
+```sh
+node --experimental-strip-types scripts/ocr-benchmark.mjs tests/fixtures/ocr
+```
+
+### Limits
+
+A prepared image never exceeds 6000 pixels a side or 16 megapixels (`maxSide` and `maxPixels` in
+`src/ocr/prepare.ts`). The dense full window reaches that limit. Read alone with
+`npm run benchmark:ocr -- --only dense`, it must take under 10 seconds, and the peak memory the benchmark prints at
+the end, the Tesseract worker included, must stay under 350 MB; on the development machine they are about 7.4 seconds
+and 270 MB. Try other settings with `--x-height`, `--target`, `--max-scale`, `--max-side` and `--max-pixels`.
 
 ## Pull requests
 
