@@ -57,7 +57,8 @@ The synthetic Screenshots and their expected text are listed in
 [quality-cases.json](tests/fixtures/ocr/quality-cases.json). Word recall matches complete words case-insensitively,
 keeps accents, and credits each expected occurrence at most once. A junk line contains no expected word and has more
 than half of its non-whitespace characters in symbols or fragments of at most two characters. Both metrics score the
-text after the plugin's confidence filter. Total recall divides the sum of matched words by the sum of expected words.
+text after the plugin's filters for uncertain words and noise lines (ADR 0016). Total recall divides the sum of matched
+words by the sum of expected words.
 The accented count is the same word recall for the expected words with letters beyond A to Z, such as umlauts.
 
 Each Screenshot is read with its languages in the plugin's reading order. Add `--second deu` to read every
@@ -71,7 +72,8 @@ The renderer requires Chrome or Edge.
 
 ### Baseline
 
-Tesseract.js 7.0.0 with Recognition version 3: the second language read before English (ADR 0015).
+Tesseract.js 7.0.0 with Recognition version 4: lines read from icons and stray symbols before a line left out
+(ADR 0016). Version 3 had the same word recall with 3 junk lines: 2 in the checklist, read from its icons.
 
 | Screenshot | Word recall | Accented | Junk lines |
 | --- | ---: | ---: | ---: |
@@ -82,8 +84,8 @@ Tesseract.js 7.0.0 with Recognition version 3: the second language read before E
 | Full window with navigation tree | 95.9% (94/98) | 0/0 | 1 |
 | Dark settings | 96.3% (79/82) | 0/0 | 0 |
 | Phone browser crop | 100.0% (4/4) | 0/0 | 0 |
-| Checklist with icons | 100.0% (26/26) | 0/0 | 2 |
-| **Total** | **95.8% (339/354)** | **23/26** | **3** |
+| Checklist with icons | 100.0% (26/26) | 0/0 | 0 |
+| **Total** | **95.8% (339/354)** | **23/26** | **1** |
 
 ## Pull requests
 

@@ -158,10 +158,53 @@ export interface OcrWord {
   confidence: number;
 }
 
-/** Recognized text from lines of words, leaving out words read with less than `minConfidence`. */
+/**
+ * The least average confidence a line's words need to stay in Recognized text (ADR 0016). OCR reads lines below it
+ * from icons, checkboxes and blurry areas; on the benchmark, lines of real words average 80 or more.
+ */
+const minLineConfidence = 65;
+
+/**
+ * The least average confidence a line of three words or more needs when most of its letters and digits stand in
+ * fragments of one or two (ADR 0016): blurry areas and avatars read as runs such as `ms Mae Gn rr mt be soa vee`.
+ * Shorter lines, such as `12 GB` or `OK`, are labels.
+ */
+const minFragmentLineConfidence = 75;
+
+const average = (words: OcrWord[]): number => words.reduce((sum, word) => sum + word.confidence, 0) / words.length;
+
+const lettersAndDigits = (word: OcrWord): number => word.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+
+function mostlyFragments(words: OcrWord[]): boolean {
+  const counts = words.map(lettersAndDigits);
+  const inFragments = counts.filter((count) => count <= 2).reduce((sum, count) => sum + count, 0);
+  return words.length >= 3 && inFragments > counts.reduce((sum, count) => sum + count, 0) / 2;
+}
+
+function isNoise(words: OcrWord[]): boolean {
+  const confidence = average(words);
+  return confidence < minLineConfidence || (confidence < minFragmentLineConfidence && mostlyFragments(words));
+}
+
+// The words a line keeps: those read with at least `minConfidence`, from the first with a letter or digit on. OCR reads
+// tree arrows and checkboxes before a label as symbols such as » or |. Symbols after it stay, such as % or €.
+function keptWords(line: OcrWord[], minConfidence: number): OcrWord[] {
+  const words = line
+    .map((word) => ({ text: word.text.trim(), confidence: word.confidence }))
+    .filter((word) => word.text && word.confidence >= minConfidence);
+  const first = words.findIndex((word) => lettersAndDigits(word) > 0);
+  return first < 0 ? [] : words.slice(first);
+}
+
+/**
+ * Recognized text from lines of words, leaving out words read with less than `minConfidence` and lines that are noise
+ * (ADR 0016). A line's confidence is the average of the words kept, not Tesseract's own figure for the line, which
+ * counts the words already left out too.
+ */
 export function textFromLines(lines: OcrWord[][], minConfidence: number): string {
   return lines
-    .map((words) => words.filter((word) => word.confidence >= minConfidence).map((word) => word.text.trim()).filter(Boolean).join(' '))
-    .filter(Boolean)
+    .map((line) => keptWords(line, minConfidence))
+    .filter((words) => words.length && !isNoise(words))
+    .map((words) => words.map((word) => word.text).join(' '))
     .join('\n');
 }
