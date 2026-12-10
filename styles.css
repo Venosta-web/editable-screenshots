@@ -348,9 +348,18 @@
   overflow-wrap: anywhere;
 }
 
-.editable-screenshots-frame-picker label:hover,
+.editable-screenshots-frame-picker label:not(.is-added):hover,
 .editable-screenshots-frame-picker label:has(input:checked) {
   background-color: var(--background-modifier-hover);
+}
+
+.editable-screenshots-frame-picker label.is-added {
+  cursor: default;
+  color: var(--text-muted);
+}
+
+.editable-screenshots-frame-picker label.is-added img {
+  opacity: 0.5;
 }
 
 .editable-screenshots-frame-picker label:has(input:focus-visible) {

@@ -13,7 +13,7 @@ import {
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
-import { imageType, pastedExtensions } from './files';
+import { pastedExtensions } from './files';
 import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
 import { clampInterval, defaultInterval, firstStepNumbers, maxInterval, minInterval } from './sequence';
@@ -36,6 +36,14 @@ export interface Shot {
   state: Annotations;
   /** The pixelation already burned into the Original, as `pixelationKey` gives it, or null. */
   burnedAreas: string | null;
+  /** The Fingerprint of the Note image the Frame was made from, or null (ADR 0018). */
+  source: string | null;
+}
+
+/** A still Screenshot embedded in the note, with the Fingerprint of the image the note shows. */
+export interface NoteImage {
+  file: TFile;
+  fingerprint: string;
 }
 
 /** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
@@ -57,7 +65,9 @@ const thumbnailSize = 96;
 export interface EditorHost {
   load(file: TFile): Promise<ScreenshotFrames>;
   save(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
-  noteImages?: () => Promise<TFile[]>;
+  noteImages?: () => Promise<NoteImage[]>;
+  /** A new Frame made from a Note image, with its marks still editable where its Original allows. */
+  noteFrame(image: NoteImage): Promise<Shot>;
   style(): MarkStyle;
   /** The Default step style. */
   stepStyle(): StepStyle;
@@ -1050,7 +1060,8 @@ export class ScreenshotEditor extends Modal {
       void this.addFrameFromClipboard();
       return;
     }
-    this.framePicker = new FramePicker(this.app, this.t, this.host.noteImages, (choice) => {
+    const taken = new Set(this.frames.flatMap(({ shot }) => (shot.source ? [shot.source] : [])));
+    this.framePicker = new FramePicker(this.app, this.t, this.host.noteImages, taken, (choice) => {
       this.framePicker = null;
       if (choice === 'clipboard') void this.addFrameFromClipboard();
       else if (choice?.length) void this.addNoteFrames(choice);
@@ -1058,18 +1069,19 @@ export class ScreenshotEditor extends Modal {
     this.framePicker.open();
   }
 
-  private async addNoteFrames(files: TFile[]): Promise<void> {
+  private async addNoteFrames(images: NoteImage[]): Promise<void> {
     this.addingNoteFrames = true;
     this.updateControls();
     const shots: Shot[] = [];
     let inserted = false;
     try {
-      for (const file of files) {
+      // Identical images picked together make one Frame, as an image already in the sequence makes none.
+      const seen = new Set<string>();
+      for (const image of images) {
         if (!this.opened) return;
-        const bytes = await this.app.vault.readBinary(file);
-        const shot = await this.decodeFrame(bytes, imageType(file.path));
-        if (!shot) return;
-        shots.push(shot);
+        if (seen.has(image.fingerprint)) continue;
+        seen.add(image.fingerprint);
+        shots.push(await this.host.noteFrame(image));
       }
       inserted = this.insertFrames(shots);
     } catch (error) {
@@ -1112,12 +1124,12 @@ export class ScreenshotEditor extends Modal {
       new Notice(this.t.openFailed);
       return null;
     }
-    return { id: null, bytes, type, image, hasOriginal: false, state: emptyAnnotations(), burnedAreas: null };
+    return { id: null, bytes, type, image, hasOriginal: false, state: emptyAnnotations(), burnedAreas: null, source: null };
   }
 
   private insertFrames(shots: Shot[]): boolean {
     if (!this.opened || !this.state || this.saving) return false;
-    const frames = shots.map((shot) => ({ shot: this.holdShot(shot), state: emptyAnnotations() }));
+    const frames = shots.map((shot) => ({ shot: this.holdShot(shot), state: shot.state }));
     const index = this.current + 1;
     this.commit(() => this.frames.splice(index, 0, ...frames));
     this.showFrame(index);

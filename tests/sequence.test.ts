@@ -22,8 +22,9 @@ function sequence(): SequenceRecord {
           version: 1, crop: { x: 10, y: 20, w: 300, h: 200 }, marks: [step(50, 60)], textAreas: [{ type: 'text', x: 20, y: 30, w: 100, h: 40 }],
         },
         burned: true,
+        source: 'b'.repeat(64),
       },
-      { id: 'p2a7c0d4', original: 'p2a7c0d4.jpg', state: emptyAnnotations(), burned: false },
+      { id: 'p2a7c0d4', original: 'p2a7c0d4.jpg', state: emptyAnnotations(), burned: false, source: null },
     ],
   };
 }
@@ -38,6 +39,11 @@ describe('readSequence', () => {
     expect(data.version).toBe(1);
     expect('fingerprint' in data).toBe(false);
     expect((data.frames as Record<string, unknown>[])[1]).toEqual({ id: 'p2a7c0d4', original: 'p2a7c0d4.jpg', crop: null, marks: [] });
+  });
+
+  it('reads a Frame without a Note image, or with a malformed one, as having none', () => {
+    const text = JSON.stringify({ frames: [{ id: 'aaaa', original: 'aaaa.png' }, { id: 'bbbb', original: 'bbbb.png', source: 'not hex' }] });
+    expect(readSequence(text)?.frames.map((frame) => frame.source)).toEqual([null, null]);
   });
 
   it('drops Frames it does not understand and keeps the rest', () => {

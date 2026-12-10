@@ -36,6 +36,10 @@ _Avoid_: GIF, slideshow, animation, walkthrough
 One image in a Screenshot sequence, with its own Original, marks, Crop and Text areas. A Frame belongs to exactly one Screenshot sequence and is never a Screenshot of its own.
 _Avoid_: Slide, page
 
+**Note image**:
+A still Screenshot embedded in the same note as the Screenshot sequence being edited, offered when adding Frames. Adding one makes a Frame from it the way a Screenshot copy is made, so its marks stay editable; the Note image itself stays in the note. A Note image that still matches the Fingerprint of an image a Frame of the sequence was made from is shown but can't be picked again; once edited, it can be picked again.
+_Avoid_: Source image, note attachment
+
 **Crop**:
 The visible bounds of a Screenshot. Marks outside the bounds are kept and become visible again when the crop is widened.
 
