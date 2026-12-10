@@ -17,26 +17,39 @@ export interface Gray {
 }
 
 export interface PrepareOptions {
-  /** Scale up so the longest side reaches this, at most `maxScale` times. */
+  /** Scale up so the longest side reaches this. */
   targetSide: number;
+  /**
+   * Scale up further where needed so the x-height of the text (`measureXHeight`) reaches this; larger text keeps its size.
+   * Null scales by the size of the image alone.
+   */
+  xHeight: number | null;
+  /** Never scale up more than this many times. */
   maxScale: number;
   /** Never let the longest side grow past this; larger images are scaled down to it. */
   maxSide: number;
+  /** Never let the image grow past this many pixels, which bounds the memory and time recognition takes. */
+  maxPixels: number;
 }
 
-/** Tesseract reads small interface text better from an image scaled up to about 2400 pixels. */
-export const tesseractPrepare: PrepareOptions = { targetSide: 2400, maxScale: 3, maxSide: 4000 };
+/**
+ * Tesseract reads small interface text better from an image scaled up to about 2400 pixels, and from text with an
+ * x-height of about 19 pixels, which a full-window Screenshot needs more enlarging to reach (ADR 0016).
+ */
+export const tesseractPrepare: PrepareOptions = { targetSide: 2400, xHeight: 19, maxScale: 3, maxSide: 6000, maxPixels: 16_000_000 };
 /** Windows OCR reads best at twice the size; it refuses images over 10,000 pixels a side. */
-export const windowsPrepare: PrepareOptions = { targetSide: 4000, maxScale: 2, maxSide: 9000 };
+export const windowsPrepare: PrepareOptions = { targetSide: 4000, xHeight: null, maxScale: 2, maxSide: 9000, maxPixels: Infinity };
 
 /** Tesseract words read with less confidence (0–100) are left out of Recognized text (ADR 0010). */
 export const tesseractMinConfidence = 40;
 
-/** The scale to read an image of this size at. */
-export function ocrScale(width: number, height: number, options: PrepareOptions): number {
+/** The scale to read an image of this size at, whose text has an x-height of `measuredXHeight` (null without text). */
+export function ocrScale(width: number, height: number, measuredXHeight: number | null, options: PrepareOptions): number {
   const longest = Math.max(width, height);
-  if (longest >= options.targetSide) return Math.min(1, options.maxSide / longest);
-  return Math.min(options.maxScale, options.targetSide / longest, options.maxSide / longest);
+  const bySize = longest >= options.targetSide ? 1 : options.targetSide / longest;
+  const byText = options.xHeight && measuredXHeight ? options.xHeight / measuredXHeight : 0;
+  const scale = Math.min(options.maxScale, Math.max(bySize, byText));
+  return Math.min(scale, options.maxSide / longest, Math.sqrt(options.maxPixels / (width * height)));
 }
 
 /** Grayscale, with transparent pixels white as they look in a light theme. */
@@ -108,12 +121,139 @@ export function resize(image: Gray, width: number, height: number): Gray {
   return { width, height, data: Uint8ClampedArray.from(columns) };
 }
 
+// Text height. Ink is any pixel that stands out from the background of its tile, the tile's most common shade, so
+// dark text on light and light text on dark count alike. Each connected patch of ink is a glyph, or a few touching
+// glyphs; most are lowercase letters without ascenders, so the median height of the glyphs is the x-height.
+const tileSize = 32;
+/** Gray levels are counted in this many shades of 8 levels each to find a tile's most common one. */
+const shades = 32;
+const inkContrast = 60;
+/** Glyphs lower than this are specks; higher than this, pictures. */
+const minGlyph = 4;
+const maxGlyph = 200;
+/**
+ * Interface text has at least 43 pixels per run of ink in the benchmark fixtures. An image with more runs than one per
+ * this many pixels is dithered or a photo, and measuring it would only take long and find noise.
+ */
+const minPixelsPerRun = 16;
+
+/** The background of each `tileSize` square of the image, row by row. */
+function tileBackgrounds({ width, height, data }: Gray): Uint8Array {
+  const columns = Math.ceil(width / tileSize);
+  const backgrounds = new Uint8Array(columns * Math.ceil(height / tileSize));
+  const counts = new Uint32Array(shades);
+  const sums = new Float64Array(shades);
+  for (let tile = 0; tile < backgrounds.length; tile++) {
+    counts.fill(0);
+    sums.fill(0);
+    const left = (tile % columns) * tileSize;
+    const top = Math.floor(tile / columns) * tileSize;
+    for (let y = top; y < Math.min(height, top + tileSize); y++) {
+      for (let x = left; x < Math.min(width, left + tileSize); x++) {
+        const value = data[y * width + x] ?? 0;
+        const shade = Math.floor(value * shades / 256);
+        counts[shade] = (counts[shade] ?? 0) + 1;
+        sums[shade] = (sums[shade] ?? 0) + value;
+      }
+    }
+    let common = 0;
+    for (let shade = 1; shade < shades; shade++) if ((counts[shade] ?? 0) > (counts[common] ?? 0)) common = shade;
+    backgrounds[tile] = Math.round((sums[common] ?? 0) / (counts[common] || 1));
+  }
+  return backgrounds;
+}
+
+/**
+ * The typical height of the text in the image, in its pixels: the x-height of most interface text. Null when the
+ * image shows nothing that looks like text.
+ */
+export function measureXHeight(image: Gray): number | null {
+  const { width, height, data } = image;
+  const columns = Math.ceil(width / tileSize);
+  const backgrounds = tileBackgrounds(image);
+  const isInk = (x: number, y: number) =>
+    Math.abs((data[y * width + x] ?? 0) - (backgrounds[Math.floor(y / tileSize) * columns + Math.floor(x / tileSize)] ?? 0)) >= inkContrast;
+
+  // Connected patches of ink, found as horizontal runs joined to the runs they touch in the row above. The runs of a
+  // row are numbered left to right after those of the row above.
+  const maxRuns = Math.floor((width * height) / minPixelsPerRun);
+  const runLeft = new Int32Array(maxRuns);
+  const runRight = new Int32Array(maxRuns);
+  const runRow = new Int32Array(maxRuns);
+  const parent = new Int32Array(maxRuns);
+  const root = (run: number): number => {
+    while ((parent[run] ?? run) !== run) {
+      const up = parent[parent[run] ?? run] ?? run;
+      parent[run] = up;
+      run = up;
+    }
+    return run;
+  };
+  let runs = 0;
+  let aboveStart = 0;
+  let aboveEnd = 0;
+  for (let y = 0; y < height; y++) {
+    const rowStart = runs;
+    let first = aboveStart;
+    for (let x = 0; x < width; x++) {
+      if (!isInk(x, y)) continue;
+      const left = x;
+      while (x + 1 < width && isInk(x + 1, y)) x++;
+      if (runs === maxRuns) return null;
+      runLeft[runs] = left;
+      runRight[runs] = x;
+      runRow[runs] = y;
+      parent[runs] = runs;
+      while (first < aboveEnd && (runRight[first] ?? 0) < left) first++;
+      for (let k = first; k < aboveEnd && (runLeft[k] ?? 0) <= x; k++) parent[root(k)] = root(runs);
+      runs++;
+    }
+    aboveStart = rowStart;
+    aboveEnd = runs;
+  }
+
+  // The box around each patch, kept at the patch's root run. Runs come row by row, so a patch's first run is its top.
+  const left = new Int32Array(runs);
+  const right = new Int32Array(runs);
+  const top = new Int32Array(runs);
+  const bottom = new Int32Array(runs);
+  const ink = new Int32Array(runs);
+  for (let run = 0; run < runs; run++) {
+    const id = root(run);
+    const length = (runRight[run] ?? 0) - (runLeft[run] ?? 0) + 1;
+    if (!ink[id]) {
+      left[id] = runLeft[run] ?? 0;
+      right[id] = runRight[run] ?? 0;
+      top[id] = runRow[run] ?? 0;
+    } else {
+      left[id] = Math.min(left[id] ?? 0, runLeft[run] ?? 0);
+      right[id] = Math.max(right[id] ?? 0, runRight[run] ?? 0);
+    }
+    bottom[id] = runRow[run] ?? 0;
+    ink[id] = (ink[id] ?? 0) + length;
+  }
+
+  const heights: number[] = [];
+  for (let id = 0; id < runs; id++) {
+    if (parent[id] !== id) continue;
+    const w = (right[id] ?? 0) - (left[id] ?? 0) + 1;
+    const h = (bottom[id] ?? 0) - (top[id] ?? 0) + 1;
+    // Rules and borders are long and thin, or hollow.
+    if (h < minGlyph || h > maxGlyph || w > 20 * h || h > 12 * w || (ink[id] ?? 0) < 0.15 * w * h) continue;
+    heights.push(h);
+  }
+  if (!heights.length) return null;
+  heights.sort((a, b) => a - b);
+  return heights[Math.floor((heights.length - 1) / 2)] ?? null;
+}
+
 /** The image as OCR should read it: grayscale, scaled for the engine. */
 export function prepareForOcr(pixels: Pixels, options: PrepareOptions): Gray {
-  const scale = ocrScale(pixels.width, pixels.height, options);
+  const gray = toGray(pixels);
+  const scale = ocrScale(pixels.width, pixels.height, options.xHeight ? measureXHeight(gray) : null, options);
   const width = Math.max(1, Math.round(pixels.width * scale));
   const height = Math.max(1, Math.round(pixels.height * scale));
-  return resize(toGray(pixels), width, height);
+  return resize(gray, width, height);
 }
 
 /** A rectangle of an image, in its pixels. */
