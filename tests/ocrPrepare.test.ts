@@ -112,11 +112,11 @@ describe('prepareForOcr', () => {
   });
 
   // The shade the engine gets at the centre of a glyph and at a point of the background, given in the image's pixels.
-  const inkAndBackground = (image: Gray, options: PrepareOptions, glyphAt = [12, 15], backgroundAt = [0, 0]) => {
+  const inkAndBackground = (image: Gray, options: PrepareOptions, glyphAt = [12, 15], paperAt = [0, 0]) => {
     const prepared = prepareForOcr(toRgba(image), options);
     const scale = prepared.width / image.width;
     const at = ([x = 0, y = 0]: number[]) => prepared.data[Math.round(y * scale) * prepared.width + Math.round(x * scale)] ?? 0;
-    return { ink: at(glyphAt), background: at(backgroundAt) };
+    return { ink: at(glyphAt), background: at(paperAt) };
   };
   const glyphs = Array<[number, number]>(20).fill([4, 9]);
 
@@ -133,6 +133,14 @@ describe('prepareForOcr', () => {
     const right = inkAndBackground(image, tesseractPrepare, [102, 15], [160, 3]);
     expect([left.ink, right.ink].every((ink) => ink < 40)).toBe(true);
     expect([left.background, right.background].every((background) => background > 245)).toBe(true);
+  });
+  it('keeps the text of a light panel in a dark theme', () => {
+    // A light dialog with dark text over the right part of a dark theme.
+    const image = page(glyphs, { ink: 230, background: 30, width: 400 });
+    for (let y = 0; y < image.height; y++) for (let x = 250; x < 400; x++) image.data[y * image.width + x] = 240;
+    for (let y = 6; y < 15; y++) for (let x = 300; x < 304; x++) image.data[y * image.width + x] = 30;
+    const { ink, background } = inkAndBackground(image, tesseractPrepare, [302, 11], [380, 30]);
+    expect(Math.abs(ink - background)).toBeGreaterThan(150);
   });
   it('leaves a dark theme as it is for Windows OCR, which reads it as well', () => {
     const { ink, background } = inkAndBackground(page(glyphs, { ink: 230, background: 30 }), windowsPrepare);

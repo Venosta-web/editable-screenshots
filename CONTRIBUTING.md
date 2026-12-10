@@ -89,7 +89,8 @@ their text reaches an x-height of 19 pixels (ADR 0017), and dark-theme Screensho
 | Dense full window (1920×1080) | 96.0% (215/224) | 0/0 | 0 | 5333×3000 |
 | Dense dark window (1920×1080) | 100.0% (257/257) | 0/0 | 0 | 5333×3000 |
 | Light page with dark sidebar | 97.5% (115/118) | 0/0 | 0 | 3840×2160 |
-| **Total** | **97.9% (933/953)** | **23/26** | **0** | |
+| Dark window with light dialog | 100.0% (56/56) | 0/0 | 0 | 3474×1954 |
+| **Total** | **98.0% (989/1009)** | **23/26** | **0** | |
 
 The phrase fixtures in [cases.json](tests/fixtures/ocr/cases.json), which `tests/ocrRecall.test.ts` also reads, find
 27 of 29 phrases. Check them per Screenshot as well after a change to scaling, because Tesseract's layout analysis can
@@ -105,8 +106,9 @@ A prepared image never exceeds 6000 pixels a side or 16 megapixels (`maxSide` an
 `src/ocr/prepare.ts`). Both dense windows reach that limit. Read alone with
 `npm run benchmark:ocr -- --only dense-full` or `--only dense-dark`, each must take under 10 seconds, and the peak
 memory the benchmark prints at the end, the Tesseract worker included, must stay under 350 MB; on the development
-machine they are about 7.4 seconds and 270 MB. Try other settings with `--x-height`, `--target`, `--max-scale`,
-`--max-side` and `--max-pixels`, and read dark-theme Screenshots as they are with `--invert no`.
+machine the light one takes about 7.4 seconds and 270 MB, the dark one 6.6 to 8.4 seconds and 270 MB. Try other
+settings with `--x-height`, `--target`, `--max-scale`, `--max-side` and `--max-pixels`, and read dark-theme
+Screenshots as they are with `--invert no`.
 
 ## Pull requests
 

@@ -42,7 +42,9 @@ export const tesseractPrepare: PrepareOptions = {
   targetSide: 2400, xHeight: 19, maxScale: 3, maxSide: 6000, maxPixels: 16_000_000, invertDark: true,
 };
 /** Windows OCR reads best at twice the size; it refuses images over 10,000 pixels a side. */
-export const windowsPrepare: PrepareOptions = { targetSide: 4000, xHeight: null, maxScale: 2, maxSide: 9000, maxPixels: Infinity, invertDark: false };
+export const windowsPrepare: PrepareOptions = {
+  targetSide: 4000, xHeight: null, maxScale: 2, maxSide: 9000, maxPixels: Infinity, invertDark: false,
+};
 
 /** Tesseract words read with less confidence (0–100) are left out of Recognized text (ADR 0010). */
 export const tesseractMinConfidence = 40;
@@ -278,7 +280,7 @@ function backgroundAt(backgrounds: Uint8Array, columns: number, rows: number, x:
 
 /**
  * Dark text on a white background: a Screenshot that is mostly a dark background, as in a dark theme, inverted and
- * with every panel turned white. Any other Screenshot is returned as it is, so light Screenshots and light pages with
+ * with every dark panel turned white. A light panel in it, such as a dialog, comes out as light text on dark. Any other Screenshot is returned as it is, so light Screenshots and light pages with
  * a dark sidebar are read exactly as before.
  */
 function darkOnLight(image: Gray): Gray {
@@ -290,8 +292,9 @@ function darkOnLight(image: Gray): Gray {
   const out = new Uint8ClampedArray(width * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const background = 255 - backgroundAt(backgrounds, columns, rows, x, y);
-      out[y * width + x] = (255 - (data[y * width + x] ?? 0)) * 255 / Math.max(1, background);
+      // A light panel's inverted background is dark; dividing by it would wash out its text, so it stays inverted.
+      const background = Math.max(darkBackground, 255 - backgroundAt(backgrounds, columns, rows, x, y));
+      out[y * width + x] = (255 - (data[y * width + x] ?? 0)) * 255 / background;
     }
   }
   return { width, height, data: out };
