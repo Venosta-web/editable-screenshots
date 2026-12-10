@@ -192,6 +192,16 @@ export function textAreaKey(areas: Rect[] | null): string {
   return areas.length ? areas.map(({ x, y, w, h }) => `${x},${y},${w},${h}`).join(';') : 'none';
 }
 
+/**
+ * The Text areas of every Frame as one comparable value. A plain Screenshot, and a Screenshot sequence where no
+ * Frame has any, keep `textAreaKey`'s form. Otherwise each Frame's key, `all` for a Frame read whole, joined by `/`.
+ */
+export function framesTextAreaKey(frames: (Rect[] | null)[]): string {
+  if (frames.length <= 1) return textAreaKey(frames[0] ?? null);
+  if (frames.every((areas) => areas === null)) return '';
+  return frames.map((areas) => (areas ? textAreaKey(areas) : 'all')).join('/');
+}
+
 export function pixelations(state: Annotations): PixelateMark[] {
   return state.marks.filter((mark): mark is PixelateMark => mark.type === 'pixelate');
 }
@@ -214,10 +224,11 @@ export function markVisible(mark: Item, crop: Rect): boolean {
   return mark.x < crop.x + crop.w && mark.x + mark.w > crop.x && mark.y < crop.y + crop.h && mark.y + mark.h > crop.y;
 }
 
-// Step markers are numbered in the order they were placed, so deleting one closes the gap.
-export function stepNumbers(marks: Mark[]): Map<Mark, number> {
+// Step markers are numbered in the order they were placed, so deleting one closes the gap. In a Screenshot sequence
+// a Frame's numbers start where the Frame before it stopped (`firstStepNumbers`).
+export function stepNumbers(marks: Mark[], first = 1): Map<Mark, number> {
   const numbers = new Map<Mark, number>();
-  for (const mark of marks) if (mark.type === 'step') numbers.set(mark, numbers.size + 1);
+  for (const mark of marks) if (mark.type === 'step') numbers.set(mark, numbers.size + first);
   return numbers;
 }
 

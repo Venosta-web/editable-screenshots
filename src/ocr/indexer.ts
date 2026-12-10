@@ -1,11 +1,12 @@
 // Keeps Image text sections in step with the Screenshots that notes in Indexed folders embed (ADRs 0005–0008).
 import { MarkdownView, TFile, getLanguage, getLinkpath, type App, type CachedMetadata } from 'obsidian';
 import { fingerprintOf } from '../fingerprint';
-import { textAreaKey, type Rect } from '../marks';
+import { framesTextAreaKey, type Rect } from '../marks';
 import {
-  countImageText, embeddedScreenshots, imageTextSections, recognitionVersion, tidyText, withImageText, withoutImageText,
-  type ImageText, type Resolve,
+  countImageText, embeddedScreenshots, imageTextSections, joinFrameTexts, recognitionVersion, tidyText, withImageText,
+  withoutImageText, type ImageText, type Resolve,
 } from '../imageText';
+import { demuxFrames, isAnimatedImage, isAnimatedWebp } from '../webp';
 import { OcrEngine } from './engine';
 import { LanguageStore } from './languageStore';
 import { languagesToRead, type SecondLanguage } from './languages';
@@ -20,8 +21,13 @@ export interface IndexerHost {
   /** A Screenshot: an image the editor can open, not an Original (ADR 0007). */
   isScreenshot(file: unknown): file is TFile;
   mimeType(file: TFile): string;
-  /** The Text areas to read a Screenshot with this Fingerprint from, in its pixels; null to read it whole (ADR 0012). */
-  textAreas(file: TFile, fingerprint: string): Promise<Rect[] | null>;
+  /** A Screenshot sequence the editor made, rather than an animated image from elsewhere. */
+  isSequence(file: TFile): Promise<boolean>;
+  /**
+   * The Text areas to read a Screenshot with this Fingerprint from, in its pixels: one entry per Frame, null for a
+   * Frame read whole. No entries read the whole Screenshot (ADR 0012).
+   */
+  textAreas(file: TFile, fingerprint: string): Promise<(Rect[] | null)[]>;
 }
 
 export interface Progress {
@@ -272,17 +278,23 @@ export class ImageTextIndexer {
     const resolve = this.resolverFor(note);
     const existing = imageTextSections(text, resolve, this.movedPath);
     const languages = this.languages().join('+');
-    const current = new Map<string, ImageText>();
+    const current = new Map<string, ImageText | null>();
     for (const path of embeddedScreenshots(text, resolve)) {
-      const section = existing.get(path);
       const file = this.host.app.vault.getFileByPath(path);
-      if (!section || !file) continue;
-      const fingerprint = await fingerprintOf(await this.host.app.vault.readBinary(file));
-      const areas = textAreaKey(await this.host.textAreas(file, fingerprint));
+      if (!file) continue;
+      const bytes = await this.host.app.vault.readBinary(file);
+      if (!(await this.readable(file, bytes))) {
+        current.set(path, null);
+        continue;
+      }
+      const section = existing.get(path);
+      if (!section) continue;
+      const fingerprint = await fingerprintOf(bytes);
+      const areas = framesTextAreaKey(await this.host.textAreas(file, fingerprint));
       const retained = this.sectionWithoutRecognition(section, { fingerprint, areas }, languages, refreshOlder);
       if (retained) current.set(path, retained);
     }
-    return withImageText(text, resolve, (path) => current.get(path) ?? unread, this.movedPath) !== text;
+    return withImageText(text, resolve, (path) => (current.has(path) ? current.get(path)! : unread), this.movedPath) !== text;
   }
 
   private async updateNote(
@@ -302,9 +314,10 @@ export class ImageTextIndexer {
       const file = vault.getFileByPath(path);
       if (!file) continue;
       const bytes = await vault.readBinary(file);
+      if (!(await this.readable(file, bytes))) continue;
       const fingerprint = await fingerprintOf(bytes);
       const textAreas = await this.host.textAreas(file, fingerprint);
-      const source = { fingerprint, areas: textAreaKey(textAreas) };
+      const source = { fingerprint, areas: framesTextAreaKey(textAreas) };
       observed.set(path, source);
       const section = existing.get(path);
       const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder);
@@ -332,7 +345,7 @@ export class ImageTextIndexer {
       const file = vault.getFileByPath(path);
       if (!file) continue;
       const fingerprint = await fingerprintOf(await vault.readBinary(file));
-      sources.set(path, { fingerprint, areas: textAreaKey(await this.host.textAreas(file, fingerprint)) });
+      sources.set(path, { fingerprint, areas: framesTextAreaKey(await this.host.textAreas(file, fingerprint)) });
     }
     const changed = await this.write(note, (current) => {
       const latest = imageTextSections(current, resolve, this.movedPath);
@@ -349,13 +362,26 @@ export class ImageTextIndexer {
     return { changed, failed };
   }
 
-  private async recognize(bytes: ArrayBuffer, type: string, fingerprint: string, codes: string[], areas: Rect[] | null): Promise<string> {
-    const key = `${fingerprint}|${codes.join('+')}|${textAreaKey(areas)}`;
+  // An animated image the plugin did not make is not a Screenshot, so its text is not read (ADR 0014).
+  private async readable(file: TFile, bytes: ArrayBuffer): Promise<boolean> {
+    return !isAnimatedImage(new Uint8Array(bytes)) || await this.host.isSequence(file);
+  }
+
+  // A Screenshot sequence is read Frame by Frame, each as the note shows it (ADR 0007), within its own Text areas.
+  private async recognize(
+    bytes: ArrayBuffer, type: string, fingerprint: string, codes: string[], areas: (Rect[] | null)[],
+  ): Promise<string> {
+    const key = `${fingerprint}|${codes.join('+')}|${framesTextAreaKey(areas)}`;
     const known = this.recognized.get(key);
     if (known !== undefined) return known;
     if (this.idleTimer !== null) window.clearTimeout(this.idleTimer);
+    const read = (image: Blob, frameAreas: Rect[] | null) => this.engine.recognize(image, codes, (code) => this.store.get(code), frameAreas);
     try {
-      const text = tidyText(await this.engine.recognize(new Blob([bytes], { type }), codes, (code) => this.store.get(code), areas));
+      const view = new Uint8Array(bytes);
+      const text = isAnimatedWebp(view)
+        ? joinFrameTexts(await Promise.all(demuxFrames(view).map((frame, index) =>
+          read(new Blob([frame.image], { type: 'image/webp' }), areas[index] ?? null))))
+        : tidyText(await read(new Blob([bytes], { type }), areas[0] ?? null));
       this.recognized.set(key, text);
       return text;
     } finally {

@@ -1,6 +1,6 @@
 {
   "name": "editable-screenshots",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "description": "Mark up screenshots in Obsidian with step markers, highlights, arrows, pixelation and crops that stay editable after saving, and make their text searchable.",
   "main": "main.js",
   "private": true,

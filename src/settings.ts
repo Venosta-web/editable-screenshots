@@ -2,7 +2,7 @@ import {
   App, FuzzySuggestModal, Modal, Notice, PluginSettingTab, Setting, TFolder, getLanguage, setIcon, type ColorComponent, type Plugin,
   type SettingDefinition, type SettingDefinitionItem,
 } from 'obsidian';
-import { validFolderName } from './files';
+import { validFolderName, type ClearOriginal } from './files';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { strings, type Strings } from './i18n';
 import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
@@ -127,8 +127,8 @@ export interface SettingsHost extends Plugin {
   findOriginalsFolders(name: string): Promise<string[]>;
   changeOriginalsFolder(name: string, move: boolean): Promise<void>;
   /** Originals whose pixelation is not burned in yet. */
-  findClearOriginals(): Promise<string[]>;
-  burnInOriginals(marksPaths: string[]): Promise<void>;
+  findClearOriginals(): Promise<ClearOriginal[]>;
+  burnInOriginals(originals: ClearOriginal[]): Promise<void>;
   /** Whether this device is an Indexing device. Kept per device, not in the synced settings. */
   indexingHere(): boolean;
   setIndexingHere(on: boolean): void;
@@ -373,7 +373,7 @@ export class SettingsTab extends PluginSettingTab {
               if (isPixelation(value)) void this.choosePixelation(value);
             }));
         // Placed now and shown once the count is in, so the dropdown doesn't jump aside when it appears.
-        let clear: string[] = [];
+        let clear: ClearOriginal[] = [];
         let burnIn: HTMLElement | undefined;
         setting.addButton((button) => {
           burnIn = button.setButtonText(t.burnConfirm).onClick(() => void this.offerBurnIn(clear)).buttonEl;
@@ -581,7 +581,7 @@ export class SettingsTab extends PluginSettingTab {
     this.update();
   }
 
-  private async offerBurnIn(clear: string[]): Promise<void> {
+  private async offerBurnIn(clear: ClearOriginal[]): Promise<void> {
     const t = strings();
     const burn = await this.confirm({
       title: t.burnTitle, body: t.burnBody(clear.length), cancel: t.burnSkip, confirm: t.burnConfirm,

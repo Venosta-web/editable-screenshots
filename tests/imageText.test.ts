@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  countImageText, embedLinks, embeddedScreenshots, escapeLine, imageTextSections, recognitionVersion, tidyText, withImageText, withoutImageText,
-  type ImageText,
+  countImageText, embedLinks, embeddedScreenshots, escapeLine, imageTextSections, joinFrameTexts, recognitionVersion, tidyText, withImageText,
+  withoutImageText, type ImageText,
 } from '../src/imageText';
 
 // Every link that ends in an image extension is a Screenshot at `img/<link>`.
@@ -158,6 +158,13 @@ describe('embeddedScreenshots', () => {
   });
 });
 
+describe('joinFrameTexts', () => {
+  it('keeps Frame order, a blank line apart, and leaves out Frames without text', () => {
+    expect(joinFrameTexts(['Step one  \n', '', '\n\n', 'Step two\nNext'])).toBe('Step one\n\nStep two\nNext');
+    expect(joinFrameTexts(['', ''])).toBe('');
+  });
+});
+
 describe('Text areas in Image text sections', () => {
   const note = '![[a.png]]\n';
   it('are written on the fingerprint line and read back', () => {
@@ -165,6 +172,10 @@ describe('Text areas in Image text sections', () => {
     const out = withImageText(note, resolve, () => content);
     expect(out).toContain('<!-- fingerprint: ab12 languages: eng+deu areas: 0,20,50,30;50,200,100,50 -->');
     expect(imageTextSections(out, resolve).get('img/a.png')).toEqual(content);
+  });
+  it('are written for each Frame of a Screenshot sequence', () => {
+    const content = { ...text('Frame text'), areas: '0,20,50,30/all/none' };
+    expect(imageTextSections(withImageText(note, resolve, () => content), resolve).get('img/a.png')).toEqual(content);
   });
   it('record when nothing is to be read', () => {
     const content = { ...text(''), areas: 'none' };

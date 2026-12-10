@@ -3,6 +3,11 @@
 export const screenshotTypes = new Map([
   ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['webp', 'image/webp'],
 ]);
+/** The MIME type an image file has by its extension; PNG for anything unknown. */
+export function imageType(path: string): string {
+  return screenshotTypes.get(path.slice(path.lastIndexOf('.') + 1).toLowerCase()) ?? 'image/png';
+}
+
 export const pastedExtensions = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp']]);
 
 // Obsidian's own name for a pasted image.
@@ -43,8 +48,70 @@ export function originalPaths(imagePath: string, folderName: string): OriginalPa
   return { folder, image: `${folder}/${name}`, marks: `${folder}/${name.replace(/\.[^.]+$/, '')}.json` };
 }
 
+// In a folder of Originals, or in the folder of a Screenshot sequence's Frames inside one.
 export function isInOriginalsFolder(path: string, folderName: string): boolean {
-  return baseName(parentPath(path)) === folderName;
+  const parent = parentPath(path);
+  if (baseName(parent) === folderName) return true;
+  return baseName(parent).endsWith('.frames') && baseName(parentPath(parent)) === folderName;
+}
+
+export interface FramesPaths {
+  /** The folder of a Screenshot sequence's Frames, inside the folder of Originals. */
+  folder: string;
+  /** The Frames' order, interval, marks and the sequence's Fingerprint. */
+  record: string;
+}
+
+export const sequenceRecordName = 'sequence.json';
+
+// The `sequence.json` a folder of Frames would hold.
+export function sequenceRecordIn(framesFolder: string): string {
+  return `${framesFolder}/${sequenceRecordName}`;
+}
+
+/**
+ * The folder of a Screenshot sequence's Frames: a folder of its own, beside the marks JSON under the same name, which
+ * plugin versions without Screenshot sequences never read or rewrite (ADR 0014). Null for an image that can't be a
+ * Screenshot sequence: only a WebP can, so `shot.png` beside the sequence `shot.webp` never takes its Frames.
+ */
+export function framesPaths(originals: OriginalPaths): FramesPaths | null {
+  if (!/\.webp$/i.test(originals.image)) return null;
+  const folder = originals.marks.replace(/\.json$/, '.frames');
+  return { folder, record: sequenceRecordIn(folder) };
+}
+
+export function isSequenceRecord(path: string): boolean {
+  return baseName(path) === sequenceRecordName && baseName(parentPath(path)).endsWith('.frames');
+}
+
+// Where the Screenshot sequence of a `sequence.json` lives: beside the folder of Originals, always a WebP.
+export function screenshotForFrames(recordPath: string): string {
+  const frames = parentPath(recordPath);
+  const parent = parentPath(parentPath(frames));
+  const name = `${baseName(frames).replace(/\.frames$/, '')}.webp`;
+  return parent ? `${parent}/${name}` : name;
+}
+
+// The Original paths of the Screenshot sequence a `sequence.json` belongs to, in the folder of Originals it lies in.
+export function originalPathsForFrames(recordPath: string): OriginalPaths {
+  const originalsFolder = baseName(parentPath(parentPath(recordPath)));
+  return originalPaths(screenshotForFrames(recordPath), originalsFolder);
+}
+
+/** An Original whose pixelation is not burned in yet: a plain Screenshot's, or one Frame's of a Screenshot sequence. */
+export type ClearOriginal = { marks: string } | { record: string; frameId: string };
+
+/**
+ * The path a Screenshot takes when it becomes a Screenshot sequence: its name with `.webp`, numbered like Obsidian
+ * numbers a copy when that path is taken.
+ */
+export async function sequencePathFor(
+  folder: string, baseName: string, taken: (path: string) => Promise<boolean>,
+): Promise<string> {
+  const prefix = folder ? `${folder}/` : '';
+  let target = `${prefix}${baseName}.webp`;
+  for (let count = 1; await taken(target); count++) target = `${prefix}${baseName} ${count}.webp`;
+  return target;
 }
 
 export function isScreenshotPath(path: string): boolean {

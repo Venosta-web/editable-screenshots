@@ -19,8 +19,8 @@ export interface ImageText {
   /** The recognitionVersion it was read with. */
   recognition: number;
   /**
-   * The Text areas it was read from, as `textAreaKey` gives them (ADR 0012): empty when the whole Screenshot was read,
-   * which is all a section without them can mean.
+   * The Text areas it was read from, as `framesTextAreaKey` gives them (ADR 0012): empty when the whole Screenshot
+   * was read, which is all a section without them can mean.
    */
   areas: string;
   /** The Recognized text, one entry per line. */
@@ -35,7 +35,9 @@ export type Resolve = (link: string) => string | null;
 const header = new RegExp(`^([\\s>]*?)> \\[!${calloutType}\\][+-]?`);
 // Text areas are only written when there are some. Plugin versions before them don't read such a line as a
 // fingerprint, so they read the whole Screenshot again instead of keeping text they can't tell apart (ADR 0012).
-const fingerprintLine = /^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*)(?: areas: (none|[\d,;]+))? -->$/;
+// A Screenshot sequence writes each Frame's areas, `/` apart.
+const areasOfFrame = String.raw`(?:all|none|[\d,;]+)`;
+const fingerprintLine = new RegExp(`^<!-- fingerprint: ([0-9a-f]+) languages: ([a-z_+]*)(?: areas: (${areasOfFrame}(?:/${areasOfFrame})*))? -->$`);
 // On a line of its own, so plugin versions before it still read the fingerprint line and leave the section alone.
 const recognitionLine = /^<!-- recognition: (\d+) -->$/;
 const pendingLine = /^([ \t>]*?)<!-- image-text-pending: (\d+) screenshot: (\S+) -->$/;
@@ -314,6 +316,11 @@ function sectionLines(prefix: string, content: ImageText, path: string): string[
 /** Recognized text as an OCR engine returns it, tidied for a section: no trailing spaces, no empty lines at the ends. */
 export function tidyText(text: string): string {
   return text.split('\n').map((line) => line.replace(/\s+$/, '')).join('\n').replace(/^\n+|\n+$/g, '');
+}
+
+/** The Recognized text of a Screenshot sequence: each Frame's, in Frame order, a blank line apart. Frames without text add nothing. */
+export function joinFrameTexts(texts: string[]): string {
+  return texts.map(tidyText).filter(Boolean).join('\n\n');
 }
 
 // Recognized text must stay text: a line must not start a heading, list or quote, nothing may open a link, embed,

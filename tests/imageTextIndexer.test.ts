@@ -63,7 +63,8 @@ function vaultWith(markdown: string, areas: Rect[] | null = null) {
     secondLanguage: () => 'none',
     isScreenshot: (file): file is TFile => file === activeScreenshot,
     mimeType: () => 'image/png',
-    textAreas: async () => areas,
+    isSequence: async () => false,
+    textAreas: async () => (areas ? [areas] : []),
   });
   return {
     indexer,

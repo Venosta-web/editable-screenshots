@@ -19,7 +19,7 @@ When you save an edited screenshot for the first time, the plugin keeps two file
 - the **Original**: the image as it was before any mark or crop
 - a JSON file with the crop, the marks and a **fingerprint** of the saved image
 
-Both carry the image's name. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**). Removing every mark and the crop turns the Original back into the embedded image and deletes both files.
+Both carry the image's name. A [Screenshot sequence](#screenshot-sequences) keeps a folder named `<image>.frames` there instead, with each Frame's Original and one `sequence.json` for all of them. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**). Removing every mark and the crop turns the Original back into the embedded image and deletes both files.
 
 The fingerprint lets the plugin find the Original again when the name no longer leads to it:
 
@@ -62,7 +62,26 @@ Highlights and arrows also keep their own size and colour. Right-click a placed 
 
 While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
 
-PNG, JPEG and WebP images are supported.
+PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
+
+## Screenshot sequences
+
+A **Screenshot sequence** shows several screenshots in one place, one after another in a loop, for example each step of a setup. The note embeds it like any other image: it is an animated WebP, so it plays on GitHub, in exports and on devices without the plugin.
+
+- **Paste** a screenshot while the editor is open, or click **Add Frame** beneath the image, to add it as the next **Frame**. Each Frame has its own marks and crop.
+- The **filmstrip** beneath the image shows every Frame. Click one to edit it. Drag a Frame, or press Alt/Option+Left or Right on it, to move it. Right-click it, or press Shift+F10, to duplicate or delete it. Delete removes the focused Frame.
+- **Each Frame shows for** sets how long every Frame stays on screen, from 0.5 to 10 seconds. The default is 2.
+- Step markers are numbered across Frames: when the first Frame has steps 1 and 2, the second starts at 3.
+- Undo and Redo cover every Frame, a deleted one included.
+
+When a PNG or JPEG screenshot gets its second Frame, saving turns it into a WebP: `Setup.png` becomes `Setup.webp`, and Obsidian updates the links to it. If **Files and links → Automatically update internal links** is off, Obsidian asks first. Deleting Frames down to one makes it an ordinary screenshot again, still a WebP.
+
+Frames of different sizes aren't scaled. The sequence is as wide and as tall as its largest Frame, and smaller Frames are centred on a transparent background, which shows the note's background.
+
+[Text in screenshots](#text-in-screenshots) reads every Frame and writes their text into the one Image text section, in Frame order. Text areas belong to the Frame they're drawn on; a Frame without any is read whole.
+
+> [!IMPORTANT]
+> Update the plugin to 0.6 on every device that syncs the vault before you edit a sequence. An older version opens a sequence as a still image and, if you save it there, replaces it with its first Frame; an older Indexing device reads only the first Frame's text. The Frames themselves survive: the next time you open the sequence with 0.6, the editor offers to restore it from its Frames.
 
 ## Text in screenshots
 
@@ -117,6 +136,7 @@ The interface follows Obsidian's language: German or English.
 
 - A rename outside Obsidian is only recognised when the image's bytes are unchanged. A tool that re-encodes the image breaks the match, and the image counts as changed in another program.
 - Screenshots saved before 0.4 have no fingerprint yet. Until they are saved again, they can't be found after an outside rename, and changes made to them in another program aren't detected.
+- A Screenshot sequence plays on its own; readers can't pause it or step through it.
 - An image edited before it had an Original, for example one marked up in another tool, becomes its own Original the first time you open it. Its old marks can't be moved.
 
 ## Development

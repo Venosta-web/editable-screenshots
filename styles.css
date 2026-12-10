@@ -263,3 +263,61 @@
 .editable-screenshots-folders-none {
   color: var(--text-faint);
 }
+
+/* Beneath the image: the Frames of a Screenshot sequence, adding one, and how long each shows. */
+.editable-screenshots-frames {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2) var(--size-4-3);
+}
+
+.editable-screenshots-filmstrip {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 2px;
+}
+
+.editable-screenshots-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: auto;
+  min-width: 48px;
+  min-height: 48px;
+  padding: var(--size-2-2);
+  background: var(--background-secondary);
+  border: 2px solid transparent;
+  border-radius: var(--radius-s);
+  box-shadow: none;
+  cursor: grab;
+}
+
+.editable-screenshots-thumb canvas {
+  display: block;
+  pointer-events: none;
+}
+
+.editable-screenshots-thumb.is-current {
+  border-color: var(--interactive-accent);
+}
+
+.editable-screenshots-thumb:focus-visible {
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+  outline: 2px solid transparent;
+}
+
+.editable-screenshots-interval {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-interval input {
+  width: 5em;
+}

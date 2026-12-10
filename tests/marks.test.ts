@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clampRect, dragHandle, handleAt, markHandles, placedMark, rectHandles, resizeMark, resizeRect, emptyAnnotations, hitMark,
   markVisible, moveMark, pixelationKey, readAnnotations, readRecord, markBounds,
-  serializeAnnotations, shotUnit, stepNumbers, screenshotTextAreas, textAreaKey, hitTextArea, roundMark,
+  serializeAnnotations, shotUnit, stepNumbers, screenshotTextAreas, textAreaKey, framesTextAreaKey, hitTextArea, roundMark,
   type Annotations, type Mark, type StepMark, type TextArea,
 } from '../src/marks';
 import { defaultLineStyle } from '../src/lineStyle';
@@ -314,5 +314,17 @@ describe('Text areas', () => {
     roundMark(one);
     expect(one).toEqual(area(15, 7, 60, 30));
     expect(placedMark('text', { x: 0, y: 0, w: 1000, h: 500 }).type).toBe('text');
+  });
+});
+
+describe('framesTextAreaKey', () => {
+  const area = { x: 1, y: 2, w: 3, h: 4 };
+  it('keeps the plain form for one Frame, and for Frames that are all read whole', () => {
+    expect(framesTextAreaKey([])).toBe('');
+    expect(framesTextAreaKey([[area]])).toBe(textAreaKey([area]));
+    expect(framesTextAreaKey([null, null])).toBe('');
+  });
+  it('gives each Frame of a Screenshot sequence its own part', () => {
+    expect(framesTextAreaKey([[area], null, []])).toBe('1,2,3,4/all/none');
   });
 });

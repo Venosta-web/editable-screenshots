@@ -63,6 +63,17 @@ const en = {
     : `${count} marks lie outside the crop. They are kept and come back when the crop includes them again.`,
   moveOriginalFailed: (name: string) => `The Original of “${name}” could not be moved along.`,
   imageLabel: (name: string) => `Screenshot ${name}`,
+  frames: 'Frames',
+  frameLabel: (index: number, total: number) => `Frame ${index} of ${total}`,
+  addFrame: 'Add Frame',
+  addFrameTip: 'Adds the image on the clipboard as the next Frame. Pasting does the same. With two or more Frames, the screenshot plays them in a loop.',
+  moveFrameLeft: 'Move left',
+  moveFrameRight: 'Move right',
+  duplicateFrame: 'Duplicate Frame',
+  deleteFrame: 'Delete Frame',
+  intervalLabel: 'Each Frame shows for',
+  seconds: 's',
+  noClipboardImage: 'The clipboard holds no image. Copy a screenshot first.',
   selectKeysHint: 'Tab selects a mark, arrow keys move it.',
   placeKeysHint: 'Space places one.',
   markSelected: (mark: string, index: number, count: number) =>
@@ -115,8 +126,14 @@ const en = {
   outsideBody: (name: string) => `“${name}” was changed by another program after it was last saved here. `
     + 'Keep the changes to mark up the image as it is now; its old marks are dropped. '
     + 'Or restore it from its Original with its marks; the changes are discarded.',
+  outsideBodyFrames: (name: string) => `“${name}” was changed after it was last saved here, by another program or by an `
+    + 'older version of this plugin, which keeps only the first Frame of a Screenshot sequence. '
+    + 'Keep the changes to mark up the image as it is now; its Frames are dropped. '
+    + 'Or restore it from its Frames with their marks; the changes are discarded.',
   outsideKeep: 'Keep the changes',
   outsideRestore: 'Restore from the Original',
+  outsideRestoreFrames: 'Restore from the Frames',
+  animatedRefused: 'Animated images can’t be edited. Only Screenshot sequences made in the editor can.',
 
   settingsNotes: 'In notes',
   settingEditButton: 'Show edit button on hover',
@@ -293,6 +310,17 @@ const de: Strings = {
     : `${count} Markierungen liegen außerhalb des Ausschnitts. Sie bleiben erhalten und erscheinen wieder, wenn der Ausschnitt sie einschließt.`,
   moveOriginalFailed: (name) => `Das Original von „${name}“ konnte nicht mitverschoben werden.`,
   imageLabel: (name) => `Screenshot ${name}`,
+  frames: 'Einzelbilder',
+  frameLabel: (index, total) => `Einzelbild ${index} von ${total}`,
+  addFrame: 'Einzelbild hinzufügen',
+  addFrameTip: 'Fügt das Bild aus der Zwischenablage als nächstes Einzelbild hinzu. Einfügen tut dasselbe. Ab zwei Einzelbildern spielt der Screenshot sie in einer Schleife ab.',
+  moveFrameLeft: 'Nach links',
+  moveFrameRight: 'Nach rechts',
+  duplicateFrame: 'Einzelbild duplizieren',
+  deleteFrame: 'Einzelbild löschen',
+  intervalLabel: 'Jedes Einzelbild zeigen für',
+  seconds: 's',
+  noClipboardImage: 'In der Zwischenablage ist kein Bild. Kopiere zuerst einen Screenshot.',
   selectKeysHint: 'Tab wählt eine Markierung, die Pfeiltasten verschieben sie.',
   placeKeysHint: 'Leertaste setzt eine.',
   markSelected: (mark, index, count) =>
@@ -347,8 +375,14 @@ const de: Strings = {
   outsideBody: (name) => `„${name}“ wurde seit dem letzten Speichern hier von einem anderen Programm geändert. `
     + 'Behältst du die Änderungen, bearbeitest du das Bild im jetzigen Zustand weiter; die alten Markierungen entfallen. '
     + 'Stellst du es aus dem Original wieder her, bleiben seine Markierungen erhalten; die Änderungen gehen verloren.',
+  outsideBodyFrames: (name) => `„${name}“ wurde seit dem letzten Speichern hier geändert, von einem anderen Programm oder `
+    + 'einer älteren Version dieses Plugins, die von einer Screenshot-Sequenz nur das erste Einzelbild behält. '
+    + 'Behältst du die Änderungen, bearbeitest du das Bild im jetzigen Zustand weiter; die Einzelbilder entfallen. '
+    + 'Stellst du es aus den Einzelbildern wieder her, bleiben ihre Markierungen erhalten; die Änderungen gehen verloren.',
   outsideKeep: 'Änderungen behalten',
   outsideRestore: 'Aus dem Original wiederherstellen',
+  outsideRestoreFrames: 'Aus den Einzelbildern wiederherstellen',
+  animatedRefused: 'Animierte Bilder lassen sich nicht bearbeiten, nur im Editor erstellte Screenshot-Sequenzen.',
 
   settingsNotes: 'In Notizen',
   settingEditButton: 'Bearbeiten-Schaltfläche beim Darüberfahren zeigen',
