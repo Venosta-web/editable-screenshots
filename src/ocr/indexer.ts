@@ -47,6 +47,13 @@ function sameSource(first: RecognitionSource, second: RecognitionSource): boolea
   return first.fingerprint === second.fingerprint && first.areas === second.areas;
 }
 
+// Whether two `+`-joined language lists name the same languages. A section is not read again in the background for
+// the order alone; the reading order of version 3 waits for Index embedded images (ADR 0010, ADR 0015).
+function sameLanguages(a: string, b: string): boolean {
+  const sorted = (languages: string) => languages.split('+').sort().join('+');
+  return sorted(a) === sorted(b);
+}
+
 export class ImageTextIndexer {
   private readonly engine = new OcrEngine();
   private readonly store = new LanguageStore();
@@ -70,7 +77,7 @@ export class ImageTextIndexer {
     return file.extension === 'md' && inIndexedFolders(file.path, this.host.indexedFolders());
   }
 
-  /** The languages to read with, English first. */
+  /** The languages to read with: the second language first, then English. */
   languages(): string[] {
     return languagesToRead(this.host.secondLanguage(), getLanguage());
   }
@@ -267,7 +274,7 @@ export class ImageTextIndexer {
       if (sameSource(section, source)) return section;
       return { fingerprint: '', languages: '', areas: '', recognition: section.recognition, text: '', pending: true };
     }
-    if (sameSource(section, source) && section.languages === languages
+    if (sameSource(section, source) && sameLanguages(section.languages, languages)
       && (!refreshOlder || section.recognition === recognitionVersion)) return section;
     return undefined;
   }

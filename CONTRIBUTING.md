@@ -53,11 +53,15 @@ The command runs offline. It uses the plugin's bundled Tesseract worker and WebA
 preparation, scaling, layout mode, and confidence filter. It loads the pinned English and German Language data
 from the installed packages and verifies it against the plugin's release hashes.
 
-The five synthetic Screenshots and their expected text are listed in
+The synthetic Screenshots and their expected text are listed in
 [quality-cases.json](tests/fixtures/ocr/quality-cases.json). Word recall matches complete words case-insensitively,
 keeps accents, and credits each expected occurrence at most once. A junk line contains no expected word and has more
 than half of its non-whitespace characters in symbols or fragments of at most two characters. Both metrics score the
 text after the plugin's confidence filter. Total recall divides the sum of matched words by the sum of expected words.
+The accented count is the same word recall for the expected words with letters beyond A to Z, such as umlauts.
+
+Each Screenshot is read with its languages in the plugin's reading order. Add `--second deu` to read every
+Screenshot as a user with German as the second language would, so English Screenshots are checked in that order too.
 
 For a closer look at a case, run `npm run benchmark:ocr -- --only checklist --save`. This writes its recognized text
 and prepared image under the ignored `ocr-benchmark/out/` directory. The checked-in PNGs are ready to use.
@@ -67,16 +71,19 @@ The renderer requires Chrome or Edge.
 
 ### Baseline
 
-Tesseract.js 7.0.0 with the recognition settings from `0bf5ef9`.
+Tesseract.js 7.0.0 with Recognition version 3: the second language read before English (ADR 0015).
 
-| Screenshot | Word recall | Junk lines |
-| --- | ---: | ---: |
-| German dialog | 86.7% (13/15) | 0 |
-| Full window with navigation tree | 95.9% (94/98) | 1 |
-| Dark settings | 96.3% (79/82) | 0 |
-| Phone browser crop | 100.0% (4/4) | 0 |
-| Checklist with icons | 100.0% (26/26) | 2 |
-| **Total** | **96.0% (216/225)** | **3** |
+| Screenshot | Word recall | Accented | Junk lines |
+| --- | ---: | ---: | ---: |
+| German dialog | 86.7% (13/15) | 8/10 | 0 |
+| German cropped dialog | 88.9% (24/27) | 1/1 | 0 |
+| German dark settings | 93.0% (40/43) | 2/3 | 0 |
+| German drive properties | 100.0% (59/59) | 12/12 | 0 |
+| Full window with navigation tree | 95.9% (94/98) | 0/0 | 1 |
+| Dark settings | 96.3% (79/82) | 0/0 | 0 |
+| Phone browser crop | 100.0% (4/4) | 0/0 | 0 |
+| Checklist with icons | 100.0% (26/26) | 0/0 | 2 |
+| **Total** | **95.8% (339/354)** | **23/26** | **3** |
 
 ## Pull requests
 

@@ -91,7 +91,7 @@ Obsidian's search can't read the text inside an image. With **Recognize text in 
 ![[QNAP – Speicherpool erstellen.webp]]
 
 > [!image-text]- Image text
-> <!-- fingerprint: 3f9a…c21e languages: eng+deu -->
+> <!-- fingerprint: 3f9a…c21e languages: deu+eng -->
 > Speicherpool erstellen
 ```
 

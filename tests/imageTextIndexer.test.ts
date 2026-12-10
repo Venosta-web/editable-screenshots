@@ -40,7 +40,7 @@ function signal() {
   return { wait, release };
 }
 
-function vaultWith(markdown: string, areas: Rect[] | null = null) {
+function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage = 'none') {
   let contents = markdown;
   let bytes = image;
   const activeScreenshot = { ...screenshot };
@@ -60,7 +60,7 @@ function vaultWith(markdown: string, areas: Rect[] | null = null) {
     app,
     indexing: () => true,
     indexedFolders: () => ['notes'],
-    secondLanguage: () => 'none',
+    secondLanguage: () => secondLanguage,
     isScreenshot: (file): file is TFile => file === activeScreenshot,
     mimeType: () => 'image/png',
     isSequence: async () => false,
@@ -88,6 +88,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Index embedded images', () => {
+  it('refreshes an older German section on request and records the languages in the new order', async () => {
+    const fingerprint = await fingerprintOf(image);
+    const { indexer, contents } = vaultWith(section(fingerprint, 2, 'eng+deu'), null, 'deu');
+    try {
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+      await indexer.update([note], () => {});
+      expect(contents()).toBe(section(fingerprint, 3, 'deu+eng', 'Fresh text'));
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
   it('offers to refresh an unversioned section and then skips the unchanged current section', async () => {
     const fingerprint = await fingerprintOf(image);
     const { indexer, contents } = vaultWith(section(fingerprint, null));
@@ -244,6 +256,26 @@ describe('Index embedded images', () => {
 });
 
 describe('Background indexing', () => {
+  it('leaves an older section alone when only the order of its languages differs', async () => {
+    vi.useFakeTimers();
+    const markdown = section(await fingerprintOf(image), 2, 'eng+deu');
+    const { indexer, contents } = vaultWith(markdown, null, 'deu');
+    try {
+      indexer.noteChanged(note, { embeds: [{ link: screenshot.path, original: embed, position: {
+        start: { line: 0, col: 0, offset: 0 },
+        end: { line: 0, col: embed.length, offset: embed.length },
+      } }] });
+      await vi.advanceTimersByTimeAsync(3000);
+      // Wait behind the scheduled write using the same public queue.
+      await indexer.update([plainNote], () => {});
+      expect(contents()).toBe(markdown);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([recognitionVersion, recognitionVersion + 1])('keeps recognition pending for version %s', async (minimum) => {
     vi.useFakeTimers();
     const pending = embed + `\n<!-- image-text-pending: ${minimum} screenshot: image.png -->\n\n`;

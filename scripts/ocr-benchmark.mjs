@@ -1,8 +1,11 @@
 // Measures OCR with the plugin's preparation and engines (ADR 0011).
-//   npm run benchmark:ocr  scores the five checked-in quality fixtures, using bundled Tesseract and local Language data.
+//   npm run benchmark:ocr  scores the checked-in quality fixtures, using bundled Tesseract and local Language data.
 // With --quality, a custom folder needs quality-cases.json with each Screenshot's file, languages and words.
 //   node scripts/ocr-benchmark.mjs [folder, default ocr-benchmark] [--engine tesseract|windows] [--only <name part>]
 //        [--target <px>] [--max-scale <n>] [--max-side <px>] [--min-confidence <0-100>] [--psm <mode>] [--save]
+//        [--second <code|none>]
+// Each Screenshot is read in the plugin's order of its languages. --second reads every Screenshot as a user with that
+// second language would, so English Screenshots can be checked against a German reading order too.
 // Render the self-made Screenshots first with `node scripts/render-ocr-scenes.mjs`. Any folder works that holds
 // images and a cases.json: [{ file, languages, phrases, words? }], where `words` is every word the image really shows.
 //   Recall:  the share of phrases Search would find: every space-separated term of the phrase appears somewhere in
@@ -21,6 +24,7 @@ import jpeg from 'jpeg-js';
 import { createWorker } from 'tesseract.js';
 import { languageFiles } from '../src/ocr/languageFiles.ts';
 import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare } from '../src/ocr/prepare.ts';
+import { readingOrder } from '../src/ocr/readingOrder.ts';
 import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract.ts';
 import { WindowsOcr } from '../src/ocr/windowsOcr.ts';
 import { scoreQuality } from './ocr-quality-score.ts';
@@ -37,6 +41,7 @@ const { values, positionals } = parseArgs({
     psm: { type: 'string' },
     quality: { type: 'boolean', default: false },
     save: { type: 'boolean', default: false },
+    second: { type: 'string' },
   },
 });
 if (!['tesseract', 'windows'].includes(values.engine)) throw new Error(`Unknown OCR engine: ${values.engine}`);
@@ -132,26 +137,29 @@ const outDir = values.quality && !positionals[0]
   ? path.resolve('ocr-benchmark', 'out')
   : path.join(folder, 'out');
 const percent = (found, total) => (total ? 100 * found / total : 0).toFixed(1);
-const formatQuality = ({ found, expected, junk }) =>
-  `word recall ${percent(found, expected)}% (${found}/${expected}) | junk lines ${junk}`;
+const formatQuality = ({ found, expected, junk, accented }) =>
+  `word recall ${percent(found, expected)}% (${found}/${expected}) | accented ${accented.found}/${accented.expected} | junk lines ${junk}`;
 
 let phrasesTotal = 0, phrasesFound = 0, wordsTotal = 0, garbageTotal = 0, seconds = 0;
-const qualityTotal = { found: 0, expected: 0, junk: 0 };
+const qualityTotal = { found: 0, expected: 0, junk: 0, accented: { found: 0, expected: 0 } };
 try {
   if (values.save) await mkdir(outDir, { recursive: true });
   for (const entry of cases) {
-    const languages = entry.languages ?? ['eng'];
+    const second = values.second ?? (entry.languages ?? []).find((code) => code !== 'eng') ?? 'none';
+    const languages = readingOrder(second === 'none' ? ['eng'] : ['eng', second]);
     if (windowsOcr) await windowsOcr.start(languages);
     const started = performance.now();
     const png = encode(prepareForOcr(decode(await readFile(path.join(folder, entry.file)), entry.file), prepare));
     const text = textFromLines(await read(png, languages), minConfidence);
-    const label = entry.file.padEnd(34);
+    const label = `${entry.file} (${languages.join('+')})`.padEnd(44);
     let output = text;
     if (values.quality) {
       const result = scoreQuality(text, entry.words);
       qualityTotal.found += result.found;
       qualityTotal.expected += result.expected;
       qualityTotal.junk += result.junk;
+      qualityTotal.accented.found += result.accented.found;
+      qualityTotal.accented.expected += result.accented.expected;
       console.log(`${label} ${formatQuality(result)}`);
     } else {
       const elapsed = (performance.now() - started) / 1000;
@@ -178,7 +186,7 @@ try {
   await worker?.terminate();
 }
 if (values.quality) {
-  console.log(`\n${'Total'.padEnd(34)} ${formatQuality(qualityTotal)}`);
+  console.log(`\n${'Total'.padEnd(44)} ${formatQuality(qualityTotal)}`);
 } else {
   console.log(`\nRecall ${percent(phrasesFound, phrasesTotal)} % (${phrasesFound}/${phrasesTotal})   Garbage ${percent(garbageTotal, wordsTotal)} % (${garbageTotal}/${wordsTotal})   ${seconds.toFixed(1)} s`);
 }

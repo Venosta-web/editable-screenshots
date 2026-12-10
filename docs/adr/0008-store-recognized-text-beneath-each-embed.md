@@ -25,7 +25,7 @@ Write one collapsed callout directly beneath the first embed of each Screenshot 
 ![[QNAP – Speicherpool erstellen.webp]]
 
 > [!image-text]- Image text
-> <!-- fingerprint: <SHA-256 of the Screenshot> languages: <codes, such as eng+deu> -->
+> <!-- fingerprint: <SHA-256 of the Screenshot> languages: <codes, such as deu+eng> -->
 > <Recognized text>
 
 ```

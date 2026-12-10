@@ -1,12 +1,24 @@
 const wordsIn = (text: string): string[] =>
   text.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
 
-export function scoreQuality(text: string, transcription: string): { found: number; expected: number; junk: number } {
+// Words with a letter beyond A to Z, such as umlauts, which a reading order that puts English first tends to lose.
+const accented = (word: string): boolean => /[^a-z0-9]/u.test(word);
+
+export interface QualityScore {
+  found: number;
+  expected: number;
+  junk: number;
+  /** The same count for the expected words with accented letters only. */
+  accented: { found: number; expected: number };
+}
+
+export function scoreQuality(text: string, transcription: string): QualityScore {
   const expected = wordsIn(transcription);
   const remaining = new Map<string, number>();
   for (const word of expected) remaining.set(word, (remaining.get(word) ?? 0) + 1);
 
   let found = 0;
+  let accentedFound = 0;
   let junk = 0;
   for (const line of text.split('\n')) {
     const words = wordsIn(line);
@@ -15,6 +27,7 @@ export function scoreQuality(text: string, transcription: string): { found: numb
       if (count === 0) continue;
       remaining.set(word, count - 1);
       found++;
+      if (accented(word)) accentedFound++;
     }
 
     if (words.some((word) => remaining.has(word))) continue;
@@ -26,5 +39,5 @@ export function scoreQuality(text: string, transcription: string): { found: numb
     if (visible - longWords > visible / 2) junk++;
   }
 
-  return { found, expected: expected.length, junk };
+  return { found, expected: expected.length, junk, accented: { found: accentedFound, expected: expected.filter(accented).length } };
 }
