@@ -321,3 +321,42 @@
 .editable-screenshots-interval input {
   width: 5em;
 }
+
+.editable-screenshots-frame-picker {
+  max-height: 48vh;
+  overflow: auto;
+  padding: var(--size-2-2);
+}
+
+.editable-screenshots-frame-picker:empty {
+  display: none;
+}
+
+.editable-screenshots-frame-picker label {
+  display: grid;
+  grid-template-columns: auto 5rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--size-4-3);
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-frame-picker label:hover,
+.editable-screenshots-frame-picker label:has(input:checked) {
+  background-color: var(--background-modifier-hover);
+}
+
+.editable-screenshots-frame-picker label:has(input:focus-visible) {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: -2px;
+}
+
+.editable-screenshots-frame-picker img {
+  width: 100%;
+  height: 3.5rem;
+  object-fit: contain;
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-s);
+}
