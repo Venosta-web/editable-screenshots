@@ -7,7 +7,7 @@ import { ScreenshotEditor, type NoteImage, type NoteImageGroup } from './editor'
 import { refreshImages } from './embeds';
 import { framePickerNotes, listOnce } from './noteImages';
 import {
-  baseName, imageType, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName, screenshotTypes,
+  baseName, imageType, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName,
   } from './files';
 import { fingerprintOf } from './fingerprint';
 import { recognitionVersion } from './imageText';
@@ -16,7 +16,6 @@ import { ImageTextIndexer } from './ocr/indexer';
 import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
-import { isInOriginalsFolder } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { ScreenshotStore, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
 import { isAnimatedImage } from './webp';
@@ -169,8 +168,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (file instanceof TFile) this.imageText.noteRenamed(file, oldPath);
       if (this.isScreenshot(file)) this.imageText.screenshotRenamed(file, oldPath);
       // A rename the store makes, such as a Screenshot becoming a Screenshot sequence, moves its Originals itself.
-      if (this.isScreenshot(file) && !this.storage.isOwnChange(file.path)
-        && !isInOriginalsFolder(oldPath, this.settings.originalsFolder)) {
+      if (this.isScreenshot(file) && this.store.isScreenshot(oldPath) && !this.storage.isOwnChange(file.path)) {
         void this.moveOriginal(oldPath, file.path);
       }
     }));
@@ -370,8 +368,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   // An image the editor can open: not an Original itself.
   private isScreenshot(file: TAbstractFile | null): file is TFile {
-    return file instanceof TFile && screenshotTypes.has(file.extension.toLowerCase())
-      && !isInOriginalsFolder(file.path, this.settings.originalsFolder);
+    return file instanceof TFile && this.store.isScreenshot(file.path);
   }
 
   private mimeType(file: TFile): string {

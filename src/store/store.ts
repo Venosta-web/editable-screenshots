@@ -1,7 +1,7 @@
 // The Screenshot store: everything kept in an Originals folder. A Screenshot is stored in one of two shapes, an
 // Original with its marks JSON or the Frames of a Screenshot sequence with their `sequence.json` (ADR 0014); callers
 // never see which. It reads and writes only through a Storage and draws only through a Renderer.
-import { baseName, imageType, parentPath, pastedExtensions } from '../files';
+import { baseName, imageType, isScreenshotPath, parentPath, pastedExtensions } from '../files';
 import { fingerprintOf } from '../fingerprint';
 import {
   cropOf, emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, screenshotTextAreas, serializeAnnotations,
@@ -13,7 +13,7 @@ import {
 } from '../sequence';
 import { demuxFrames, isAnimatedImage, muxAnimated } from '../webp';
 import {
-  framesPaths, isSequenceRecord, originalForMarks, originalPaths, originalPathsForFrames, screenshotForFrames, screenshotForOriginal,
+  framesPaths, isInOriginalsFolder, isSequenceRecord, originalForMarks, originalPaths, originalPathsForFrames, screenshotForFrames, screenshotForOriginal,
   sequencePathFor, sequenceRecordIn, sequenceRecordName, type FramesPaths, type OriginalPaths,
 } from './layout';
 import type { Renderer, Storage, StoreSettings } from './ports';
@@ -449,6 +449,14 @@ export class ScreenshotStore {
     const size = { width: image.width, height: image.height };
     image.close();
     return size;
+  }
+
+  /**
+   * Whether the image at a path is a Screenshot the editor can open: a PNG, JPEG or WebP image anywhere except in an
+   * Originals folder, where it is an Original or a Frame.
+   */
+  isScreenshot(path: string): boolean {
+    return isScreenshotPath(path) && !isInOriginalsFolder(path, this.settings().originalsFolder);
   }
 
   /** Whether a Screenshot is a Screenshot sequence the editor made, rather than an animated image from elsewhere. */

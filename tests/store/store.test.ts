@@ -313,4 +313,17 @@ describe('the Screenshot store', () => {
     expect(await store.open('b.png')).toEqual({ kind: 'ready' });
     expect(readFake(storage.bytes('_marks/b.png')).tag).toBe('a');
   });
+
+  it('counts any PNG, JPEG or WebP image as a Screenshot, except an Original or a Frame', () => {
+    const { store, settings } = setup();
+    expect(store.isScreenshot('notes/shot.PNG')).toBe(true);
+    expect(store.isScreenshot('notes/shot.jpeg')).toBe(true);
+    expect(store.isScreenshot('notes/shot.gif')).toBe(false);
+    expect(store.isScreenshot('notes/_originals/shot.png')).toBe(false);
+    expect(store.isScreenshot('notes/_originals/shot.frames/k3f9.png')).toBe(false);
+
+    settings.originalsFolder = '_marks';
+    expect(store.isScreenshot('notes/_originals/shot.png')).toBe(true);
+    expect(store.isScreenshot('notes/_marks/shot.png')).toBe(false);
+  });
 });
