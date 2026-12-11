@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App, TFile } from 'obsidian';
+import { Embeds } from '../src/embeds';
 import { fingerprintOf } from '../src/fingerprint';
 import { recognitionVersion } from '../src/imageText';
 import type { Rect } from '../src/marks';
@@ -56,8 +57,15 @@ function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage
     metadataCache: { getFirstLinkpathDest: vault.getFileByPath },
     workspace: { getLeavesOfType: () => [] },
   } as unknown as App;
+  // The note embeds the Screenshot wherever it is now.
+  const embeds = new Embeds({
+    linkingTo: (path) => (path === activeScreenshot.path ? [note.path] : []),
+    embedsIn: (path) => (path === note.path ? [{ link: activeScreenshot.path, offset: 0 }] : []),
+    resolve: (link) => vault.getFileByPath(link)?.path ?? null,
+  }, (path) => path === activeScreenshot.path);
   const indexer = new ImageTextIndexer({
     app,
+    embeds,
     indexing: () => true,
     indexedFolders: () => ['notes'],
     secondLanguage: () => secondLanguage,
@@ -262,10 +270,7 @@ describe('Background indexing', () => {
     const markdown = section(await fingerprintOf(image), 2, 'eng+deu');
     const { indexer, contents } = vaultWith(markdown, null, 'deu');
     try {
-      indexer.noteChanged(note, { embeds: [{ link: screenshot.path, original: embed, position: {
-        start: { line: 0, col: 0, offset: 0 },
-        end: { line: 0, col: embed.length, offset: embed.length },
-      } }] });
+      indexer.noteChanged(note);
       await vi.advanceTimersByTimeAsync(3000);
       // Wait behind the scheduled write using the same public queue.
       await indexer.update([plainNote], () => {});
@@ -282,10 +287,7 @@ describe('Background indexing', () => {
     const pending = embed + `\n<!-- image-text-pending: ${minimum} screenshot: image.png -->\n\n`;
     const { indexer, contents } = vaultWith(minimum === recognitionVersion ? pending : section('deadbeef', minimum));
     try {
-      indexer.noteChanged(note, { embeds: [{ link: screenshot.path, original: embed, position: {
-        start: { line: 0, col: 0, offset: 0 },
-        end: { line: 0, col: embed.length, offset: embed.length },
-      } }] });
+      indexer.noteChanged(note);
       await vi.advanceTimersByTimeAsync(3000);
       // Wait behind the scheduled write using the same public queue.
       await indexer.update([plainNote], () => {});

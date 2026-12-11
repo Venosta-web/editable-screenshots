@@ -1,5 +1,6 @@
 // Keeps Image text sections in step with the Screenshots that notes in Indexed folders embed (ADRs 0005–0008).
-import { MarkdownView, TFile, getLanguage, getLinkpath, type App, type CachedMetadata } from 'obsidian';
+import { MarkdownView, TFile, getLanguage, getLinkpath, type App } from 'obsidian';
+import type { Embeds } from '../embeds';
 import { fingerprintOf } from '../fingerprint';
 import { framesTextAreaKey, type Rect } from '../marks';
 import {
@@ -14,6 +15,8 @@ import { inIndexedFolders, minimalChange } from './scope';
 
 export interface IndexerHost {
   app: App;
+  /** Which notes embed a Screenshot, and which Screenshots a note embeds. */
+  embeds: Embeds;
   /** Image text recognition is on, and this device is an Indexing device. */
   indexing(): boolean;
   indexedFolders(): readonly string[];
@@ -185,8 +188,7 @@ export class ImageTextIndexer {
   /** A Screenshot changed or appeared: the notes in Indexed folders that embed it get their sections updated. */
   screenshotChanged(file: TFile): void {
     if (!this.host.indexing() || !this.host.isScreenshot(file)) return;
-    for (const [path, targets] of Object.entries(this.host.app.metadataCache.resolvedLinks)) {
-      if (!targets[file.path]) continue;
+    for (const path of this.host.embeds.notesEmbedding(file.path)) {
       const note = this.host.app.vault.getFileByPath(path);
       if (note && this.inScope(note)) this.schedule(note);
     }
@@ -194,11 +196,7 @@ export class ImageTextIndexer {
 
   /** Remembers which Screenshots every note embeds, before the first edit is reported. */
   learnEmbeds(): void {
-    const { metadataCache, vault } = this.host.app;
-    for (const note of vault.getMarkdownFiles()) {
-      const cache = metadataCache.getFileCache(note);
-      if (cache) this.knownEmbeds.set(note.path, this.embedsOf(note, cache));
-    }
+    for (const note of this.host.app.vault.getMarkdownFiles()) this.knownEmbeds.set(note.path, this.embedsOf(note));
   }
 
   /**
@@ -206,8 +204,8 @@ export class ImageTextIndexer {
    * a paste, its sections follow its embeds once its author pauses. Other edits, including the plugin's own
    * writes and removing image text, change nothing.
    */
-  noteChanged(note: TFile, cache: CachedMetadata): void {
-    const embeds = this.embedsOf(note, cache);
+  noteChanged(note: TFile): void {
+    const embeds = this.embedsOf(note);
     const before = this.knownEmbeds.get(note.path) ?? '';
     this.knownEmbeds.set(note.path, embeds);
     if (embeds !== before && this.host.indexing() && this.inScope(note)) this.schedule(note);
@@ -230,13 +228,8 @@ export class ImageTextIndexer {
     return file.path;
   };
 
-  private embedsOf(note: TFile, cache: CachedMetadata): string {
-    const paths = new Set<string>();
-    for (const embed of cache.embeds ?? []) {
-      const file = this.host.app.metadataCache.getFirstLinkpathDest(getLinkpath(embed.link), note.path);
-      if (this.host.isScreenshot(file)) paths.add(file.path);
-    }
-    return [...paths].sort().join('\n');
+  private embedsOf(note: TFile): string {
+    return [...this.host.embeds.screenshotsIn(note.path)].sort().join('\n');
   }
 
   async destroy(): Promise<void> {

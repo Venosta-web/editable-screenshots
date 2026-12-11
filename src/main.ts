@@ -1,10 +1,11 @@
 import {
-  Menu, Modal, Notice, Plugin, Setting, TFile, getLinkpath, type App, type Editor, type MarkdownFileInfo,
+  Menu, Modal, Notice, Plugin, Setting, TFile, type App, type Editor, type MarkdownFileInfo,
   type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { ScreenshotEditor, type NoteImage, type NoteImageGroup } from './editor';
-import { refreshImages } from './embeds';
+import { Embeds, refreshImages } from './embeds';
+import { ObsidianNotes } from './obsidianNotes';
 import { framePickerNotes, listOnce } from './noteImages';
 import {
   baseName, imageType, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName,
@@ -88,6 +89,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   store!: ScreenshotStore;
   // Keeps each Screenshot's Original with it as Screenshots are renamed, deleted and created.
   private pairing!: OriginalPairing;
+  /** Which notes embed a Screenshot, and which Screenshots a note embeds. */
+  private embeds!: Embeds;
   private imageText!: ImageTextIndexer;
   private indexingRun: Promise<void> | null = null;
   private indexingState: IndexingState | null = null;
@@ -103,6 +106,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       stepFallback: defaultStepStyleOf(this.settings),
       legacyLineColour: this.settings.markColour,
     }));
+    this.embeds = new Embeds(new ObsidianNotes(this.app.metadataCache), (path) => this.store.isScreenshot(path));
     this.pairing = new OriginalPairing({
       store: this.store,
       clock: { now: () => Date.now(), setTimeout: (run, delay) => window.setTimeout(run, delay), clearTimeout: (handle) => window.clearTimeout(handle) },
@@ -113,6 +117,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const t = strings();
     this.imageText = new ImageTextIndexer({
       app: this.app,
+      embeds: this.embeds,
       indexing: () => this.settings.imageText && this.indexingHere(),
       indexedFolders: () => this.settings.indexedFolders,
       secondLanguage: () => this.settings.imageTextLanguage,
@@ -134,7 +139,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     });
     this.addCommand({ id: 'remove-image-text', name: t.removeImageText, callback: () => void this.removeImageText() });
     this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => void this.importLanguageData() });
-    this.registerEvent(this.app.metadataCache.on('changed', (file, _data, cache) => this.imageText.noteChanged(file, cache)));
+    this.registerEvent(this.app.metadataCache.on('changed', (file) => this.imageText.noteChanged(file)));
 
     this.addCommand({
       id: 'edit-screenshot',
@@ -431,7 +436,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private async noteFrameImages(current: TFile, openedFrom?: string): Promise<NoteImageGroup[]> {
     const { vault, workspace } = this.app;
     const opened = openedFrom ? vault.getFileByPath(openedFrom) : null;
-    const embedding = opened ? [] : this.embeddingNotes(current);
+    const embedding = opened ? [] : this.embeds.notesEmbedding(current.path);
     const paths = framePickerNotes(opened?.path ?? null, workspace.getActiveFile()?.path ?? null, embedding);
     const notes = paths.flatMap((path) => vault.getFileByPath(path) ?? []);
     const groups: NoteImageGroup[] = [];
@@ -439,26 +444,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return listOnce(groups, ({ file }) => file.path);
   }
 
-  // The notes that embed `file`, not merely link to it.
-  private embeddingNotes(file: TFile): string[] {
-    const { metadataCache } = this.app;
-    return Object.entries(metadataCache.resolvedLinks)
-      .filter(([path, targets]) => path.endsWith('.md') && targets[file.path])
-      .map(([path]) => path)
-      .filter((path) => (metadataCache.getCache(path)?.embeds ?? [])
-        .some((embed) => metadataCache.getFirstLinkpathDest(getLinkpath(embed.link), path)?.path === file.path));
-  }
-
   private async noteImagesIn(note: TFile, current: TFile): Promise<NoteImage[]> {
-    const { vault, metadataCache } = this.app;
-    const embeds = [...(metadataCache.getFileCache(note)?.embeds ?? [])];
-    embeds.sort((a, b) => a.position.start.offset - b.position.start.offset);
-    const seen = new Set([current.path]);
+    const { vault } = this.app;
     const images: NoteImage[] = [];
-    for (const embed of embeds) {
-      const file = metadataCache.getFirstLinkpathDest(getLinkpath(embed.link), note.path);
-      if (!this.isScreenshot(file) || seen.has(file.path)) continue;
-      seen.add(file.path);
+    for (const path of this.embeds.screenshotsIn(note.path)) {
+      const file = vault.getFileByPath(path);
+      if (!file || path === current.path) continue;
       try {
         // A Frame must be a still image. Inspect the displayed file, including for plugin-made sequences.
         const bytes = await vault.readBinary(file);
@@ -528,18 +519,15 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const view = this.app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view)
       .find((candidate) => candidate.containerEl.contains(embed));
     const notePath = (view as { file?: TFile | null } | undefined)?.file?.path ?? '';
-    const file = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(link), notePath);
-    return this.isScreenshot(file) ? { file, notePath } : null;
+    const path = this.embeds.screenshotFor(link, notePath);
+    const file = path ? this.app.vault.getFileByPath(path) : null;
+    return file ? { file, notePath } : null;
   }
 
   private screenshotAtCursor(editor: Editor, note: TFile): TFile | null {
     const cursor = editor.getCursor();
-    const embeds = [...editor.getLine(cursor.line).matchAll(/!\[\[([^\]\n]+?)\]\]/g)];
-    const embed = embeds.find((match) => cursor.ch >= match.index && cursor.ch <= match.index + match[0].length) ?? embeds[0];
-    const target = embed?.[1]?.split('|')[0];
-    if (!target) return null;
-    const file = this.app.metadataCache.getFirstLinkpathDest(getLinkpath(target), note.path);
-    return this.isScreenshot(file) ? file : null;
+    const path = this.embeds.screenshotAt(note.path, editor.getLine(cursor.line), cursor.ch);
+    return path ? this.app.vault.getFileByPath(path) : null;
   }
 
   private async saveScreenshot(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, context: EditContext): Promise<void> {
@@ -551,9 +539,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   // An image Obsidian pasted as `Pasted image …` gets its note and heading name when it is first saved.
   private async renamePastedImage(file: TFile, { notePath, line }: EditContext): Promise<void> {
     if (!this.settings.renamePasted || !pastedImageName.test(file.basename)) return;
-    const { vault, metadataCache, fileManager } = this.app;
-    const embeddedIn = Object.entries(metadataCache.resolvedLinks)
-      .find(([path, targets]) => path.endsWith('.md') && targets[file.path])?.[0];
+    const { vault, fileManager } = this.app;
+    const embeddedIn = this.embeds.notesEmbedding(file.path)[0];
     const note = vault.getFileByPath(notePath ?? '') ?? vault.getFileByPath(embeddedIn ?? '');
     if (!note) return;
     const markdown = await vault.cachedRead(note);
