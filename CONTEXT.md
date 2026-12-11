@@ -14,6 +14,10 @@ _Avoid_: Image (when the editable kind is meant), picture, rendered screenshot
 The copy of a Screenshot as it was before any mark or crop, kept beside it so the marks stay editable. In a Screenshot sequence each Frame has its own Original.
 _Avoid_: Source image, backup
 
+**Originals folder**:
+The folder beside a Screenshot, under the name chosen in Settings, that keeps its Original and marks, or the Frames of a Screenshot sequence. Every folder with an edited Screenshot has one of its own; changing the name in Settings can move all of them to it.
+_Avoid_: Backup folder, hidden folder
+
 **Screenshot copy**:
 A Screenshot made by duplicating another. On its first edit it gets its own Original, marks and Text areas (for a Screenshot sequence, its own Frames), copied from its source, and the two diverge from then on.
 _Avoid_: Duplicate (unlike the OneNote add-in, a copy's marks stay editable)

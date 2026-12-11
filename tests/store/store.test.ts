@@ -1,0 +1,220 @@
+import { describe, expect, it } from 'vitest';
+import { fingerprintOf } from '../../src/fingerprint';
+import { defaultLineStyle } from '../../src/lineStyle';
+import { emptyAnnotations, serializeAnnotations, type Annotations, type Mark } from '../../src/marks';
+import { readSequence } from '../../src/sequence';
+import { defaultStepStyle } from '../../src/stepStyle';
+import type { StoreSettings } from '../../src/store/ports';
+import { ScreenshotStore, type Shot } from '../../src/store/store';
+import { isAnimatedImage, muxAnimated } from '../../src/webp';
+import { fakeImage, readFake, type FakeBitmap } from '../support/fakeRenderer';
+import { FakeRenderer } from '../support/fakeRenderer';
+import { MemoryStorage } from '../support/memoryStorage';
+
+function setup(overrides: Partial<StoreSettings> = {}) {
+  const settings: StoreSettings = {
+    originalsFolder: '_originals', pixelation: 'reversible', stepFallback: defaultStepStyle,
+    legacyLineColour: defaultLineStyle.colour, ...overrides,
+  };
+  const storage = new MemoryStorage();
+  const renderer = new FakeRenderer();
+  const store = new ScreenshotStore(storage, renderer, () => settings);
+  return { storage, renderer, store, settings };
+}
+
+const highlight = (x = 2): Mark => ({ type: 'highlight', x, y: 2, w: 10, h: 8, ...defaultLineStyle });
+const pixelate = (x = 4): Mark => ({ type: 'pixelate', x, y: 4, w: 12, h: 6 });
+const marked = (...marks: Mark[]): Annotations => ({ ...emptyAnnotations(), marks });
+const tagOf = (shot: Shot) => (shot.image as FakeBitmap).tag;
+
+type Store = ReturnType<typeof setup>['store'];
+
+/** Opens a Screenshot as the editor does and saves its Frames with these states, in this order. */
+async function saveStates(store: Store, path: string, states: Annotations[], extra: Shot[] = []): Promise<string> {
+  const { frames, interval } = await store.load(path);
+  const shots = [...frames, ...extra];
+  const edited = states.map((state, index) => ({ shot: shots[index]!, state }));
+  return (await store.save(path, { frames: edited, interval })).path;
+}
+
+/** A Screenshot sequence `shot.webp` with the Frames tagged `one` and `two`, the first with a Highlight. */
+async function sequence(store: Store, storage: MemoryStorage): Promise<void> {
+  storage.put('shot.webp', fakeImage('one'));
+  const two = await store.frameFromBytes(fakeImage('two').buffer, 'image/png');
+  await saveStates(store, 'shot.webp', [marked(highlight()), emptyAnnotations()], [two]);
+}
+
+const framesFolder = '_originals/shot.frames';
+const framesIn = (storage: MemoryStorage) => Object.keys(storage.snapshot()).filter((path) => path.startsWith(`${framesFolder}/`));
+
+describe('the Screenshot store', () => {
+  it('never gives a PNG the Frames of the Screenshot sequence beside it', async () => {
+    const { store, storage } = setup();
+    await sequence(store, storage);
+    const frames = framesIn(storage).map((path) => [path, storage.snapshot()[path]]);
+    storage.put('shot.png', fakeImage('png'));
+
+    expect(await store.open('shot.png')).toEqual({ kind: 'ready' });
+    const loaded = await store.load('shot.png');
+    expect(loaded.frames.map(tagOf)).toEqual(['png']);
+    await saveStates(store, 'shot.png', [marked(highlight())]);
+
+    expect(framesIn(storage).map((path) => [path, storage.snapshot()[path]])).toEqual(frames);
+    expect((await store.load('shot.webp')).frames.map(tagOf)).toEqual(['one', 'two']);
+  });
+
+  it('refuses a Screenshot sequence changed into another animated image before trashing its Frames', async () => {
+    const { store, storage } = setup();
+    await sequence(store, storage);
+    storage.put('shot.webp', muxAnimated([fakeImage('x'), fakeImage('y')], { width: 40, height: 30 }, 500));
+
+    expect(await store.open('shot.webp')).toEqual({ kind: 'outside-edit', restoreFrom: 'frames' });
+    expect(await store.keep('shot.webp', 'frames')).toEqual({ kind: 'animated' });
+    expect(framesIn(storage)).toHaveLength(3);
+    expect(storage.trashed).toEqual([]);
+
+    // Changed into a still image, keeping it lets the Frames go.
+    storage.put('shot.webp', fakeImage('still'));
+    expect(await store.keep('shot.webp', 'frames')).toEqual({ kind: 'ready' });
+    expect(storage.trashed).toEqual([framesFolder]);
+  });
+
+  it('writes nothing when a Frame fails to render', async () => {
+    const { store, storage, renderer } = setup();
+    await sequence(store, storage);
+    const before = storage.snapshot();
+
+    renderer.failOnce((method) => method === 'renderFrame');
+    await expect(saveStates(store, 'shot.webp', [marked(highlight(1), highlight(3)), marked(highlight())])).rejects.toThrow();
+    expect(storage.snapshot()).toEqual(before);
+
+    storage.put('plain.png', fakeImage('plain'));
+    const plain = storage.snapshot();
+    renderer.failOnce((method) => method === 'renderShot');
+    await expect(saveStates(store, 'plain.png', [marked(highlight())])).rejects.toThrow();
+    expect(storage.snapshot()).toEqual(plain);
+  });
+
+  it('leaves the marks as they were when a save fails after rendering, so the next open sees an Outside edit', async () => {
+    const { store, storage } = setup();
+    storage.put('shot.png', fakeImage('shot'));
+    await saveStates(store, 'shot.png', [marked(highlight())]);
+    const marks = storage.text('_originals/shot.json');
+
+    storage.failOnce((operation, path) => operation === 'write' && path.endsWith('.json'));
+    await expect(saveStates(store, 'shot.png', [marked(highlight(1), highlight(5))])).rejects.toThrow();
+
+    expect(storage.text('_originals/shot.json')).toBe(marks);
+    expect(await store.open('shot.png')).toEqual({ kind: 'outside-edit', restoreFrom: 'original' });
+  });
+
+  it('turns a Screenshot sequence down to one Frame into a plain Screenshot', async () => {
+    const { store, storage } = setup();
+    await sequence(store, storage);
+    const { frames, interval } = await store.load('shot.webp');
+
+    const path = (await store.save('shot.webp', { frames: [{ shot: frames[1]!, state: marked(highlight()) }], interval })).path;
+
+    expect(path).toBe('shot.webp');
+    expect(storage.trashed).toEqual([framesFolder]);
+    expect(readFake(storage.bytes('_originals/shot.webp')).tag).toBe('two');
+    expect(await store.open('shot.webp')).toEqual({ kind: 'ready' });
+    const plain = await store.load('shot.webp');
+    expect(plain.frames.map(tagOf)).toEqual(['two']);
+    expect(plain.frames[0]!.state.marks).toHaveLength(1);
+  });
+
+  it('makes the Original the Screenshot again when no crop, mark or Text area is left', async () => {
+    const { store, storage } = setup();
+    storage.put('shot.png', fakeImage('shot'));
+    await saveStates(store, 'shot.png', [marked(highlight())]);
+
+    await saveStates(store, 'shot.png', [emptyAnnotations()]);
+
+    expect(readFake(storage.bytes('shot.png')).tag).toBe('shot');
+    expect(await storage.exists('_originals')).toBe(false);
+  });
+
+  it('renames a Screenshot that gets a second Frame to .webp, with its own Original as Frame 1', async () => {
+    const { store, storage } = setup();
+    storage.put('shot.png', fakeImage('one'));
+    await saveStates(store, 'shot.png', [marked(highlight())]);
+    const two = await store.frameFromBytes(fakeImage('two').buffer, 'image/png');
+
+    const path = await saveStates(store, 'shot.png', [marked(highlight()), emptyAnnotations()], [two]);
+
+    expect(path).toBe('shot.webp');
+    expect(await storage.exists('shot.png')).toBe(false);
+    expect(isAnimatedImage(storage.bytes('shot.webp'))).toBe(true);
+    expect(await storage.exists('_originals/shot.png')).toBe(false);
+    expect(await storage.exists('_originals/shot.json')).toBe(false);
+    const record = readSequence(storage.text(`${framesFolder}/sequence.json`));
+    expect(record?.fingerprint).toBe(await fingerprintOf(storage.bytes('shot.webp').slice().buffer));
+    const loaded = await store.load('shot.webp');
+    expect(loaded.frames.map(tagOf)).toEqual(['one', 'two']);
+    expect(loaded.frames.map((frame) => frame.state.marks.length)).toEqual([1, 0]);
+  });
+
+  it('never leaves a clear Original with Secure pixelation, also when a failed save is repeated', async () => {
+    const { store, storage } = setup({ pixelation: 'secure' });
+    storage.put('shot.png', fakeImage('clear'));
+    const { frames, interval } = await store.load('shot.png');
+    const edited = { frames: [{ shot: frames[0]!, state: marked(pixelate()) }], interval };
+
+    storage.failOnce((operation) => operation === 'modifyScreenshot');
+    await expect(store.save('shot.png', edited)).rejects.toThrow();
+    await store.save('shot.png', edited);
+
+    const images = Object.keys(storage.snapshot()).filter((path) => path.startsWith('_originals/') && !path.endsWith('.json'));
+    expect(images).toEqual(['_originals/shot.png']);
+    expect(readFake(storage.bytes('_originals/shot.png')).tag).toBe('burned(clear)');
+    expect((await store.load('shot.png')).frames[0]!.burnedAreas).toBe('4,4,12,6');
+  });
+
+  it('trusts marks saved before Fingerprints existed to match their Screenshot', async () => {
+    const { store, storage } = setup();
+    storage.put('shot.png', fakeImage('shot'));
+    await saveStates(store, 'shot.png', [marked(highlight())]);
+    storage.put('shot.png', fakeImage('changed outside'));
+    expect(await store.open('shot.png')).toEqual({ kind: 'outside-edit', restoreFrom: 'original' });
+
+    storage.put('_originals/shot.json', serializeAnnotations(marked(highlight())));
+    expect(await store.open('shot.png')).toEqual({ kind: 'ready' });
+  });
+
+  it('makes a Frame from a Note image with its marks and the Note image\'s Fingerprint', async () => {
+    const { store, storage } = setup();
+    storage.put('other.png', fakeImage('other'));
+    await saveStates(store, 'other.png', [marked(highlight())]);
+    const fingerprint = await fingerprintOf(storage.bytes('other.png').slice().buffer);
+
+    const frame = await store.frameFromNoteImage('other.png', fingerprint);
+    expect(tagOf(frame)).toBe('other');
+    expect(frame.state.marks).toHaveLength(1);
+    expect(frame.source).toBe(fingerprint);
+
+    // After an Outside edit the marks no longer describe the image, so the Frame starts from what the note shows.
+    storage.put('other.png', fakeImage('edited outside'));
+    const changed = await fingerprintOf(storage.bytes('other.png').slice().buffer);
+    const fresh = await store.frameFromNoteImage('other.png', changed);
+    expect(tagOf(fresh)).toBe('edited outside');
+    expect(fresh.state.marks).toEqual([]);
+    expect(fresh.source).toBe(changed);
+  });
+
+  it('gives a Screenshot copy a copy of the Original when it opens, unless it was just pasted', async () => {
+    const { store, storage } = setup();
+    storage.put('a.png', fakeImage('a'));
+    await saveStates(store, 'a.png', [marked(highlight())]);
+    storage.put('b.png', storage.bytes('a.png'));
+    storage.put('c.png', storage.bytes('a.png'));
+
+    expect(await store.open('b.png')).toEqual({ kind: 'ready' });
+    expect(await store.open('c.png', { pasted: true })).toEqual({ kind: 'ready' });
+
+    expect(readFake(storage.bytes('_originals/b.png')).tag).toBe('a');
+    expect(await storage.exists('_originals/a.png')).toBe(true);
+    expect(await storage.exists('_originals/c.png')).toBe(false);
+    expect((await store.load('b.png')).frames[0]!.state.marks).toHaveLength(1);
+  });
+});

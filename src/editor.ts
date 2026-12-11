@@ -8,7 +8,7 @@ import {
   tools, undoCode, type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, dragHandle, emptyAnnotations, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible, moveMark,
+  clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible, moveMark,
   pixelationArea,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
@@ -17,28 +17,12 @@ import { pastedExtensions } from './files';
 import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
 import { clampInterval, defaultInterval, firstStepNumbers, maxInterval, minInterval } from './sequence';
-import { isAnimatedImage } from './webp';
+import { StoreError, type EditedFrame, type ScreenshotFrames, type Shot } from './store/store';
 import type { Pixelation } from './settings';
 import {
   paletteEntry, sameStepStyle, stepPalette, stepRadii, stepSizes, stepStyleOf, type PaletteId, type StepColours, type StepSize,
   type StepStyle,
 } from './stepStyle';
-
-export interface Shot {
-  /** The Frame's id in a Screenshot sequence, or null for a Screenshot's own Original. */
-  id: string | null;
-  /** The bytes of the Original, or of the image itself when it has none yet. */
-  bytes: ArrayBuffer;
-  /** The MIME type of `bytes`. */
-  type: string;
-  image: ImageBitmap;
-  hasOriginal: boolean;
-  state: Annotations;
-  /** The pixelation already burned into the Original, as `pixelationKey` gives it, or null. */
-  burnedAreas: string | null;
-  /** The Fingerprint of the Note image the Frame was made from, or null (ADR 0018). */
-  source: string | null;
-}
 
 /** A still Screenshot embedded in the note, with the Fingerprint of the image the note shows. */
 export interface NoteImage {
@@ -52,19 +36,6 @@ export interface NoteImageGroup {
   items: NoteImage[];
 }
 
-/** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
-export interface ScreenshotFrames<F = Shot> {
-  frames: F[];
-  /** How long each Frame shows, in milliseconds. */
-  interval: number;
-}
-
-/** A Frame as the editor leaves it: the Shot it was loaded as, with its crop, marks and Text areas now. */
-export interface EditedFrame {
-  shot: Shot;
-  state: Annotations;
-}
-
 // The longest side of a Frame's thumbnail in the filmstrip, in CSS pixels.
 const thumbnailSize = 96;
 
@@ -75,6 +46,10 @@ export interface EditorHost {
   noteImages(): Promise<NoteImageGroup[]>;
   /** A new Frame made from a Note image, with its marks still editable where its Original allows. */
   noteFrame(image: NoteImage): Promise<Shot>;
+  /** A new Frame from image bytes, such as a pasted image. Throws a StoreError for an animated or unreadable one. */
+  frameFromBytes(bytes: ArrayBuffer, type: string): Promise<Shot>;
+  /** A copy of a Frame that saving gives an Original of its own. */
+  copyFrame(shot: Shot): Shot;
   style(): MarkStyle;
   /** The Default step style. */
   stepStyle(): StepStyle;
@@ -1037,7 +1012,7 @@ export class ScreenshotEditor extends Modal {
   private duplicateFrame(index: number): void {
     const frame = this.frames[index];
     if (!frame) return;
-    const shot = this.holdShot({ ...frame.shot, id: null, hasOriginal: false });
+    const shot = this.holdShot(this.host.copyFrame(frame.shot));
     const state = JSON.parse(JSON.stringify(frame.state)) as Annotations;
     this.commit(() => this.frames.splice(index + 1, 0, { shot, state }));
     this.showFrame(index + 1);
@@ -1115,19 +1090,17 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async decodeFrame(bytes: ArrayBuffer, type: string): Promise<Shot | null> {
-    if (isAnimatedImage(new Uint8Array(bytes))) {
-      new Notice(this.t.animatedRefused);
-      return null;
-    }
-    let image: ImageBitmap;
     try {
-      image = await createImageBitmap(new Blob([bytes], { type }));
+      return await this.host.frameFromBytes(bytes, type);
     } catch (error) {
-      console.error('Editable Screenshots: the Frame image could not be read', error);
-      new Notice(this.t.openFailed);
+      if (error instanceof StoreError && error.kind === 'animated') {
+        new Notice(this.t.animatedRefused);
+      } else {
+        console.error('Editable Screenshots: the Frame image could not be read', error);
+        new Notice(this.t.openFailed);
+      }
       return null;
     }
-    return { id: null, bytes, type, image, hasOriginal: false, state: emptyAnnotations(), burnedAreas: null, source: null };
   }
 
   private insertFrames(shots: Shot[]): boolean {
