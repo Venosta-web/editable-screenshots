@@ -32,9 +32,6 @@ export function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
 }
 
-/** An Original whose pixelation is not burned in yet: a plain Screenshot's, or one Frame's of a Screenshot sequence. */
-export type ClearOriginal = { marks: string } | { record: string; frameId: string };
-
 export function isScreenshotPath(path: string): boolean {
   const extension = path.includes('.') ? path.slice(path.lastIndexOf('.') + 1).toLowerCase() : '';
   return screenshotTypes.has(extension);

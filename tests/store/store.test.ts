@@ -217,4 +217,50 @@ describe('the Screenshot store', () => {
     expect(await storage.exists('_originals/c.png')).toBe(false);
     expect((await store.load('b.png')).frames[0]!.state.marks).toHaveLength(1);
   });
+
+  it('lists the Originals whose pixelation is not burned in, a Frame\'s included', async () => {
+    const { store, storage } = setup();
+    storage.put('a.png', fakeImage('a'));
+    await saveStates(store, 'a.png', [marked(pixelate())]);
+    storage.put('b.png', fakeImage('b'));
+    await saveStates(store, 'b.png', [marked(highlight())]);
+    storage.put('shot.webp', fakeImage('one'));
+    const two = await store.frameFromBytes(fakeImage('two').buffer, 'image/png');
+    await saveStates(store, 'shot.webp', [marked(pixelate()), marked(highlight())], [two]);
+
+    expect((await store.clearOriginals()).count).toBe(2);
+  });
+
+  it('burns pixelation into clear Originals without making their Screenshots look changed outside', async () => {
+    const { store, storage } = setup();
+    storage.put('a.png', fakeImage('a'));
+    await saveStates(store, 'a.png', [marked(pixelate())]);
+    storage.put('shot.webp', fakeImage('one'));
+    const two = await store.frameFromBytes(fakeImage('two').buffer, 'image/png');
+    await saveStates(store, 'shot.webp', [marked(pixelate()), emptyAnnotations()], [two]);
+    const sequenceBefore = readSequence(storage.text(`${framesFolder}/sequence.json`));
+
+    expect(await store.burnIn(await store.clearOriginals())).toEqual({ burned: 2, failed: 0 });
+
+    expect(readFake(storage.bytes('_originals/a.png')).tag).toBe('burned(a)');
+    const frames = (await store.load('shot.webp')).frames;
+    expect(frames.map(tagOf)).toEqual(['burned(one)', 'two']);
+    expect(frames[0]!.burnedAreas).toBe('4,4,12,6');
+    expect(readSequence(storage.text(`${framesFolder}/sequence.json`))?.fingerprint).toBe(sequenceBefore?.fingerprint);
+    expect(await store.open('a.png')).toEqual({ kind: 'ready' });
+    expect(await store.open('shot.webp')).toEqual({ kind: 'ready' });
+    expect((await store.clearOriginals()).count).toBe(0);
+  });
+
+  it('burns in the other Originals when one fails', async () => {
+    const { store, storage, renderer } = setup();
+    for (const name of ['a', 'b']) {
+      storage.put(`${name}.png`, fakeImage(name));
+      await saveStates(store, `${name}.png`, [marked(pixelate())]);
+    }
+
+    renderer.failOnce((method) => method === 'burnPixelation');
+    expect(await store.burnIn(await store.clearOriginals())).toEqual({ burned: 1, failed: 1 });
+    expect((await store.clearOriginals()).count).toBe(1);
+  });
 });

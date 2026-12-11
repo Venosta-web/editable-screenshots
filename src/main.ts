@@ -8,18 +8,15 @@ import { refreshImages } from './embeds';
 import { framePickerNotes, listOnce } from './noteImages';
 import {
   baseName, imageType, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName, screenshotTypes,
-  type ClearOriginal,
-} from './files';
+  } from './files';
 import { fingerprintOf } from './fingerprint';
 import { recognitionVersion } from './imageText';
 import { strings, type Strings } from './i18n';
-import { pixelations, readAnnotations, readRecord, serializeAnnotations } from './marks';
 import { ImageTextIndexer } from './ocr/indexer';
 import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
-import { burnPixelation, themeFont, type MarkStyle } from './render';
-import { fitToImage, readSequence, serializeSequence } from './sequence';
+import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
-import { isInOriginalsFolder, isSequenceRecord, originalForMarks, sequenceRecordIn } from './store/layout';
+import { isInOriginalsFolder, isSequenceRecord, sequenceRecordIn } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { ScreenshotStore, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
 import { isAnimatedImage } from './webp';
@@ -103,7 +100,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private readonly pastedFiles = new Set<string>();
   private storage!: ObsidianStorage;
   // Every Original, marks JSON and Frame of the vault's Screenshots.
-  private store!: ScreenshotStore;
+  store!: ScreenshotStore;
   private imageText!: ImageTextIndexer;
   private indexingRun: Promise<void> | null = null;
   private indexingState: IndexingState | null = null;
@@ -646,100 +643,6 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (isSequenceRecord(record) && await adapter.exists(record)) records.push(record);
     }
     return records;
-  }
-
-  // Each Original whose pixelation is not burned in yet, a Frame's of a Screenshot sequence included.
-  async findClearOriginals(): Promise<ClearOriginal[]> {
-    const { adapter } = this.app.vault;
-    const unbounded = { width: Infinity, height: Infinity };
-    const clear: ClearOriginal[] = [];
-    for (const folder of await this.findOriginalsFolders(this.settings.originalsFolder)) {
-      const { files, folders } = await adapter.list(folder);
-      for (const file of files) {
-        const path = file.replace(/^\/+/, '');
-        if (!path.endsWith('.json')) continue;
-        const text = await adapter.read(path);
-        if (!readRecord(text).burned && pixelations(readAnnotations(text, unbounded)).length) clear.push({ marks: path });
-      }
-      for (const record of await this.sequenceRecords(folders)) {
-        for (const frame of readSequence(await adapter.read(record))?.frames ?? []) {
-          if (!frame.burned && pixelations(frame.state).length) clear.push({ record, frameId: frame.id });
-        }
-      }
-    }
-    return clear;
-  }
-
-  async burnInOriginals(originals: ClearOriginal[]): Promise<void> {
-    const t = strings();
-    let burned = 0;
-    let failed = false;
-    const frames = new Map<string, Set<string>>();
-    for (const original of originals) {
-      if ('record' in original) {
-        frames.set(original.record, (frames.get(original.record) ?? new Set()).add(original.frameId));
-        continue;
-      }
-      try {
-        if (await this.burnInOriginal(original.marks)) burned++;
-      } catch (error) {
-        failed = true;
-        console.error(`Editable Screenshots: the pixelation of ${original.marks} could not be burned in`, error);
-      }
-    }
-    for (const [record, ids] of frames) {
-      try {
-        burned += await this.burnInFrames(record, ids);
-      } catch (error) {
-        failed = true;
-        console.error(`Editable Screenshots: the pixelation of ${record} could not be burned in`, error);
-      }
-    }
-    new Notice(t.burnDone(burned));
-    if (failed) new Notice(t.burnFailed);
-  }
-
-  private async burnInOriginal(marks: string): Promise<boolean> {
-    const { adapter } = this.app.vault;
-    const { files } = await adapter.list(parentPath(marks));
-    const original = originalForMarks(marks, files.map((path) => path.replace(/^\/+/, '')));
-    if (!original) return false;
-    const type = imageType(original);
-    const image = await createImageBitmap(new Blob([await adapter.readBinary(original)], { type }));
-    try {
-      const text = await adapter.read(marks);
-      const state = readAnnotations(text, image, defaultStepStyleOf(this.settings), this.settings.markColour);
-      await adapter.writeBinary(original, await burnPixelation(image, state, this.style(), type, strings().renderFailed));
-      await adapter.write(marks, serializeAnnotations(state, { fingerprint: readRecord(text).fingerprint, burned: true }));
-      return true;
-    } finally {
-      image.close();
-    }
-  }
-
-  // The Screenshot sequence itself does not change, so its Fingerprint stays.
-  private async burnInFrames(recordPath: string, ids: Set<string>): Promise<number> {
-    const { adapter } = this.app.vault;
-    const sequence = readSequence(await adapter.read(recordPath), defaultStepStyleOf(this.settings), this.settings.markColour);
-    if (!sequence) return 0;
-    const folder = parentPath(recordPath);
-    let burned = 0;
-    for (const frame of sequence.frames) {
-      const path = `${folder}/${frame.original}`;
-      if (!ids.has(frame.id) || frame.burned || !(await adapter.exists(path))) continue;
-      const type = imageType(frame.original);
-      const image = await createImageBitmap(new Blob([await adapter.readBinary(path)], { type }));
-      try {
-        frame.state = fitToImage(frame.state, image);
-        await adapter.writeBinary(path, await burnPixelation(image, frame.state, this.style(), type, strings().renderFailed));
-        frame.burned = true;
-        burned++;
-      } finally {
-        image.close();
-      }
-    }
-    await adapter.write(recordPath, serializeSequence(sequence));
-    return burned;
   }
 
   private async pruneFolder(folder: string): Promise<void> {
