@@ -483,6 +483,12 @@ export class ScreenshotStore {
     return { fingerprint: marks ? readRecord(await this.storage.read(paths.marks)).fingerprint : null };
   }
 
+  /** The Fingerprint of the Screenshot at a path as it is now, or null when there is none. */
+  async screenshotFingerprint(path: string): Promise<string | null> {
+    if (!(await this.storage.exists(path))) return null;
+    return fingerprintOf(await this.storage.readScreenshot(path));
+  }
+
   /** Moves a Screenshot's Original, marks and Frames to follow the Screenshot to a new path. Throws when one can't. */
   async moveOriginal(from: string, to: string): Promise<void> {
     const target = this.originalPaths(to);
