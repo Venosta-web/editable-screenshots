@@ -4,7 +4,7 @@ Mark up screenshots in Obsidian with **step markers**, **highlights**, **arrows*
 
 The note embeds an ordinary image with the marks drawn in, so it looks the same on GitHub, in exports and on devices without the plugin.
 
-![Clicking the pen on an embedded screenshot, deleting step marker 1 so the others renumber, moving a highlight, deleting an arrow and saving: the embed in the note updates at once](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/demo.gif)
+![Clicking the pen on an embedded screenshot, deleting step marker 1 so the others renumber, moving a highlight to another row, pixelating the email addresses, cropping away the empty space and saving: the embed in the note updates at once](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/demo.gif)
 
 ## Install
 
@@ -68,6 +68,8 @@ PNG, JPEG and WebP images are supported. Animated images can't be edited, except
 
 A **Screenshot sequence** shows several screenshots in one place, one after another in a loop, for example each step of a setup. The note embeds it like any other image: it is an animated WebP, so it plays on GitHub, in exports and on devices without the plugin.
 
+![Opening the first of three screenshots in a note, adding the other two as Frames with Add Frame, dragging the last Frame forward in the filmstrip so the step numbers follow, and saving: the embed in the note plays the Frames in a loop](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/sequence.gif)
+
 - Click **Add Frame** beneath the image to choose other still images embedded in the same note. Select one or more thumbnails and click **Add selected**. The images go after the current Frame in note order. Each Frame gets a copy of the image the way a copied screenshot does: its marks, crop and text areas stay editable, and from then on the two are independent. An image marked up in another tool, or one changed in another program since it was last saved here, comes in as it appears in the note. The source images stay in the note.
 - An image that is already a Frame of the sequence is listed as **Already a Frame** and can't be picked again, until you edit it or delete its Frame. Frames added from the clipboard, or with an earlier version of the plugin, don't count.
 - Choose **From clipboard** or **paste** a screenshot directly into the editor to add it as the next Frame. When you open the editor from the file explorer, **Add Frame** reads the clipboard directly.
@@ -87,7 +89,11 @@ Frames of different sizes aren't scaled. The sequence is as wide and as tall as 
 
 ## Text in screenshots
 
-Obsidian's search can't read the text inside an image. With **Recognize text in screenshots** turned on, the plugin reads the text in screenshots embedded in notes in the folders you choose, and writes it into a collapsed **Image text** section beneath each embed:
+Obsidian's search can't read the text inside an image. With **Recognize text in screenshots** turned on, the plugin reads the text in screenshots embedded in notes in the folders you choose, and writes it into a collapsed **Image text** section beneath each embed.
+
+![Pasting a screenshot of an error dialog into a note in an Indexed folder: an Image text section appears beneath it with the dialog's text, and searching for the error code finds the note](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/text-in-screenshots.gif)
+
+In Source mode, the section looks like this:
 
 ```markdown
 ![[QNAP – Speicherpool erstellen.webp]]
