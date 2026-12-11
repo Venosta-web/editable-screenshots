@@ -50,3 +50,8 @@ export function languagesToRead(second: SecondLanguage, interfaceLanguage: strin
 export function languageForHash(sha256: string): string | null {
   return Object.entries(languageFiles).find(([, file]) => file.sha256 === sha256)?.[0] ?? null;
 }
+
+/** A language's name for the user, by its code; the code itself for one this version doesn't know. */
+export function languageName(code: string): string {
+  return ocrLanguages.find((language) => language.code === code)?.name ?? code;
+}

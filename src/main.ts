@@ -11,10 +11,10 @@ import {
   baseName, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName,
   } from './files';
 import { fingerprintOf } from './fingerprint';
-import { recognitionVersion } from './imageText';
 import { strings, type Strings } from './i18n';
 import { ImageTextIndexer } from './ocr/indexer';
-import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
+import { IndexingRun } from './ocr/indexingRun';
+import { obsidianIndexingUi } from './ocr/ui';
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
 import { ObsidianStorage } from './store/obsidian';
@@ -22,14 +22,10 @@ import { OriginalPairing, type Clock } from './store/pairing';
 import { ScreenshotStore, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
 import { isAnimatedImage } from './webp';
 import {
-  SettingsTab, defaultLineStyleOf, defaultStepStyleOf, readSettings, storedPixelation, type IndexingState, type LanguageData,
+  SettingsTab, defaultLineStyleOf, defaultStepStyleOf, readSettings, storedPixelation,
   type Settings, type SettingsHost,
 } from './settings';
 
-// Per device, not in the synced settings: whether this device is an Indexing device.
-const indexingHereKey = 'editable-screenshots-indexing-here';
-// The recognitionVersion this device last told the user about (ADR 0010).
-const recognitionNoticeKey = 'editable-screenshots-recognition-notice';
 const hideImageTextClass = 'editable-screenshots-hide-image-text';
 
 type OutsideEditChoice = 'keep' | 'restore';
@@ -92,9 +88,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   /** Which notes embed a Screenshot, and which Screenshots a note embeds. */
   private embeds!: Embeds;
   private imageText!: ImageTextIndexer;
-  private indexingRun: Promise<void> | null = null;
-  private indexingState: IndexingState | null = null;
-  private readonly indexingListeners = new Set<() => void>();
+  /** Index embedded images, Stop, Remove image text, Language data and whether this device indexes. */
+  indexing!: IndexingRun;
 
   override async onload(): Promise<void> {
     const data: unknown = await this.loadData();
@@ -119,31 +114,39 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       isOwnChange: (path) => this.storage.isOwnChange(path),
       onMoveFailed: (path) => new Notice(strings().moveOriginalFailed(baseName(path))),
     });
-    this.addSettingTab(new SettingsTab(this.app, this));
     const t = strings();
     this.imageText = new ImageTextIndexer({
       store: this.store,
       notes,
       embeds: this.embeds,
       clock,
-      indexing: () => this.settings.imageText && this.indexingHere(),
+      indexing: () => this.settings.imageText && this.indexing.here(),
       indexedFolders: () => this.settings.indexedFolders,
       secondLanguage: () => this.settings.imageTextLanguage,
       appLanguage: () => getLanguage(),
       areasOnly: () => this.settings.textAreasOnly,
     });
-    this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
+    this.indexing = new IndexingRun({
+      indexer: this.imageText,
+      ui: obsidianIndexingUi(this, strings),
+      strings,
+      imageText: () => this.settings.imageText,
+      indexedFolders: () => this.settings.indexedFolders,
+    });
+    // After the Indexing run: the tab follows its progress from the start.
+    this.addSettingTab(new SettingsTab(this.app, this));
+    this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexing.start() });
     this.addCommand({
       id: 'stop-indexing',
       name: t.stopIndexing,
       checkCallback: (checking) => {
-        if (!this.indexingRun) return false;
-        if (!checking) this.stopIndexing();
+        if (!this.indexing.running) return false;
+        if (!checking) this.indexing.stop();
         return true;
       },
     });
-    this.addCommand({ id: 'remove-image-text', name: t.removeImageText, callback: () => void this.removeImageText() });
-    this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => void this.importLanguageData() });
+    this.addCommand({ id: 'remove-image-text', name: t.removeImageText, callback: () => void this.indexing.remove() });
+    this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => void this.indexing.importLanguageData() });
     this.registerEvent(this.app.metadataCache.on('changed', (file) => this.imageText.noteChanged(file.path)));
 
     this.addCommand({
@@ -197,17 +200,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       }));
       if (storedPixelation(data) === null) void this.choosePixelation();
       this.imageText.learnEmbeds();
-      void this.announceBetterRecognition();
+      void this.indexing.announceBetterRecognition();
     });
-  }
-
-  // After an update that improves recognition, tells the Indexing device once that indexing can refresh old text.
-  // Sections are never refreshed unasked (ADR 0010).
-  private async announceBetterRecognition(): Promise<void> {
-    if (!this.settings.imageText || !this.indexingHere()) return;
-    if (Number(this.app.loadLocalStorage(recognitionNoticeKey) ?? 0) >= recognitionVersion) return;
-    if (await this.imageText.hasOlderRecognition()) new Notice(strings().betterRecognition, 0);
-    this.app.saveLocalStorage(recognitionNoticeKey, String(recognitionVersion));
   }
 
   // An install that already has Originals keeps Reversible pixelation, so its behaviour does not change unasked.
@@ -252,112 +246,6 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   private updateImageTextVisibility(doc: Document): void {
     doc.body.classList.toggle(hideImageTextClass, !this.settings.showImageTextInReadingView);
-  }
-
-  // Stored as text: Obsidian drops a stored `false` and would read it back as unset.
-  indexingHere(): boolean {
-    return this.app.loadLocalStorage(indexingHereKey) !== 'off';
-  }
-
-  setIndexingHere(on: boolean): void {
-    this.app.saveLocalStorage(indexingHereKey, on ? 'on' : 'off');
-  }
-
-  /** How far a running indexing has got, or null when none runs. */
-  indexing(): IndexingState | null {
-    return this.indexingState;
-  }
-
-  /** Calls the listener when indexing starts, moves on to the next note, or ends. */
-  onIndexingChange(listener: () => void): void {
-    this.indexingListeners.add(listener);
-  }
-
-  stopIndexing(): void {
-    if (this.indexingRun) this.imageText.cancel();
-  }
-
-  private setIndexingState(state: IndexingState | null): void {
-    this.indexingState = state;
-    for (const listener of this.indexingListeners) listener();
-  }
-
-  /** The Language data this device needs for the languages to read, split by whether it is here yet. */
-  async languageData(): Promise<LanguageData> {
-    const data: LanguageData = { ready: [], missing: [] };
-    for (const code of this.imageText.languages()) {
-      (await this.imageText.languageStore.has(code) ? data.ready : data.missing).push(languageName(code));
-    }
-    return data;
-  }
-
-  // The Index command (ADR 0005): says how many notes change before it writes, then reads them one by one.
-  async indexImages(): Promise<void> {
-    const t = strings();
-    if (this.indexingRun) {
-      new Notice(t.alreadyIndexing);
-      return;
-    }
-    if (!this.settings.imageText) return void new Notice(t.imageTextOff);
-    if (!this.settings.indexedFolders.length) return void new Notice(t.noIndexedFolders);
-    if (!this.indexingHere()) return void new Notice(t.indexingElsewhere);
-    const notes = await this.imageText.notesToUpdate();
-    if (!notes.length) return void new Notice(t.nothingToIndex);
-    if (!(await confirm(this.app, t, t.indexTitle, t.indexBody(notes.length), t.indexConfirm))) return;
-    const status = this.addStatusBarItem();
-    this.indexingRun = (async () => {
-      let progress = { done: 0, total: notes.length };
-      let languageError: string | null = null;
-      const showProgress = ({ done, total }: typeof progress) => {
-        progress = { done, total };
-        status.setText(t.indexing(Math.min(done + 1, total), total));
-        this.setIndexingState({ downloading: false, done, total });
-      };
-      try {
-        const { changed, failed } = await this.imageText.update(notes, showProgress, async () => {
-          const missing = !(await this.imageText.hasLanguages());
-          const downloading = missing ? new Notice(t.languageDownloading, 0) : null;
-          if (missing) this.setIndexingState({ downloading: true });
-          try {
-            await this.imageText.prepareLanguages();
-          } catch (error) {
-            languageError = languageErrorMessage(t, error);
-            throw error;
-          } finally {
-            downloading?.hide();
-            if (missing) showProgress(progress);
-          }
-        });
-        new Notice(this.imageText.wasCancelled ? t.indexStopped : t.indexDone(changed));
-        if (failed) new Notice(languageError ?? t.indexFailed(failed));
-      } catch (error) {
-        const message = languageErrorMessage(t, error);
-        if (!message) console.error('Editable Screenshots: indexing failed', error);
-        new Notice(message ?? t.indexFailed(notes.length));
-      } finally {
-        status.remove();
-        this.indexingRun = null;
-        this.setIndexingState(null);
-      }
-    })();
-    await this.indexingRun;
-  }
-
-  async removeImageText(): Promise<void> {
-    const t = strings();
-    const notes = await this.imageText.notesWithImageText();
-    if (!notes.length) return void new Notice(t.nothingToRemove);
-    if (!(await confirm(this.app, t, t.removeTitle, t.removeBody(notes.length), t.removeConfirm, true))) return;
-    new Notice(t.removeDone(await this.imageText.remove(notes)));
-  }
-
-  // For a device that can't download: a file from the Language data release (ADR 0009), picked by hand.
-  async importLanguageData(): Promise<void> {
-    const t = strings();
-    const bytes = await pickFile('.gz');
-    if (!bytes) return;
-    const code = await this.imageText.languageStore.import(bytes);
-    new Notice(code ? t.importDone(languageName(code)) : t.importUnknown);
   }
 
   private style(): MarkStyle {
