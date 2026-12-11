@@ -16,7 +16,8 @@ import {
 import { pastedExtensions } from './files';
 import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
-import { clampInterval, defaultInterval, firstStepNumbers, maxInterval, minInterval } from './sequence';
+import { EditSession, type Gesture } from './editSession';
+import { clampInterval, defaultInterval, maxInterval, minInterval } from './sequence';
 import { StoreError, type EditedFrame, type ScreenshotFrames, type Shot } from './store/store';
 import type { Pixelation } from './settings';
 import {
@@ -66,8 +67,8 @@ export interface EditorHost {
 }
 
 type Drag =
-  | { kind: 'move'; mark: Item; last: Point; before: string; from: string | null; moved: boolean }
-  | { kind: 'resize'; mark: Item; handle: Handle; before: string; from: string | null; moved: boolean }
+  | { kind: 'move'; mark: Item; last: Point; gesture: Gesture; from: string | null; moved: boolean }
+  | { kind: 'resize'; mark: Item; handle: Handle; gesture: Gesture; from: string | null; moved: boolean }
   | { kind: 'crop'; handle: Handle; from: Rect }
   | { kind: 'draw'; start: Point };
 
@@ -130,25 +131,14 @@ class UnsavedModal extends Modal {
 export class ScreenshotEditor extends Modal {
   private readonly t: Strings = strings();
   private tool: ToolId = 'select';
-  private history: string[] = [];
-  /** States undone since the last change, for Redo. */
-  private future: string[] = [];
+  /** The Frames, their marks and the Undo history; null until the Screenshot is loaded. */
+  private session: EditSession | null = null;
   private selected: Item | null = null;
   private drag: Drag | null = null;
   /** The mark being moved or resized from the keyboard: a run of arrow keys on it is undone in one step. */
-  private nudged: Item | null = null;
+  private nudging: { mark: Item; gesture: Gesture } | null = null;
   private draft: Item | null = null;
   private cropDraft: Rect | null = null;
-  /** Every Frame in order, a plain Screenshot's single one included. `shot` and `state` are the current Frame's. */
-  private frames: EditedFrame[] = [];
-  private current = 0;
-  private interval = defaultInterval;
-  /** Every Shot the editor has held, by key, so Undo can bring back a deleted Frame. Closed when the editor closes. */
-  private readonly heldShots = new Map<number, Shot>();
-  private readonly shotKeys = new WeakMap<Shot, number>();
-  private shot: Shot | null = null;
-  private state: Annotations | null = null;
-  private initial = '';
   /** The pixelation areas already burned into the Original: moving or deleting one leaves the area coarse. */
   private burned = new Set<string>();
   private opened = false;
@@ -260,9 +250,7 @@ export class ScreenshotEditor extends Modal {
       if (!shots.frames.length) this.dismiss();
       return;
     }
-    this.frames = shots.frames.map((shot) => ({ shot: this.holdShot(shot), state: shot.state }));
-    this.interval = shots.interval;
-    this.initial = this.contentKey();
+    this.session = new EditSession(shots, (shot) => this.host.copyFrame(shot));
     this.ctx = this.canvas.getContext('2d');
     this.showFrame(0);
     const ready = this.tools().some(({ id }) => id === lastDrawingTool) ? lastDrawingTool : 'highlight';
@@ -289,8 +277,26 @@ export class ScreenshotEditor extends Modal {
       ?? hitMark(this.state!.marks.filter((mark) => markVisible(mark, crop)), point, unit);
   }
 
+  /** Every Frame in order, a plain Screenshot's single one included. */
+  private get frames(): readonly EditedFrame[] {
+    return this.session?.frames ?? [];
+  }
+
+  private get current(): number {
+    return this.session?.current ?? 0;
+  }
+
+  private get interval(): number {
+    return this.session?.interval ?? defaultInterval;
+  }
+
+  /** The current Frame's crop, marks and Text areas, changed in place. */
+  private get state(): Annotations | null {
+    return this.session?.frame.state ?? null;
+  }
+
   private get image(): ImageBitmap {
-    return this.shot!.image;
+    return this.session!.frame.shot.image;
   }
 
   private view(): Rect {
@@ -302,49 +308,16 @@ export class ScreenshotEditor extends Modal {
   }
 
   private isDirty(): boolean {
-    return Boolean(this.state) && this.contentKey() !== this.initial;
+    return this.session?.dirty ?? false;
   }
 
-  // Holds a Shot under a key, so a snapshot can name it.
-  private holdShot(shot: Shot): Shot {
-    if (!this.shotKeys.has(shot)) {
-      const key = this.heldShots.size + 1;
-      this.heldShots.set(key, shot);
-      this.shotKeys.set(shot, key);
-    }
-    return shot;
-  }
-
-  // What saving would write: the Frames, their marks and the interval, but not which Frame is shown.
-  private content(): { frames: [number | undefined, Annotations][]; interval: number } {
-    return { frames: this.frames.map(({ shot, state }) => [this.shotKeys.get(shot), state]), interval: this.interval };
-  }
-
-  private contentKey(): string {
-    return JSON.stringify(this.content());
-  }
-
-  // For Undo: the content, and the Frame shown, so undoing a change goes back to the Frame it was made on.
-  private snapshot(): string {
-    return JSON.stringify({ ...this.content(), current: this.current });
-  }
-
-  private restore(snapshot: string): void {
-    const { frames, interval, current } = JSON.parse(snapshot) as { frames: [number, Annotations][]; interval: number; current: number };
-    this.frames = frames.map(([key, state]) => ({ shot: this.heldShots.get(key)!, state }));
-    this.interval = interval;
-    this.showFrame(current);
-  }
-
-  // Makes a Frame the one being edited. Undo history and unsaved changes span every Frame.
+  // Makes a Frame the one being edited, and draws everything again. Undo history and unsaved changes span every Frame.
   private showFrame(index: number): void {
-    this.current = Math.min(Math.max(index, 0), this.frames.length - 1);
-    const frame = this.frames[this.current]!;
-    this.shot = frame.shot;
-    this.state = frame.state;
-    this.burned = new Set(frame.shot.burnedAreas ? frame.shot.burnedAreas.split(';') : []);
+    this.settle();
+    this.session!.show(index);
+    const { shot } = this.session!.frame;
+    this.burned = new Set(shot.burnedAreas ? shot.burnedAreas.split(';') : []);
     this.selected = null;
-    this.nudged = null;
     this.drag = null;
     this.draft = null;
     this.cropDraft = null;
@@ -356,12 +329,12 @@ export class ScreenshotEditor extends Modal {
 
   // The number of the current Frame's first Step marker: numbering continues across Frames.
   private firstStep(): number {
-    return firstStepNumbers(this.frames.map((frame) => frame.state))[this.current] ?? 1;
+    return this.session?.firstStep() ?? 1;
   }
 
   private setTool(id: ToolId): void {
     this.tool = id;
-    this.nudged = null;
+    this.settle();
     if (id !== 'select' && id !== 'crop') lastDrawingTool = id;
     this.draft = null;
     this.cropDraft = null;
@@ -385,8 +358,9 @@ export class ScreenshotEditor extends Modal {
   }
 
   private updateControls(): void {
-    this.undoButton.disabled = !this.history.length;
-    this.redoButton.disabled = !this.future.length;
+    // A run of arrow keys becomes an Undo step when it ends, and ends what Redo could bring back.
+    this.undoButton.disabled = !this.session?.canUndo && !this.nudging;
+    this.redoButton.disabled = !this.session?.canRedo || Boolean(this.nudging);
     this.saveButton.disabled = !this.state || this.saving || this.addingNoteFrames;
     this.unsavedBadge.toggle(this.isDirty());
     this.showTextAreaWarning();
@@ -411,16 +385,16 @@ export class ScreenshotEditor extends Modal {
   }
 
   private commit(change: () => void): void {
-    this.nudged = null;
-    this.record(this.snapshot());
-    change();
+    this.settle();
+    this.session!.change(change);
     this.changed();
   }
 
-  // Remembers the state before a change for Undo. A new change ends what Redo could bring back.
-  private record(before: string): void {
-    this.history.push(before);
-    this.future = [];
+  // Ends a run of arrow keys: the moves made so far become one Undo step.
+  private settle(): void {
+    const nudging = this.nudging;
+    this.nudging = null;
+    if (nudging?.gesture.end()) this.updateControls();
   }
 
   private changed(): void {
@@ -431,15 +405,15 @@ export class ScreenshotEditor extends Modal {
   }
 
   private undo(): void {
-    if (!this.state || !this.history.length) return;
-    this.future.push(this.snapshot());
-    this.restore(this.history.pop()!);
+    if (!this.session) return;
+    this.settle();
+    if (this.session.undo()) this.showFrame(this.session.current);
   }
 
   private redo(): void {
-    if (!this.state || !this.future.length) return;
-    this.history.push(this.snapshot());
-    this.restore(this.future.pop()!);
+    if (!this.session) return;
+    this.settle();
+    if (this.session.redo()) this.showFrame(this.session.current);
   }
 
   private deleteSelected(): void {
@@ -524,7 +498,7 @@ export class ScreenshotEditor extends Modal {
     const next = current === -1 ? (direction === 1 ? 0 : marks.length - 1) : current + direction;
     const mark = marks[next];
     this.selected = mark ?? null;
-    this.nudged = null;
+    this.settle();
     this.render();
     if (!mark) {
       this.showHint();
@@ -536,9 +510,9 @@ export class ScreenshotEditor extends Modal {
 
   private nudge(mark: Item, dx: number, dy: number, resize: boolean, far: boolean): void {
     if (mark.type === 'step' && resize) return;
-    if (this.nudged !== mark) {
-      this.record(this.snapshot());
-      this.nudged = mark;
+    if (this.nudging?.mark !== mark) {
+      this.settle();
+      this.nudging = { mark, gesture: this.session!.begin() };
     }
     const distance = (far ? 10 : 1) * this.unit();
     if (resize) resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
@@ -572,7 +546,7 @@ export class ScreenshotEditor extends Modal {
 
   private onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 || !this.state || this.drag) return;
-    this.nudged = null;
+    this.settle();
     this.stage.focus();
     const point = this.point(event);
     const reach = 7 * this.unit();
@@ -581,7 +555,7 @@ export class ScreenshotEditor extends Modal {
     const cropHandle = this.tool === 'crop' ? handleAt(rectHandles(cropOf(this.state, this.image)), point, reach) : null;
     if (markHandle && this.selected) {
       const from = this.selected.type === 'pixelate' ? pixelationArea(this.selected) : null;
-      this.drag = { kind: 'resize', mark: this.selected, handle: markHandle, before: this.snapshot(), from, moved: false };
+      this.drag = { kind: 'resize', mark: this.selected, handle: markHandle, gesture: this.session!.begin(), from, moved: false };
     } else if (cropHandle) {
       this.drag = { kind: 'crop', handle: cropHandle, from: cropOf(this.state, this.image) };
     } else if (this.tool === 'select' || this.tool === 'step') {
@@ -589,7 +563,7 @@ export class ScreenshotEditor extends Modal {
       if (hit && (this.tool === 'select' || hit.type === 'step')) {
         this.selected = hit;
         const from = hit.type === 'pixelate' ? pixelationArea(hit) : null;
-        this.drag = { kind: 'move', mark: hit, last: point, before: this.snapshot(), from, moved: false };
+        this.drag = { kind: 'move', mark: hit, last: point, gesture: this.session!.begin(), from, moved: false };
       } else if (this.tool === 'select') {
         this.selected = null;
       } else {
@@ -634,9 +608,8 @@ export class ScreenshotEditor extends Modal {
     this.drag = null;
     if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
     if (drag.kind === 'move' || drag.kind === 'resize') {
-      if (drag.moved) {
-        roundMark(drag.mark);
-        this.record(drag.before);
+      if (drag.moved) roundMark(drag.mark);
+      if (drag.gesture.end()) {
         this.changed();
         if (drag.mark.type === 'pixelate' && pixelationArea(drag.mark) !== drag.from) this.noteBurnedArea(drag.from);
       }
@@ -668,7 +641,10 @@ export class ScreenshotEditor extends Modal {
   private onPointerCancel = (): void => {
     const drag = this.drag;
     this.drag = null;
-    if ((drag?.kind === 'move' || drag?.kind === 'resize') && drag.moved) this.restore(drag.before);
+    if (drag?.kind === 'move' || drag?.kind === 'resize') {
+      drag.gesture.cancel();
+      if (drag.moved) this.showFrame(this.current);
+    }
     this.draft = null;
     this.cropDraft = null;
     this.selected = null;
@@ -903,7 +879,9 @@ export class ScreenshotEditor extends Modal {
         this.intervalInput.value = String(interval / 1000);
         return;
       }
-      this.commit(() => { this.interval = interval; });
+      this.settle();
+      this.session!.setInterval(interval);
+      this.changed();
     });
   }
 
@@ -913,7 +891,6 @@ export class ScreenshotEditor extends Modal {
     const { t } = this;
     const focused = this.filmstrip.contains(this.filmstrip.ownerDocument.activeElement);
     this.filmstrip.empty();
-    const firstSteps = firstStepNumbers(this.frames.map((frame) => frame.state));
     const style = this.host.style();
     for (const [index, frame] of this.frames.entries()) {
       const label = t.frameLabel(index + 1, this.frames.length);
@@ -933,7 +910,7 @@ export class ScreenshotEditor extends Modal {
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.scale(scale * ratio, scale * ratio);
-        drawShot(ctx, frame.shot.image, frame.state, style, { view: crop, firstStep: firstSteps[index] ?? 1 });
+        drawShot(ctx, frame.shot.image, frame.state, style, { view: crop, firstStep: this.session!.firstStep(index) });
       }
       thumb.addEventListener('click', () => {
         if (index !== this.current) this.showFrame(index);
@@ -1000,28 +977,23 @@ export class ScreenshotEditor extends Modal {
   }
 
   private moveFrame(from: number, to: number): void {
-    if (from === to || to < 0 || to >= this.frames.length || !this.frames[from]) return;
-    this.commit(() => {
-      const [frame] = this.frames.splice(from, 1);
-      this.frames.splice(to, 0, frame!);
-    });
-    this.showFrame(to);
+    if (!this.session) return;
+    this.settle();
+    if (this.session.moveFrame(from, to)) this.showFrame(this.session.current);
   }
 
   // The copy gets the same Original and marks; saving gives it an Original of its own.
   private duplicateFrame(index: number): void {
-    const frame = this.frames[index];
-    if (!frame) return;
-    const shot = this.holdShot(this.host.copyFrame(frame.shot));
-    const state = JSON.parse(JSON.stringify(frame.state)) as Annotations;
-    this.commit(() => this.frames.splice(index + 1, 0, { shot, state }));
-    this.showFrame(index + 1);
+    if (!this.session) return;
+    this.settle();
+    this.session.duplicateFrame(index);
+    this.showFrame(this.session.current);
   }
 
   private deleteFrame(index: number): void {
-    if (this.frames.length < 2 || !this.frames[index]) return;
-    this.commit(() => this.frames.splice(index, 1));
-    this.showFrame(Math.min(index, this.frames.length - 1));
+    if (!this.session) return;
+    this.settle();
+    if (this.session.deleteFrame(index)) this.showFrame(this.session.current);
   }
 
   // Pasting an image anywhere in the editor adds it as the Frame after the current one.
@@ -1038,7 +1010,7 @@ export class ScreenshotEditor extends Modal {
 
   private chooseFrameSource(): void {
     if (!this.state || this.saving || this.addingNoteFrames || this.framePicker) return;
-    const taken = new Set(this.frames.flatMap(({ shot }) => (shot.source ? [shot.source] : [])));
+    const taken = this.session!.takenFingerprints();
     this.framePicker = new FramePicker(this.app, this.t, () => this.host.noteImages(), taken, (choice) => {
       this.framePicker = null;
       if (choice === 'clipboard') void this.addFrameFromClipboard();
@@ -1054,11 +1026,8 @@ export class ScreenshotEditor extends Modal {
     let inserted = false;
     try {
       // Identical images picked together make one Frame, as an image already in the sequence makes none.
-      const seen = new Set<string>();
-      for (const image of images) {
+      for (const image of this.session!.newImages(images)) {
         if (!this.opened) return;
-        if (seen.has(image.fingerprint)) continue;
-        seen.add(image.fingerprint);
         shots.push(await this.host.noteFrame(image));
       }
       inserted = this.insertFrames(shots);
@@ -1104,11 +1073,10 @@ export class ScreenshotEditor extends Modal {
   }
 
   private insertFrames(shots: Shot[]): boolean {
-    if (!this.opened || !this.state || this.saving) return false;
-    const frames = shots.map((shot) => ({ shot: this.holdShot(shot), state: shot.state }));
-    const index = this.current + 1;
-    this.commit(() => this.frames.splice(index, 0, ...frames));
-    this.showFrame(index);
+    if (!this.opened || !this.session || this.saving) return false;
+    this.settle();
+    this.session.insertFrames(shots);
+    this.showFrame(this.session.current);
     this.setTool(lastDrawingTool);
     this.stage.focus();
     return true;
@@ -1139,12 +1107,13 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async save(): Promise<void> {
-    if (!this.state || this.saving || this.addingNoteFrames) return;
+    if (!this.session || this.saving || this.addingNoteFrames) return;
+    this.settle();
     this.saving = true;
     this.updateControls();
     this.status.setText(this.t.saving);
     try {
-      await this.host.save(this.file, { frames: this.frames, interval: this.interval }, !this.isDirty());
+      await this.host.save(this.file, this.session.edited(), !this.isDirty());
       this.dismiss();
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
@@ -1198,7 +1167,7 @@ export class ScreenshotEditor extends Modal {
     this.framePicker?.close();
     this.unsavedPrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
-    for (const shot of this.heldShots.values()) shot.image.close();
+    this.session?.dispose();
     this.contentEl.empty();
     this.host.onClosed();
   }
