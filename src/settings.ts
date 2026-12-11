@@ -7,6 +7,7 @@ import type { ClearOriginals, ScreenshotStore } from './store/store';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { strings, type Strings } from './i18n';
 import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
+import type { IndexingRun, IndexingState } from './ocr/indexingRun';
 import { tidyFolders, wholeVault } from './ocr/scope';
 import { altLabel, deleteKeys, menuKeys, redoCode, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
 import { defaultStepStyle, isColour, isStepSize, stepSizes, type StepSize, type StepStyle } from './stepStyle';
@@ -118,29 +119,13 @@ export function readSettings(data: unknown): Settings {
 }
 
 /** A running indexing: fetching Language data first, then reading note `done + 1` of `total`. */
-export type IndexingState = { downloading: true } | { downloading: false; done: number; total: number };
-
-/** Names of the languages to read whose Language data is on this device, and of those still to download. */
-export interface LanguageData {
-  ready: string[];
-  missing: string[];
-}
-
 export interface SettingsHost extends Plugin {
   settings: Settings;
   saveSettings(): Promise<void>;
   /** Where Originals, marks and Frames are kept. */
   readonly store: ScreenshotStore;
-  /** Whether this device is an Indexing device. Kept per device, not in the synced settings. */
-  indexingHere(): boolean;
-  setIndexingHere(on: boolean): void;
-  indexImages(): Promise<void>;
-  indexing(): IndexingState | null;
-  onIndexingChange(listener: () => void): void;
-  stopIndexing(): void;
-  removeImageText(): Promise<void>;
-  languageData(): Promise<LanguageData>;
-  importLanguageData(): Promise<void>;
+  /** Index embedded images, Stop, Remove image text, Language data and whether this device indexes. */
+  readonly indexing: IndexingRun;
 }
 
 // Picks a folder of the vault, or the whole vault, to index.
@@ -246,8 +231,8 @@ export class SettingsTab extends PluginSettingTab {
   constructor(app: App, private readonly plugin: SettingsHost) {
     super(app, plugin);
     // Each note only moves the progress line on; starting and ending swap the Index button for Stop and back.
-    plugin.onIndexingChange(() => {
-      const state = plugin.indexing();
+    plugin.indexing.onChange(() => {
+      const state = plugin.indexing.state;
       if (Boolean(state) !== this.wasIndexing) {
         this.wasIndexing = Boolean(state);
         if (this.containerEl.isConnected) this.update();
@@ -314,7 +299,7 @@ export class SettingsTab extends PluginSettingTab {
   override getControlValue(key: string): unknown {
     if (isSizeKey(key)) return this.plugin.settings[key];
     if (key === 'imageTextLanguage') return this.plugin.settings.imageTextLanguage;
-    if (key === 'indexHere') return this.plugin.indexingHere();
+    if (key === 'indexHere') return this.plugin.indexing.here();
     return isToggleKey(key) ? this.plugin.settings[key] : undefined;
   }
 
@@ -334,7 +319,7 @@ export class SettingsTab extends PluginSettingTab {
       return;
     }
     if (key === 'indexHere') {
-      if (typeof value === 'boolean') this.plugin.setIndexingHere(value);
+      if (typeof value === 'boolean') this.plugin.indexing.setHere(value);
       return;
     }
     if (!isToggleKey(key) || typeof value !== 'boolean') return;
@@ -343,7 +328,7 @@ export class SettingsTab extends PluginSettingTab {
     // Shows or hides the rows that depend on recognition being on.
     if (key === 'imageText') this.update();
     // Existing sections change only through the Index preview, never all at once in the background (ADR 0018).
-    if (key === 'textAreasOnly' && this.plugin.indexingHere()) void this.plugin.indexImages();
+    if (key === 'textAreasOnly' && this.plugin.indexing.here()) void this.plugin.indexing.start();
   }
 
   // A text field and an Apply button: renaming the folder may move Originals, so it waits for a click.
@@ -454,9 +439,9 @@ export class SettingsTab extends PluginSettingTab {
         name: t.settingIndexNow,
         desc: t.settingIndexNowDesc,
         // A run keeps its Stop button even if recognition is turned off meanwhile.
-        visible: () => on() || Boolean(this.plugin.indexing()),
+        visible: () => on() || Boolean(this.plugin.indexing.state),
         render: (setting) => {
-          const state = this.plugin.indexing();
+          const state = this.plugin.indexing.state;
           setting.setName(t.settingIndexNow).setDesc(t.settingIndexNowDesc);
           this.progressEl = state
             ? setting.descEl.createDiv({ cls: 'editable-screenshots-setting-status', text: progressText(t, state) })
@@ -465,9 +450,9 @@ export class SettingsTab extends PluginSettingTab {
           // Stopping waits for the note being read, so the button goes quiet at once instead of seeming to do nothing.
           if (state) setting.addButton((button) => button.setButtonText(t.stopIndexing).onClick(() => {
             button.setDisabled(true);
-            this.plugin.stopIndexing();
+            this.plugin.indexing.stop();
           }));
-          else setting.addButton((button) => button.setButtonText(t.indexImages).setCta().onClick(() => void this.plugin.indexImages()));
+          else setting.addButton((button) => button.setButtonText(t.indexImages).setCta().onClick(() => void this.plugin.indexing.start()));
         },
       },
       {
@@ -477,9 +462,9 @@ export class SettingsTab extends PluginSettingTab {
         render: (setting) => {
           setting.setName(t.settingLanguageData).setDesc(t.settingLanguageDataDesc)
             .addButton((button) => button.setButtonText(t.importLanguageData)
-              .onClick(() => void this.plugin.importLanguageData().then(() => this.update())));
+              .onClick(() => void this.plugin.indexing.importLanguageData().then(() => this.update())));
           const status = setting.descEl.createDiv({ cls: 'editable-screenshots-setting-status' });
-          void this.plugin.languageData().then(({ ready, missing }) => {
+          void this.plugin.indexing.languageData().then(({ ready, missing }) => {
             const list = new Intl.ListFormat(getLanguage(), { type: 'conjunction' });
             if (ready.length) status.createDiv({ text: t.languageDataReady(list.format(ready)) });
             if (missing.length) status.createDiv({ text: t.languageDataMissing(list.format(missing)) });
@@ -491,7 +476,7 @@ export class SettingsTab extends PluginSettingTab {
         desc: t.settingRemoveImageTextDesc,
         render: (setting) => {
           setting.setName(t.settingRemoveImageText).setDesc(t.settingRemoveImageTextDesc)
-            .addButton((button) => button.setButtonText(t.removeFromAllNotes).onClick(() => void this.plugin.removeImageText()));
+            .addButton((button) => button.setButtonText(t.removeFromAllNotes).onClick(() => void this.plugin.indexing.remove()));
         },
       },
     ];

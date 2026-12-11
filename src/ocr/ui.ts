@@ -1,8 +1,7 @@
 // Dialogs and messages for image text recognition.
-import { Modal, Setting, type App } from 'obsidian';
+import { Modal, Notice, Setting, type App, type Plugin } from 'obsidian';
 import type { Strings } from '../i18n';
-import { LanguageDataError } from './languageStore';
-import { ocrLanguages } from './languages';
+import type { IndexingUi } from './indexingRun';
 
 /** Asks before indexing or removing image text. Resolves true for the confirming button. */
 export function confirm(app: App, t: Strings, title: string, body: string, action: string, destructive = false): Promise<boolean> {
@@ -52,13 +51,23 @@ export function pickFile(accept: string): Promise<ArrayBuffer | null> {
   });
 }
 
-export function languageName(code: string): string {
-  return ocrLanguages.find((language) => language.code === code)?.name ?? code;
-}
-
-/** What to tell the user when Language data is missing, or null for any other error. */
-export function languageErrorMessage(t: Strings, error: unknown): string | null {
-  if (!(error instanceof LanguageDataError)) return null;
-  const name = languageName(error.code);
-  return error.reason === 'mismatch' ? t.languageMismatch(name) : t.languageDownloadFailed(name);
+/** The Indexing run's UI over Obsidian: its notices, a confirm dialog, the plugin's status bar and local storage. */
+export function obsidianIndexingUi(plugin: Plugin, strings: () => Strings): IndexingUi {
+  const { app } = plugin;
+  return {
+    confirm: ({ title, body, action, destructive }) => confirm(app, strings(), title, body, action, destructive),
+    notice: (text, sticky = false) => new Notice(text, sticky ? 0 : undefined),
+    status: () => {
+      const item = plugin.addStatusBarItem();
+      return { set: (text) => item.setText(text), remove: () => item.remove() };
+    },
+    pickFile,
+    local: {
+      get: (key) => {
+        const value: unknown = app.loadLocalStorage(key);
+        return typeof value === 'string' ? value : null;
+      },
+      set: (key, value) => app.saveLocalStorage(key, value),
+    },
+  };
 }
