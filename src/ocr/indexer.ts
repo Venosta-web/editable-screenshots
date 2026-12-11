@@ -323,11 +323,16 @@ export class ImageTextIndexer {
     const contents = new Map<string, ImageText>();
     const observed = new Map<string, RecognitionSource>();
     const skipped = new Set<string>();
+    // Embeds that are no Screenshot to read, such as an animated image the plugin did not make (ADR 0014).
+    const unreadable = new Set<string>();
     let failed = 0;
     let read = false;
     for (const path of embeddedScreenshots(text, resolve)) {
       const shot = await store.screenshotToRead(path);
-      if (!shot) continue;
+      if (!shot) {
+        unreadable.add(path);
+        continue;
+      }
       const { bytes, type, fingerprint } = shot;
       const textAreas = this.textAreas(shot);
       if (!textAreas) {
@@ -357,11 +362,14 @@ export class ImageTextIndexer {
     if (!read && withImageText(text, resolve, (path) => contents.get(path) ?? null, this.movedPath) === text) return { changed: false, failed };
     // Recognition can take long enough for both the Screenshot and note to change. Check the image bytes again
     // before comparing them with the latest section inside the write. A Screenshot with nothing to read stays so
-    // only while it still has nothing to read.
+    // only while it still has nothing to read, and one that can't be read loses its text only while it still can't.
     const sources = new Map<string, RecognitionSource | null>();
-    for (const path of [...observed.keys(), ...skipped]) {
+    for (const path of [...observed.keys(), ...skipped, ...unreadable]) {
       const shot = await store.screenshotToRead(path);
-      if (!shot) continue;
+      if (!shot) {
+        if (unreadable.has(path)) sources.set(path, null);
+        continue;
+      }
       const textAreas = this.textAreas(shot);
       sources.set(path, textAreas && { fingerprint: shot.fingerprint, areas: framesTextAreaKey(textAreas) });
     }

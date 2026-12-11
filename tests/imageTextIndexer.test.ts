@@ -324,7 +324,7 @@ describe('The indexer on the store and the notes port', () => {
     }
   });
 
-  it('reads a Screenshot sequence Frame by Frame, but no animated image from elsewhere', async () => {
+  it('reads a Screenshot sequence Frame by Frame, and drops the text of an animated image from elsewhere', async () => {
     const { indexer, notes, storage, store } = vaultWith(embed);
     storage.put('shot.webp', fakeImage('one'));
     const loaded = await store.load('shot.webp');
@@ -339,8 +339,9 @@ describe('The indexer on the store and the notes port', () => {
       await indexer.update(['notes/sequence.md', 'notes/moving.md'], () => {});
       expect(recognize).toHaveBeenCalledTimes(2);
       expect(notes.text('notes/sequence.md')).toContain('> First\n>\n> Second');
-      // Not read, and its text left as it was.
-      expect(notes.text('notes/moving.md')).toBe(moving);
+      // Not read: it is not a Screenshot (ADR 0014), so its old text goes, and indexing doesn't offer the note again.
+      expect(notes.text('notes/moving.md')).toBe('![[moving.webp]]\n');
+      expect(await indexer.notesToUpdate()).not.toContain('notes/moving.md');
     } finally {
       await indexer.destroy();
     }
