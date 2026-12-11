@@ -55,6 +55,15 @@ export interface Shot {
 }
 
 /** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
+/** A Screenshot ready for image text recognition; see `ScreenshotStore.screenshotToRead`. */
+export interface ScreenshotToRead {
+  bytes: ArrayBuffer;
+  type: string;
+  fingerprint: string;
+  /** One entry per Frame, null for a Frame read whole; none at all reads the whole Screenshot. */
+  textAreas: (Rect[] | null)[];
+}
+
 export interface ScreenshotFrames<F = Shot> {
   frames: F[];
   /** How long each Frame shows, in milliseconds. */
@@ -405,6 +414,19 @@ export class ScreenshotStore {
     const saved = text ? readRecord(text).fingerprint : null;
     if (saved && saved !== fingerprint) return null;
     return { image: paths.image, text };
+  }
+
+  /**
+   * A Screenshot as image text recognition reads it: the bytes the note shows, their type and Fingerprint, and the
+   * Text areas to read within. Null when nothing is there, or for an animated image the plugin did not make, which is
+   * not read (ADR 0014).
+   */
+  async screenshotToRead(path: string): Promise<ScreenshotToRead | null> {
+    if (!this.isScreenshot(path) || !(await this.storage.exists(path))) return null;
+    const bytes = await this.storage.readScreenshot(path);
+    if (isAnimatedImage(new Uint8Array(bytes)) && !(await this.isSequence(path))) return null;
+    const fingerprint = await fingerprintOf(bytes);
+    return { bytes, type: imageType(path), fingerprint, textAreas: await this.textAreas(path, fingerprint) };
   }
 
   /**

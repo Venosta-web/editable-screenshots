@@ -1,29 +1,18 @@
 // Which notes embed a Screenshot, and which Screenshots a note embeds: one answer for the editor, the Add Frame
-// picker, renaming a pasted image and the indexer. Embeds reads notes through a port: ObsidianNotes
-// (obsidianNotes.ts) over Obsidian's metadata cache, and one in memory for the tests. Nothing here touches Obsidian.
+// picker, renaming a pasted image and the indexer. Embeds reads notes through the notes port
+// (notes.ts). Nothing here touches Obsidian.
 //
 // The answer comes from the metadata cache. Writing Image text parses the note itself (imageText.ts), because it needs
 // lines and quote prefixes; where the two differ, such as an embed in a table row, the indexer looks at the note and
 // the writer puts nothing there, as before.
 import { embedLinksAt } from './imageText';
+import type { NotesPort } from './notes';
 
-/** An embed as a note's metadata lists it: the link as written, and where it starts in the note. */
-export interface NoteEmbed {
-  link: string;
-  offset: number;
-}
-
-export interface NotesPort {
-  /** The files whose links, embeds or not, resolve to this path, in no particular order. */
-  linkingTo(path: string): string[];
-  /** A note's embeds; none for a file whose metadata isn't read yet. */
-  embedsIn(note: string): NoteEmbed[];
-  /** The path of the existing file a link in this note leads to, or null. */
-  resolve(link: string, from: string): string | null;
-}
+/** What Embeds reads of notes. */
+export type NoteLinks = Pick<NotesPort, 'linkingTo' | 'embedsIn' | 'resolve'>;
 
 export class Embeds {
-  constructor(private readonly notes: NotesPort, private readonly isScreenshot: (path: string) => boolean) {}
+  constructor(private readonly notes: NoteLinks, private readonly isScreenshot: (path: string) => boolean) {}
 
   /** The Embedding notes of a Screenshot: Markdown notes that embed it, not merely link to it, by path. */
   notesEmbedding(screenshot: string): string[] {
