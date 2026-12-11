@@ -63,11 +63,16 @@ function blankLine(prefix: string): string {
 
 // Links of the image embeds on one line, in order: `![[target|size]]` and `![alt](target)`, not in inline code.
 export function embedLinks(line: string): string[] {
+  return embedLinksAt(line).map(({ link }) => link);
+}
+
+/** The image embeds on one line, in order, each with where it starts and ends: `at` is its `!`, `end` past it. */
+export function embedLinksAt(line: string): { at: number; end: number; link: string }[] {
   const text = line.replace(/(`+)[^`]*?\1/g, (code) => ' '.repeat(code.length));
-  const links: { at: number; link: string }[] = [];
+  const links: { at: number; end: number; link: string }[] = [];
   for (const match of text.matchAll(/!\[\[([^\]\n]+?)\]\]/g)) {
     const link = match[1]?.split('|')[0]?.split('#')[0]?.trim();
-    if (link) links.push({ at: match.index, link });
+    if (link) links.push({ at: match.index, end: match.index + match[0].length, link });
   }
   for (const match of text.matchAll(/!\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)[^)\n]*\)/g)) {
     const raw = match[1]?.replace(/^<|>$/g, '') ?? '';
@@ -78,9 +83,9 @@ export function embedLinks(line: string): string[] {
     } catch {
       // Not percent-encoded after all: use it as written.
     }
-    links.push({ at: match.index, link: link.split('#')[0] ?? link });
+    links.push({ at: match.index, end: match.index + match[0].length, link: link.split('#')[0] ?? link });
   }
-  return links.sort((a, b) => a.at - b.at).map(({ link }) => link);
+  return links.sort((a, b) => a.at - b.at);
 }
 
 interface Section {
