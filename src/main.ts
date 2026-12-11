@@ -17,6 +17,7 @@ import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui'
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
 import { ObsidianStorage } from './store/obsidian';
+import { OriginalPairing } from './store/pairing';
 import { ScreenshotStore, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
 import { isAnimatedImage } from './webp';
 import {
@@ -24,9 +25,6 @@ import {
   type Settings, type SettingsHost,
 } from './settings';
 
-// How long the Original of a deleted Screenshot waits for the Screenshot to reappear under another name, as an
-// outside rename does: Obsidian reports one as a delete followed by a create.
-const deleteGrace = 5000;
 // Per device, not in the synced settings: whether this device is an Indexing device.
 const indexingHereKey = 'editable-screenshots-indexing-here';
 // The recognitionVersion this device last told the user about (ADR 0010).
@@ -70,11 +68,6 @@ class OutsideEditModal extends Modal {
   }
 }
 
-interface HeldOriginal {
-  fingerprint: string | null;
-  timer: number;
-}
-
 interface EditContext {
   /** The note the image was opened from, for naming a pasted image. */
   notePath?: string;
@@ -88,16 +81,13 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private readonly editButtons = new Map<Document, EditButton>();
   // A Screenshot is being checked for its Original before the editor opens.
   private preparing = false;
-  // Originals of deleted Screenshots, by the Screenshot's old path, waiting for it to reappear.
-  private readonly heldOriginals = new Map<string, HeldOriginal>();
-  // Images that appeared lately, by path, with the time they appeared. An outside rename may be reported with the
-  // create before the delete, so the Original of a deleted Screenshot looks for its image among these too.
-  private readonly recentCreates = new Map<string, number>();
   // Screenshots pasted in this session: new, so there is no Original to look for.
   private readonly pastedFiles = new Set<string>();
   private storage!: ObsidianStorage;
   // Every Original, marks JSON and Frame of the vault's Screenshots.
   store!: ScreenshotStore;
+  // Keeps each Screenshot's Original with it as Screenshots are renamed, deleted and created.
+  private pairing!: OriginalPairing;
   private imageText!: ImageTextIndexer;
   private indexingRun: Promise<void> | null = null;
   private indexingState: IndexingState | null = null;
@@ -113,6 +103,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       stepFallback: defaultStepStyleOf(this.settings),
       legacyLineColour: this.settings.markColour,
     }));
+    this.pairing = new OriginalPairing({
+      store: this.store,
+      clock: { now: () => Date.now(), setTimeout: (run, delay) => window.setTimeout(run, delay), clearTimeout: (handle) => window.clearTimeout(handle) },
+      isOwnChange: (path) => this.storage.isOwnChange(path),
+      onMoveFailed: (path) => new Notice(strings().moveOriginalFailed(baseName(path))),
+    });
     this.addSettingTab(new SettingsTab(this.app, this));
     const t = strings();
     this.imageText = new ImageTextIndexer({
@@ -167,10 +163,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
       if (file instanceof TFile) this.imageText.noteRenamed(file, oldPath);
       if (this.isScreenshot(file)) this.imageText.screenshotRenamed(file, oldPath);
-      // A rename the store makes, such as a Screenshot becoming a Screenshot sequence, moves its Originals itself.
-      if (this.isScreenshot(file) && this.store.isScreenshot(oldPath) && !this.storage.isOwnChange(file.path)) {
-        void this.moveOriginal(oldPath, file.path);
-      }
+      if (file instanceof TFile) this.pairing.renamed(oldPath, file.path);
     }));
     // Obsidian does not redraw an embedded image when its file changes, so a saved Screenshot would keep
     // its old pixels in every open note. The event comes after the file's mtime is updated.
@@ -181,7 +174,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.imageText.screenshotChanged(file);
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
-      if (this.isScreenshot(file) && !this.storage.isOwnChange(file.path)) void this.holdOriginal(file.path);
+      if (file instanceof TFile) this.pairing.deleted(file.path);
     }));
     this.app.workspace.onLayoutReady(() => {
       // Pop-outs may already be open when the plugin is enabled.
@@ -189,10 +182,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       // Obsidian reports every file as created while the vault loads, so only later ones count.
       this.registerEvent(this.app.vault.on('create', (file) => {
         if (!this.isScreenshot(file)) return;
-        const now = Date.now();
-        for (const [path, time] of this.recentCreates) if (now - time > deleteGrace) this.recentCreates.delete(path);
-        this.recentCreates.set(file.path, now);
-        if (this.heldOriginals.size) void this.claimHeldOriginal(file);
+        this.pairing.created(file.path);
         this.imageText.screenshotChanged(file);
       }));
       if (storedPixelation(data) === null) void this.choosePixelation();
@@ -220,9 +210,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   override onunload(): void {
     this.editor?.dismiss();
     void this.imageText.destroy();
-    // A held Original stays where it is; pairing by Fingerprint still finds it later.
-    for (const held of this.heldOriginals.values()) window.clearTimeout(held.timer);
-    this.heldOriginals.clear();
+    this.pairing.dispose();
     for (const [doc, button] of this.editButtons) {
       doc.body.classList.remove(hideImageTextClass);
       button.destroy();
@@ -560,49 +548,6 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, context);
   }
 
-  // The Screenshot was deleted, or renamed outside Obsidian: its Original waits briefly before going to the trash.
-  private async holdOriginal(path: string): Promise<void> {
-    const saved = await this.store.savedFingerprint(path);
-    if (!saved) return;
-    const { fingerprint } = saved;
-    if (fingerprint) {
-      for (const [created, time] of this.recentCreates) {
-        const file = this.app.vault.getFileByPath(created);
-        if (Date.now() - time > deleteGrace || !file || file.path === path) continue;
-        if (await this.store.hasOriginal(created) || await fingerprintOf(await this.app.vault.readBinary(file)) !== fingerprint) continue;
-        this.recentCreates.delete(created);
-        await this.moveOriginal(path, created);
-        return;
-      }
-    }
-    const timer = window.setTimeout(() => {
-      this.heldOriginals.delete(path);
-      // Back under the same name, as after a Git checkout: nothing to throw away.
-      if (this.app.vault.getFileByPath(path)) return;
-      void this.store.trashOriginal(path);
-    }, deleteGrace);
-    this.heldOriginals.set(path, { fingerprint, timer });
-  }
-
-  // A new image whose bytes match a held Original is the same Screenshot under another name.
-  private async claimHeldOriginal(file: TFile): Promise<void> {
-    const same = this.heldOriginals.get(file.path);
-    if (same) {
-      window.clearTimeout(same.timer);
-      this.heldOriginals.delete(file.path);
-      return;
-    }
-    if (await this.store.hasOriginal(file.path)) return;
-    const fingerprint = await fingerprintOf(await this.app.vault.readBinary(file));
-    for (const [path, held] of this.heldOriginals) {
-      if (held.fingerprint !== fingerprint) continue;
-      window.clearTimeout(held.timer);
-      this.heldOriginals.delete(path);
-      await this.moveOriginal(path, file.path);
-      return;
-    }
-  }
-
   // An image Obsidian pasted as `Pasted image …` gets its note and heading name when it is first saved.
   private async renamePastedImage(file: TFile, { notePath, line }: EditContext): Promise<void> {
     if (!this.settings.renamePasted || !pastedImageName.test(file.basename)) return;
@@ -618,14 +563,5 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     let target = `${folder}${base}.${file.extension}`;
     for (let count = 1; await vault.adapter.exists(target); count++) target = `${folder}${base} ${count}.${file.extension}`;
     await fileManager.renameFile(file, target);
-  }
-
-  private async moveOriginal(oldPath: string, newPath: string): Promise<void> {
-    try {
-      await this.store.moveOriginal(oldPath, newPath);
-    } catch (error) {
-      console.error('Editable Screenshots: the Original could not be moved', error);
-      new Notice(strings().moveOriginalFailed(baseName(newPath)));
-    }
   }
 }
