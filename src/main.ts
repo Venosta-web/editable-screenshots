@@ -16,7 +16,7 @@ import { ImageTextIndexer } from './ocr/indexer';
 import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui';
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
-import { isInOriginalsFolder, isSequenceRecord, sequenceRecordIn } from './store/layout';
+import { isInOriginalsFolder } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { ScreenshotStore, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
 import { isAnimatedImage } from './webp';
@@ -87,8 +87,6 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private editor: ScreenshotEditor | null = null;
   // One per open window, popouts included: its keys are every window the plugin watches.
   private readonly editButtons = new Map<Document, EditButton>();
-  // While Originals move to a new folder, the vault events those moves cause are not ours to follow.
-  private movingOriginals = false;
   // A Screenshot is being checked for its Original before the editor opens.
   private preparing = false;
   // Originals of deleted Screenshots, by the Screenshot's old path, waiting for it to reappear.
@@ -170,8 +168,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
       if (file instanceof TFile) this.imageText.noteRenamed(file, oldPath);
       if (this.isScreenshot(file)) this.imageText.screenshotRenamed(file, oldPath);
-      // A Screenshot that becomes a Screenshot sequence is renamed to `.webp` by the store, which moves its Original.
-      if (!this.movingOriginals && this.isScreenshot(file) && !this.storage.isOwnRename(file.path)
+      // A rename the store makes, such as a Screenshot becoming a Screenshot sequence, moves its Originals itself.
+      if (this.isScreenshot(file) && !this.storage.isOwnChange(file.path)
         && !isInOriginalsFolder(oldPath, this.settings.originalsFolder)) {
         void this.moveOriginal(oldPath, file.path);
       }
@@ -185,7 +183,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.imageText.screenshotChanged(file);
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
-      if (!this.movingOriginals && this.isScreenshot(file)) void this.holdOriginal(file.path);
+      if (this.isScreenshot(file) && !this.storage.isOwnChange(file.path)) void this.holdOriginal(file.path);
     }));
     this.app.workspace.onLayoutReady(() => {
       // Pop-outs may already be open when the plugin is enabled.
@@ -216,7 +214,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   // An install that already has Originals keeps Reversible pixelation, so its behaviour does not change unasked.
   private async choosePixelation(): Promise<void> {
-    const folders = await this.findOriginalsFolders(this.settings.originalsFolder);
+    const folders = await this.store.originalsFolders(this.settings.originalsFolder);
     this.settings.pixelation = folders.length ? 'reversible' : 'secure';
     await this.saveSettings();
   }
@@ -632,83 +630,5 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       console.error('Editable Screenshots: the Original could not be moved', error);
       new Notice(strings().moveOriginalFailed(baseName(newPath)));
     }
-  }
-
-  // The `sequence.json` of each Screenshot sequence among the subfolders of a folder of Originals.
-  private async sequenceRecords(folders: string[]): Promise<string[]> {
-    const { adapter } = this.app.vault;
-    const records: string[] = [];
-    for (const folder of folders) {
-      const record = sequenceRecordIn(folder.replace(/^\/+/, ''));
-      if (isSequenceRecord(record) && await adapter.exists(record)) records.push(record);
-    }
-    return records;
-  }
-
-  private async pruneFolder(folder: string): Promise<void> {
-    const { adapter } = this.app.vault;
-    if (!(await adapter.exists(folder))) return;
-    const { files, folders } = await adapter.list(folder);
-    // Recursive although the folder is empty: Obsidian's non-recursive rmdir fails on a folder with EISDIR.
-    if (!files.length && !folders.length) await adapter.rmdir(folder, true);
-  }
-
-  // Every folder with this name, hidden ones included, outside the config folder and Git's.
-  findOriginalsFolders(name: string): Promise<string[]> {
-    return this.store.originalsFolders(name);
-  }
-
-  async changeOriginalsFolder(name: string, move: boolean): Promise<void> {
-    const t = strings();
-    const previous = this.settings.originalsFolder;
-    const folders = move ? await this.findOriginalsFolders(previous) : [];
-    this.settings.originalsFolder = name;
-    await this.saveSettings();
-    if (!move) return;
-    const { adapter } = this.app.vault;
-    let moved = 0;
-    let conflicts = 0;
-    let failed = false;
-    this.movingOriginals = true;
-    try {
-      for (const folder of folders) {
-        const parent = parentPath(folder);
-        const target = parent ? `${parent}/${name}` : name;
-        try {
-          const { files, folders } = await adapter.list(folder);
-          if (!(await adapter.exists(target))) await adapter.mkdir(target);
-          // The folders of Screenshot sequences move whole, each Frame counting as an Original.
-          for (const record of await this.sequenceRecords(folders)) {
-            const frames = parentPath(record);
-            const destination = `${target}/${baseName(frames)}`;
-            if (await adapter.exists(destination)) {
-              conflicts++;
-              continue;
-            }
-            moved += (await adapter.list(frames)).files.filter((path) => !path.endsWith('.json')).length;
-            await adapter.rename(frames, destination);
-          }
-          for (const file of files) {
-            const path = file.replace(/^\/+/, '');
-            const destination = `${target}/${baseName(path)}`;
-            if (await adapter.exists(destination)) {
-              conflicts++;
-              continue;
-            }
-            await adapter.rename(path, destination);
-            if (!path.endsWith('.json')) moved++;
-          }
-          await this.pruneFolder(folder);
-        } catch (error) {
-          failed = true;
-          console.error(`Editable Screenshots: Originals in ${folder} could not be moved`, error);
-        }
-      }
-    } finally {
-      this.movingOriginals = false;
-    }
-    new Notice(t.moveDone(moved));
-    if (conflicts) new Notice(t.moveConflicts(conflicts));
-    if (failed) new Notice(t.moveFailed);
   }
 }

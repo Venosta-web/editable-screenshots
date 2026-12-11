@@ -589,6 +589,55 @@ export class ScreenshotStore {
     return { burned, failed };
   }
 
+  /**
+   * Moves every Originals folder named `from` to one named `to` beside it, a Screenshot sequence's Frames whole. An
+   * Original whose name is taken in the new folder stays where it was, with its marks. Counts Originals, each Frame
+   * one; a folder that fails is logged and counted, and the others still move.
+   */
+  async moveOriginalsFolders(from: string, to: string): Promise<{ moved: number; conflicts: number; failed: number }> {
+    let moved = 0;
+    let conflicts = 0;
+    let failed = 0;
+    for (const folder of await this.originalsFolders(from)) {
+      const parent = parentPath(folder);
+      const target = parent ? `${parent}/${to}` : to;
+      try {
+        const { files, folders } = await this.storage.list(folder);
+        await this.ensureFolder(target);
+        for (const record of await this.sequenceRecords(folders)) {
+          const frames = parentPath(record);
+          const destination = `${target}/${baseName(frames)}`;
+          if (await this.storage.exists(destination)) {
+            conflicts++;
+            continue;
+          }
+          moved += (await this.storage.list(frames)).files.filter((path) => !path.endsWith('.json')).length;
+          await this.storage.rename(frames, destination);
+        }
+        // An Original and its marks JSON move together or not at all.
+        const stem = (path: string) => baseName(path).replace(/\.[^.]+$/, '');
+        const taken = new Set<string>();
+        for (const path of files) if (await this.storage.exists(`${target}/${baseName(path)}`)) taken.add(stem(path));
+        for (const path of files) {
+          const original = !path.endsWith('.json');
+          if (taken.has(stem(path))) {
+            if (original) conflicts++;
+            continue;
+          }
+          await this.storage.rename(path, `${target}/${baseName(path)}`);
+          if (original) moved++;
+        }
+        await this.pruneFolder(folder);
+      } catch (error) {
+        failed++;
+        console.error(`Editable Screenshots: Originals in ${folder} could not be moved`, error);
+      }
+    }
+    // The index still names where the Originals were.
+    this.index = null;
+    return { moved, conflicts, failed };
+  }
+
   /** Every Originals folder with this name, hidden ones included, outside the folders the Storage skips. */
   async originalsFolders(name: string): Promise<string[]> {
     const found: string[] = [];

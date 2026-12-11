@@ -9,17 +9,28 @@ const vaultPath = (path: string) => path.replace(/^\/+/, '');
 
 export class ObsidianStorage implements Storage {
   readonly skippedFolders: ReadonlySet<string>;
-  // Screenshots this storage is renaming right now, by their new path, so the plugin can tell its own renames from
-  // the user's.
+  // The old and new paths of every file or folder this storage is renaming right now, so the plugin can tell the
+  // vault events of its own renames from the user's.
   private readonly renaming = new Set<string>();
 
   constructor(private readonly app: App) {
     this.skippedFolders = new Set([app.vault.configDir, '.git', '.trash', 'node_modules']);
   }
 
-  /** Whether the vault's rename event for this path comes from a rename the store made. */
-  isOwnRename(path: string): boolean {
-    return this.renaming.has(path);
+  /** Whether a vault event for this path comes from a rename the store is making, of it or a folder above it. */
+  isOwnChange(path: string): boolean {
+    for (let at = path; at; at = at.slice(0, Math.max(at.lastIndexOf('/'), 0))) if (this.renaming.has(at)) return true;
+    return false;
+  }
+
+  private async renamingBoth(from: string, to: string, rename: () => Promise<void>): Promise<void> {
+    this.renaming.add(from).add(to);
+    try {
+      await rename();
+    } finally {
+      this.renaming.delete(from);
+      this.renaming.delete(to);
+    }
   }
 
   private get adapter() {
@@ -56,7 +67,7 @@ export class ObsidianStorage implements Storage {
   }
 
   rename(from: string, to: string): Promise<void> {
-    return this.adapter.rename(from, to);
+    return this.renamingBoth(from, to, () => this.adapter.rename(from, to));
   }
 
   copy(from: string, to: string): Promise<void> {
@@ -91,13 +102,8 @@ export class ObsidianStorage implements Storage {
     return this.app.vault.modifyBinary(this.screenshot(path), bytes);
   }
 
-  async renameScreenshot(from: string, to: string): Promise<void> {
-    this.renaming.add(to);
-    try {
-      await this.app.fileManager.renameFile(this.screenshot(from), to);
-    } finally {
-      this.renaming.delete(to);
-    }
+  renameScreenshot(from: string, to: string): Promise<void> {
+    return this.renamingBoth(from, to, () => this.app.fileManager.renameFile(this.screenshot(from), to));
   }
 
   private screenshot(path: string): TFile {

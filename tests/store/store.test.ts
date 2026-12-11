@@ -263,4 +263,54 @@ describe('the Screenshot store', () => {
     expect(await store.burnIn(await store.clearOriginals())).toEqual({ burned: 1, failed: 1 });
     expect((await store.clearOriginals()).count).toBe(1);
   });
+
+  it('moves every Originals folder to a new name, a Screenshot sequence\'s Frames whole', async () => {
+    const { store, storage, settings } = setup();
+    storage.put('a.png', fakeImage('a'));
+    await saveStates(store, 'a.png', [marked(highlight())]);
+    storage.put('notes/b.png', fakeImage('b'));
+    await saveStates(store, 'notes/b.png', [marked(highlight())]);
+    await sequence(store, storage);
+    expect((await store.originalsFolders('_originals')).sort()).toEqual(['_originals', 'notes/_originals']);
+
+    settings.originalsFolder = '_marks';
+    expect(await store.moveOriginalsFolders('_originals', '_marks')).toEqual({ moved: 4, conflicts: 0, failed: 0 });
+
+    expect(await store.originalsFolders('_originals')).toEqual([]);
+    expect((await store.originalsFolders('_marks')).sort()).toEqual(['_marks', 'notes/_marks']);
+    expect((await store.load('notes/b.png')).frames.map(tagOf)).toEqual(['b']);
+    expect((await store.load('shot.webp')).frames.map(tagOf)).toEqual(['one', 'two']);
+  });
+
+  it('leaves an Original where it is when the new folder already has one of that name', async () => {
+    const { store, storage, settings } = setup();
+    storage.put('a.png', fakeImage('a'));
+    await saveStates(store, 'a.png', [marked(highlight())]);
+    storage.put('_marks/a.png', fakeImage('someone else\'s'));
+
+    settings.originalsFolder = '_marks';
+    expect(await store.moveOriginalsFolders('_originals', '_marks')).toEqual({ moved: 0, conflicts: 1, failed: 0 });
+
+    // Its marks stay with it, rather than describing the other image.
+    expect(readFake(storage.bytes('_originals/a.png')).tag).toBe('a');
+    expect(await storage.exists('_originals/a.json')).toBe(true);
+    expect(await storage.exists('_marks/a.json')).toBe(false);
+    expect(readFake(storage.bytes('_marks/a.png')).tag).toBe('someone else\'s');
+  });
+
+  it('still pairs a Screenshot copy by Fingerprint after the Originals moved', async () => {
+    const { store, storage, settings } = setup();
+    storage.put('a.png', fakeImage('a'));
+    await saveStates(store, 'a.png', [marked(highlight())]);
+    storage.put('b.png', storage.bytes('a.png'));
+    // Builds the index of Fingerprints while the Originals are still in the old folder.
+    storage.put('unrelated.png', fakeImage('unrelated'));
+    await store.open('unrelated.png');
+
+    settings.originalsFolder = '_marks';
+    await store.moveOriginalsFolders('_originals', '_marks');
+
+    expect(await store.open('b.png')).toEqual({ kind: 'ready' });
+    expect(readFake(storage.bytes('_marks/b.png')).tag).toBe('a');
+  });
 });
