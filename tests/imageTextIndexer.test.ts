@@ -1,30 +1,37 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { App, TFile } from 'obsidian';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Embeds } from '../src/embeds';
 import { fingerprintOf } from '../src/fingerprint';
 import { recognitionVersion } from '../src/imageText';
-import type { Rect } from '../src/marks';
+import { defaultLineStyle } from '../src/lineStyle';
+import { emptyAnnotations, serializeAnnotations, type Rect } from '../src/marks';
 import { ImageTextIndexer, areasToRead } from '../src/ocr/indexer';
+import { defaultStepStyle } from '../src/stepStyle';
+import { ScreenshotStore } from '../src/store/store';
+import { muxAnimated } from '../src/webp';
+import { FakeClock } from './support/fakeClock';
+import { fakeImage, FakeRenderer } from './support/fakeRenderer';
+import { MemoryNotes } from './support/memoryNotes';
+import { MemoryStorage } from './support/memoryStorage';
 
-const recognize = vi.hoisted(() => vi.fn(async () => 'Fresh text'));
-
-vi.mock('obsidian', () => ({
-  MarkdownView: class {},
-  getLanguage: () => 'en',
-  getLinkpath: (link: string) => link,
+const { recognize, terminate } = vi.hoisted(() => ({
+  recognize: vi.fn(async () => 'Fresh text'),
+  terminate: vi.fn(async () => {}),
 }));
+
+// The Language store fetches through Obsidian; nothing here downloads.
+vi.mock('obsidian', () => ({ requestUrl: async () => ({}) }));
 
 vi.mock('../src/ocr/engine', () => ({
   OcrEngine: class {
     usesWindows = async () => true;
     recognize = recognize;
-    terminate = async () => {};
+    terminate = terminate;
   },
 }));
 
-const screenshot = { path: 'image.png', extension: 'png' } as TFile;
-const note = { path: 'notes/example.md', extension: 'md' } as TFile;
-const plainNote = { path: 'notes/plain.md', extension: 'md' } as TFile;
+const screenshot = 'image.png';
+const note = 'notes/example.md';
+const plainNote = 'notes/plain.md';
 const embed = '![[image.png]]\n';
 const image = new Uint8Array([1, 2, 3]).buffer;
 
@@ -41,60 +48,61 @@ function signal() {
   return { wait, release };
 }
 
+/**
+ * A vault with the Screenshot `image.png`, the note `notes/example.md` with this text and a plain note beside it, read
+ * through the real store and Embeds. `areas` are the Screenshot's Text areas, kept with its Original's marks.
+ */
 function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage = 'none', areasOnly = false) {
-  let contents = markdown;
-  let bytes = image;
-  const activeScreenshot = { ...screenshot };
-  const vault = {
-    cachedRead: async (file: TFile) => file === note ? contents : 'Plain note',
-    getMarkdownFiles: () => [note],
-    getFileByPath: (path: string) => path === activeScreenshot.path ? activeScreenshot : null,
-    process: async (_note: TFile, change: (current: string) => string) => (contents = change(contents)),
-    readBinary: async () => bytes,
-  };
-  const app = {
-    vault,
-    metadataCache: { getFirstLinkpathDest: vault.getFileByPath },
-    workspace: { getLeavesOfType: () => [] },
-  } as unknown as App;
-  // The note embeds the Screenshot wherever it is now.
-  const embeds = new Embeds({
-    linkingTo: (path) => (path === activeScreenshot.path ? [note.path] : []),
-    embedsIn: (path) => (path === note.path ? [{ link: activeScreenshot.path, offset: 0 }] : []),
-    resolve: (link) => vault.getFileByPath(link)?.path ?? null,
-  }, (path) => path === activeScreenshot.path);
+  const storage = new MemoryStorage();
+  storage.put(screenshot, new Uint8Array(image));
+  if (areas) {
+    const marks = { ...emptyAnnotations(), textAreas: areas.map((area) => ({ type: 'text' as const, ...area })) };
+    storage.put('_originals/image.json', serializeAnnotations(marks));
+  }
+  const store = new ScreenshotStore(storage, new FakeRenderer(), () => ({
+    originalsFolder: '_originals', pixelation: 'reversible', stepFallback: defaultStepStyle,
+    legacyLineColour: defaultLineStyle.colour,
+  }));
+  const notes = new MemoryNotes(storage.files).note(note, markdown).note(plainNote, 'Plain note');
+  const clock = new FakeClock();
   const indexer = new ImageTextIndexer({
-    app,
-    embeds,
+    store,
+    notes,
+    embeds: new Embeds(notes, (path) => store.isScreenshot(path)),
+    clock,
     indexing: () => true,
     indexedFolders: () => ['notes'],
     secondLanguage: () => secondLanguage,
-    isScreenshot: (file): file is TFile => file === activeScreenshot,
-    mimeType: () => 'image/png',
-    isSequence: async () => false,
-    textAreas: async () => (areas ? [areas] : []),
+    appLanguage: () => 'en',
     areasOnly: () => areasOnly,
   });
   return {
     indexer,
-    contents: () => contents,
-    sync: (markdown: string) => { contents = markdown; },
-    replaceScreenshot: (replacement: ArrayBuffer) => { bytes = replacement; },
-    renameScreenshot: (path: string) => {
-      const oldPath = activeScreenshot.path;
-      activeScreenshot.path = path;
-      indexer.screenshotRenamed(activeScreenshot, oldPath);
+    notes,
+    storage,
+    store,
+    clock,
+    contents: () => notes.text(note),
+    sync: (text: string) => { notes.note(note, text); },
+    replaceScreenshot: (replacement: ArrayBuffer) => storage.put(screenshot, new Uint8Array(replacement)),
+    /** Renames a Screenshot as Obsidian does, telling the indexer. */
+    renameScreenshot: async (from: string, to: string) => {
+      await storage.rename(from, to);
+      indexer.screenshotRenamed(from, to);
     },
   };
 }
 
+/** Lets the work a timer started finish: the indexer's queue runs behind this update of a note with nothing to do. */
+async function settled(indexer: ImageTextIndexer): Promise<void> {
+  await indexer.update([plainNote], () => {});
+}
+
 beforeEach(() => {
-  vi.stubGlobal('window', globalThis);
   recognize.mockReset();
   recognize.mockResolvedValue('Fresh text');
+  terminate.mockClear();
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe('Index embedded images', () => {
   it('refreshes an older German section on request and records the languages in the new order', async () => {
@@ -252,7 +260,7 @@ describe('Index embedded images', () => {
     const markdown = embed + `\n<!-- image-text-pending: ${recognitionVersion + 1} screenshot: image.png -->\n\n`;
     const { indexer, contents, renameScreenshot, sync } = vaultWith(markdown);
     try {
-      renameScreenshot('renamed.png');
+      await renameScreenshot('image.png', 'renamed.png');
       sync(markdown.replace('![[image.png]]', '![[renamed.png]]'));
       expect(await indexer.notesToUpdate()).toEqual([note]);
       await indexer.update([note], () => {});
@@ -266,36 +274,142 @@ describe('Index embedded images', () => {
 
 describe('Background indexing', () => {
   it('leaves an older section alone when only the order of its languages differs', async () => {
-    vi.useFakeTimers();
     const markdown = section(await fingerprintOf(image), 2, 'eng+deu');
-    const { indexer, contents } = vaultWith(markdown, null, 'deu');
+    const { indexer, contents, clock } = vaultWith(markdown, null, 'deu');
     try {
       indexer.noteChanged(note);
-      await vi.advanceTimersByTimeAsync(3000);
-      // Wait behind the scheduled write using the same public queue.
-      await indexer.update([plainNote], () => {});
+      clock.advance(3000);
+      await settled(indexer);
       expect(contents()).toBe(markdown);
       expect(recognize).not.toHaveBeenCalled();
     } finally {
       await indexer.destroy();
-      vi.useRealTimers();
     }
   });
 
   it.each([recognitionVersion, recognitionVersion + 1])('keeps recognition pending for version %s', async (minimum) => {
-    vi.useFakeTimers();
     const pending = embed + `\n<!-- image-text-pending: ${minimum} screenshot: image.png -->\n\n`;
-    const { indexer, contents } = vaultWith(minimum === recognitionVersion ? pending : section('deadbeef', minimum));
+    const { indexer, contents, clock } = vaultWith(minimum === recognitionVersion ? pending : section('deadbeef', minimum));
     try {
       indexer.noteChanged(note);
-      await vi.advanceTimersByTimeAsync(3000);
-      // Wait behind the scheduled write using the same public queue.
-      await indexer.update([plainNote], () => {});
+      clock.advance(3000);
+      await settled(indexer);
       expect(contents()).toBe(pending);
       expect(recognize).not.toHaveBeenCalled();
     } finally {
       await indexer.destroy();
-      vi.useRealTimers();
+    }
+  });
+});
+
+describe('The indexer on the store and the notes port', () => {
+  it('updates only the Embedding notes in Indexed folders of a changed Screenshot, once its author pauses', async () => {
+    const stale = section('deadbeef', recognitionVersion);
+    const { indexer, notes, contents, clock } = vaultWith(stale);
+    notes.note('notes/links.md', 'See [[image.png]].\n').note('elsewhere/note.md', stale);
+    try {
+      indexer.screenshotChanged(screenshot);
+      clock.advance(2999);
+      await settled(indexer);
+      expect(contents()).toBe(stale);
+
+      clock.advance(1);
+      await settled(indexer);
+      expect(contents()).toBe(section(await fingerprintOf(image), recognitionVersion, 'eng', 'Fresh text'));
+      expect(notes.text('elsewhere/note.md')).toBe(stale);
+      expect(notes.reads).not.toContain('notes/links.md');
+      expect(notes.reads).not.toContain('elsewhere/note.md');
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('reads a Screenshot sequence Frame by Frame, and drops the text of an animated image from elsewhere', async () => {
+    const { indexer, notes, storage, store } = vaultWith(embed);
+    storage.put('shot.webp', fakeImage('one'));
+    const loaded = await store.load('shot.webp');
+    const two = await store.frameFromBytes(fakeImage('two').buffer, 'image/png');
+    const frames = [...loaded.frames, two].map((shot) => ({ shot, state: emptyAnnotations() }));
+    await store.save('shot.webp', { frames, interval: loaded.interval });
+    storage.put('moving.webp', muxAnimated([fakeImage('x'), fakeImage('y')], { width: 40, height: 30 }, 500));
+    const moving = section('deadbeef', recognitionVersion).replace('image.png', 'moving.webp');
+    notes.note('notes/sequence.md', '![[shot.webp]]\n').note('notes/moving.md', moving);
+    recognize.mockResolvedValueOnce('First').mockResolvedValueOnce('Second');
+    try {
+      await indexer.update(['notes/sequence.md', 'notes/moving.md'], () => {});
+      expect(recognize).toHaveBeenCalledTimes(2);
+      expect(notes.text('notes/sequence.md')).toContain('> First\n>\n> Second');
+      // Not read: it is not a Screenshot (ADR 0014), so its old text goes, and indexing doesn't offer the note again.
+      expect(notes.text('notes/moving.md')).toBe('![[moving.webp]]\n');
+      expect(await indexer.notesToUpdate()).not.toContain('notes/moving.md');
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('carries Pending recognition forward when the Screenshot is renamed twice before the update', async () => {
+    const markdown = embed + `\n<!-- image-text-pending: ${recognitionVersion + 1} screenshot: image.png -->\n\n`;
+    const { indexer, contents, renameScreenshot, sync } = vaultWith(markdown);
+    try {
+      await renameScreenshot('image.png', 'middle.png');
+      await renameScreenshot('middle.png', 'last.png');
+      sync(markdown.replace('![[image.png]]', '![[last.png]]'));
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+      await indexer.update([note], () => {});
+      expect(contents()).toBe(markdown.replaceAll('image.png', 'last.png'));
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('lets Pending recognition stay with the old path once another Screenshot takes it', async () => {
+    const markdown = embed + `\n<!-- image-text-pending: ${recognitionVersion + 1} screenshot: image.png -->\n\n`;
+    const { indexer, contents, renameScreenshot, replaceScreenshot } = vaultWith(markdown);
+    try {
+      await renameScreenshot('image.png', 'renamed.png');
+      replaceScreenshot(image);
+      await indexer.update([note], () => {});
+      expect(contents()).toBe(markdown);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('leaves a note alone when an edit keeps the Screenshots it embeds', async () => {
+    const stale = section('deadbeef', recognitionVersion);
+    const { indexer, contents, clock } = vaultWith(stale);
+    try {
+      indexer.learnEmbeds();
+      indexer.noteChanged(note);
+      clock.advance(3000);
+      await settled(indexer);
+      expect(contents()).toBe(stale);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('stops the OCR worker after a minute without reading, counted from the last read', async () => {
+    const { indexer, clock, sync, replaceScreenshot } = vaultWith(section('deadbeef', recognitionVersion));
+    try {
+      await indexer.update([note], () => {});
+      clock.advance(59_000);
+      expect(terminate).not.toHaveBeenCalled();
+
+      // Text read before is not read again, so only a changed Screenshot reads.
+      replaceScreenshot(new Uint8Array([4, 5, 6]).buffer);
+      sync(section('deadbeef', recognitionVersion));
+      await indexer.update([note], () => {});
+      expect(recognize).toHaveBeenCalledTimes(2);
+      clock.advance(59_000);
+      expect(terminate).not.toHaveBeenCalled();
+      clock.advance(1000);
+      expect(terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      await indexer.destroy();
     }
   });
 });

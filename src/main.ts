@@ -1,5 +1,5 @@
 import {
-  Menu, Modal, Notice, Plugin, Setting, TFile, type App, type Editor, type MarkdownFileInfo,
+  Menu, Modal, Notice, Plugin, Setting, TFile, getLanguage, type App, type Editor, type MarkdownFileInfo,
   type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
@@ -8,7 +8,7 @@ import { Embeds, refreshImages } from './embeds';
 import { ObsidianNotes } from './obsidianNotes';
 import { framePickerNotes, listOnce } from './noteImages';
 import {
-  baseName, imageType, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName,
+  baseName, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName,
   } from './files';
 import { fingerprintOf } from './fingerprint';
 import { recognitionVersion } from './imageText';
@@ -18,7 +18,7 @@ import { confirm, languageErrorMessage, languageName, pickFile } from './ocr/ui'
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
 import { ObsidianStorage } from './store/obsidian';
-import { OriginalPairing } from './store/pairing';
+import { OriginalPairing, type Clock } from './store/pairing';
 import { ScreenshotStore, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
 import { isAnimatedImage } from './webp';
 import {
@@ -106,25 +106,30 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       stepFallback: defaultStepStyleOf(this.settings),
       legacyLineColour: this.settings.markColour,
     }));
-    this.embeds = new Embeds(new ObsidianNotes(this.app.metadataCache), (path) => this.store.isScreenshot(path));
+    const notes = new ObsidianNotes(this.app);
+    this.embeds = new Embeds(notes, (path) => this.store.isScreenshot(path));
+    const clock: Clock = {
+      now: () => Date.now(),
+      setTimeout: (run, delay) => window.setTimeout(run, delay),
+      clearTimeout: (handle) => window.clearTimeout(handle),
+    };
     this.pairing = new OriginalPairing({
       store: this.store,
-      clock: { now: () => Date.now(), setTimeout: (run, delay) => window.setTimeout(run, delay), clearTimeout: (handle) => window.clearTimeout(handle) },
+      clock,
       isOwnChange: (path) => this.storage.isOwnChange(path),
       onMoveFailed: (path) => new Notice(strings().moveOriginalFailed(baseName(path))),
     });
     this.addSettingTab(new SettingsTab(this.app, this));
     const t = strings();
     this.imageText = new ImageTextIndexer({
-      app: this.app,
+      store: this.store,
+      notes,
       embeds: this.embeds,
+      clock,
       indexing: () => this.settings.imageText && this.indexingHere(),
       indexedFolders: () => this.settings.indexedFolders,
       secondLanguage: () => this.settings.imageTextLanguage,
-      isScreenshot: (file): file is TFile => this.isScreenshot(file instanceof TFile ? file : null),
-      mimeType: (file) => this.mimeType(file),
-      isSequence: (file) => this.store.isSequence(file.path),
-      textAreas: (file, fingerprint) => this.store.textAreas(file.path, fingerprint),
+      appLanguage: () => getLanguage(),
       areasOnly: () => this.settings.textAreasOnly,
     });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexImages() });
@@ -139,7 +144,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     });
     this.addCommand({ id: 'remove-image-text', name: t.removeImageText, callback: () => void this.removeImageText() });
     this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => void this.importLanguageData() });
-    this.registerEvent(this.app.metadataCache.on('changed', (file) => this.imageText.noteChanged(file)));
+    this.registerEvent(this.app.metadataCache.on('changed', (file) => this.imageText.noteChanged(file.path)));
 
     this.addCommand({
       id: 'edit-screenshot',
@@ -166,8 +171,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.editButtons.delete(win.doc);
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
-      if (file instanceof TFile) this.imageText.noteRenamed(file, oldPath);
-      if (this.isScreenshot(file)) this.imageText.screenshotRenamed(file, oldPath);
+      if (file instanceof TFile) this.imageText.noteRenamed(oldPath, file.path);
+      if (this.isScreenshot(file)) this.imageText.screenshotRenamed(oldPath, file.path);
       if (file instanceof TFile) this.pairing.renamed(oldPath, file.path);
     }));
     // Obsidian does not redraw an embedded image when its file changes, so a saved Screenshot would keep
@@ -176,7 +181,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (!this.isScreenshot(file)) return;
       refreshImages(this.editButtons.keys(), this.app.vault.getResourcePath(file));
       // Saved in the editor, changed outside it, or arrived through sync: its text may have changed too.
-      this.imageText.screenshotChanged(file);
+      this.imageText.screenshotChanged(file.path);
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
       if (file instanceof TFile) this.pairing.deleted(file.path);
@@ -188,7 +193,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.registerEvent(this.app.vault.on('create', (file) => {
         if (!this.isScreenshot(file)) return;
         this.pairing.created(file.path);
-        this.imageText.screenshotChanged(file);
+        this.imageText.screenshotChanged(file.path);
       }));
       if (storedPixelation(data) === null) void this.choosePixelation();
       this.imageText.learnEmbeds();
@@ -362,10 +367,6 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   // An image the editor can open: not an Original itself.
   private isScreenshot(file: TAbstractFile | null): file is TFile {
     return file instanceof TFile && this.store.isScreenshot(file.path);
-  }
-
-  private mimeType(file: TFile): string {
-    return imageType(file.path);
   }
 
   editScreenshot(file: TFile, context: EditContext = {}): void {
