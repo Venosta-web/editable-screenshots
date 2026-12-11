@@ -129,8 +129,6 @@ export interface LanguageData {
 export interface SettingsHost extends Plugin {
   settings: Settings;
   saveSettings(): Promise<void>;
-  findOriginalsFolders(name: string): Promise<string[]>;
-  changeOriginalsFolder(name: string, move: boolean): Promise<void>;
   /** Where Originals, marks and Frames are kept. */
   readonly store: ScreenshotStore;
   /** Whether this device is an Indexing device. Kept per device, not in the synced settings. */
@@ -613,14 +611,22 @@ export class SettingsTab extends PluginSettingTab {
       new Notice(t.settingFolderSame);
       return;
     }
-    const folders = await plugin.findOriginalsFolders(current);
+    const folders = await plugin.store.originalsFolders(current);
     const move = folders.length
       ? await new Promise<boolean | null>((resolve) => new MoveOriginalsModal(this.app, t, folders.length, current, name, resolve).open())
       : false;
     if (move === null) return;
-    await plugin.changeOriginalsFolder(name, move);
-    // Moving reports what it moved; otherwise say where Originals go from now on, and that the old ones stay.
-    if (!move) new Notice(folders.length ? t.folderChangedKept(name, current) : t.folderChanged(name));
+    plugin.settings.originalsFolder = name;
+    await plugin.saveSettings();
+    if (move) {
+      const { moved, conflicts, failed } = await plugin.store.moveOriginalsFolders(current, name);
+      new Notice(t.moveDone(moved));
+      if (conflicts) new Notice(t.moveConflicts(conflicts));
+      if (failed) new Notice(t.moveFailed);
+    } else {
+      // Say where Originals go from now on, and that the old ones stay.
+      new Notice(folders.length ? t.folderChangedKept(name, current) : t.folderChanged(name));
+    }
     // The Pixelation warning names the folder.
     this.update();
   }
