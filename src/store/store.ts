@@ -84,6 +84,19 @@ export type Opened =
   /** An animated image the plugin did not make, which the editor would flatten to its first frame. */
   | { kind: 'animated' };
 
+declare const clearBrand: unique symbol;
+/** The Originals whose pixelation is not burned in yet, as `clearOriginals` found them. */
+export interface ClearOriginals {
+  readonly count: number;
+  readonly [clearBrand]: true;
+}
+
+// One clear Original: a plain Screenshot's, by its marks JSON, or one Frame's of a Screenshot sequence.
+type ClearOriginal = { marks: string } | { record: string; frameId: string };
+
+const clearOriginals = (entries: ClearOriginal[]) => ({ count: entries.length, entries }) as unknown as ClearOriginals;
+const entriesOf = (clear: ClearOriginals) => (clear as unknown as { entries: ClearOriginal[] }).entries;
+
 export type StoreErrorKind = 'animated' | 'unreadable' | 'render';
 
 export class StoreError extends Error {
@@ -478,6 +491,102 @@ export class ScreenshotStore {
     } catch (error) {
       console.error('Editable Screenshots: the Original could not be moved to the trash', error);
     }
+  }
+
+  /** Each Original whose pixelation is not burned in yet, a Frame's of a Screenshot sequence included. */
+  async clearOriginals(): Promise<ClearOriginals> {
+    const unbounded = { width: Infinity, height: Infinity };
+    const clear: ClearOriginal[] = [];
+    for (const folder of await this.originalsFolders(this.settings().originalsFolder)) {
+      const { files, folders } = await this.storage.list(folder);
+      for (const path of files) {
+        if (!path.endsWith('.json')) continue;
+        const text = await this.storage.read(path);
+        if (!readRecord(text).burned && pixelations(readAnnotations(text, unbounded)).length) clear.push({ marks: path });
+      }
+      for (const record of await this.sequenceRecords(folders)) {
+        for (const frame of readSequence(await this.storage.read(record))?.frames ?? []) {
+          if (!frame.burned && pixelations(frame.state).length) clear.push({ record, frameId: frame.id });
+        }
+      }
+    }
+    return clearOriginals(clear);
+  }
+
+  /**
+   * Burns the pixelation into these Originals (Secure pixelation). The Screenshots themselves do not change, so their
+   * Fingerprints stay. One Original that fails does not stop the others; it is logged and counted.
+   */
+  async burnIn(clear: ClearOriginals): Promise<{ burned: number; failed: number }> {
+    let burned = 0;
+    let failed = 0;
+    const frames = new Map<string, Set<string>>();
+    for (const original of entriesOf(clear)) {
+      if ('record' in original) {
+        frames.set(original.record, (frames.get(original.record) ?? new Set()).add(original.frameId));
+        continue;
+      }
+      try {
+        if (await this.burnInOriginal(original.marks)) burned++;
+      } catch (error) {
+        failed++;
+        console.error(`Editable Screenshots: the pixelation of ${original.marks} could not be burned in`, error);
+      }
+    }
+    for (const [record, ids] of frames) {
+      const result = await this.burnInFrames(record, ids);
+      burned += result.burned;
+      failed += result.failed;
+    }
+    return { burned, failed };
+  }
+
+  private async burnInOriginal(marks: string): Promise<boolean> {
+    const original = await this.originalBeside(marks);
+    if (!original) return false;
+    const type = imageType(original);
+    const image = await this.renderer.decode(await this.storage.readBinary(original), type);
+    try {
+      const text = await this.storage.read(marks);
+      const state = this.readMarks(text, image);
+      await this.storage.writeBinary(original, await this.renderer.burnPixelation(image, state, type));
+      await this.storage.write(marks, serializeAnnotations(state, { fingerprint: readRecord(text).fingerprint, burned: true }));
+      return true;
+    } finally {
+      image.close();
+    }
+  }
+
+  // The Frames of one Screenshot sequence; `sequence.json` is written once, for every Frame that was burned in.
+  private async burnInFrames(path: string, ids: Set<string>): Promise<{ burned: number; failed: number }> {
+    const { stepFallback, legacyLineColour } = this.settings();
+    const sequence = readSequence(await this.storage.read(path), stepFallback, legacyLineColour);
+    if (!sequence) return { burned: 0, failed: 0 };
+    const folder = parentPath(path);
+    let burned = 0;
+    let failed = 0;
+    for (const frame of sequence.frames) {
+      const original = `${folder}/${frame.original}`;
+      if (!ids.has(frame.id) || frame.burned || !(await this.storage.exists(original))) continue;
+      try {
+        const type = imageType(frame.original);
+        const image = await this.renderer.decode(await this.storage.readBinary(original), type);
+        try {
+          const state = fitToImage(frame.state, image);
+          await this.storage.writeBinary(original, await this.renderer.burnPixelation(image, state, type));
+          frame.state = state;
+          frame.burned = true;
+          burned++;
+        } finally {
+          image.close();
+        }
+      } catch (error) {
+        failed++;
+        console.error(`Editable Screenshots: the pixelation of a Frame in ${path} could not be burned in`, error);
+      }
+    }
+    if (burned) await this.storage.write(path, serializeSequence(sequence));
+    return { burned, failed };
   }
 
   /** Every Originals folder with this name, hidden ones included, outside the folders the Storage skips. */

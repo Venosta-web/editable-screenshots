@@ -91,7 +91,6 @@ const en = {
   markSelected: (mark: string, index: number, count: number) =>
     `${mark} ${index} of ${count} selected. Arrow keys move it, Alt+arrow keys resize it, Delete removes it.`,
   markPlaced: (mark: string) => `${mark} placed and selected. Arrow keys move it, Alt+arrow keys resize it.`,
-  renderFailed: 'The image could not be created.',
 
   settingsOriginals: 'Originals',
   settingFolder: 'Folder for Originals',
@@ -353,7 +352,6 @@ const de: Strings = {
   markSelected: (mark, index, count) =>
     `${mark} ${index} von ${count} gewählt. Pfeiltasten verschieben sie, Alt+Pfeiltasten ändern die Größe, Entf löscht sie.`,
   markPlaced: (mark) => `${mark} gesetzt und gewählt. Pfeiltasten verschieben sie, Alt+Pfeiltasten ändern die Größe.`,
-  renderFailed: 'Das Bild konnte nicht erzeugt werden.',
 
   settingsOriginals: 'Originale',
   settingFolder: 'Ordner für Originale',

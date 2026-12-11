@@ -2,7 +2,8 @@ import {
   App, FuzzySuggestModal, Modal, Notice, PluginSettingTab, Setting, TFolder, getLanguage, setIcon, type ColorComponent, type Plugin,
   type SettingDefinition, type SettingDefinitionItem,
 } from 'obsidian';
-import { validFolderName, type ClearOriginal } from './files';
+import { validFolderName } from './files';
+import type { ClearOriginals, ScreenshotStore } from './store/store';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { strings, type Strings } from './i18n';
 import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
@@ -130,9 +131,8 @@ export interface SettingsHost extends Plugin {
   saveSettings(): Promise<void>;
   findOriginalsFolders(name: string): Promise<string[]>;
   changeOriginalsFolder(name: string, move: boolean): Promise<void>;
-  /** Originals whose pixelation is not burned in yet. */
-  findClearOriginals(): Promise<ClearOriginal[]>;
-  burnInOriginals(originals: ClearOriginal[]): Promise<void>;
+  /** Where Originals, marks and Frames are kept. */
+  readonly store: ScreenshotStore;
   /** Whether this device is an Indexing device. Kept per device, not in the synced settings. */
   indexingHere(): boolean;
   setIndexingHere(on: boolean): void;
@@ -379,21 +379,23 @@ export class SettingsTab extends PluginSettingTab {
               if (isPixelation(value)) void this.choosePixelation(value);
             }));
         // Placed now and shown once the count is in, so the dropdown doesn't jump aside when it appears.
-        let clear: ClearOriginal[] = [];
+        let clear: ClearOriginals | null = null;
         let burnIn: HTMLElement | undefined;
         setting.addButton((button) => {
-          burnIn = button.setButtonText(t.burnConfirm).onClick(() => void this.offerBurnIn(clear)).buttonEl;
+          burnIn = button.setButtonText(t.burnConfirm).onClick(() => {
+            if (clear) void this.offerBurnIn(clear);
+          }).buttonEl;
           burnIn.hide();
         });
         const warning = setting.descEl.createDiv({ cls: 'editable-screenshots-warning' });
         warning.hide();
-        void plugin.findClearOriginals().then((found) => {
+        void plugin.store.clearOriginals().then((found) => {
           clear = found;
           const secure = settings.pixelation === 'secure';
-          if (secure && !clear.length) return;
+          if (secure && !found.count) return;
           setIcon(warning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
           warning.createSpan({
-            text: secure ? t.clearOriginalsWarning(clear.length) : t.reversibleWarning(settings.originalsFolder, clear.length),
+            text: secure ? t.clearOriginalsWarning(found.count) : t.reversibleWarning(settings.originalsFolder, found.count),
           });
           warning.show();
           if (secure) burnIn?.show();
@@ -582,19 +584,21 @@ export class SettingsTab extends PluginSettingTab {
     plugin.settings.pixelation = value;
     await plugin.saveSettings();
     if (value === 'secure') {
-      const clear = await plugin.findClearOriginals();
-      if (clear.length) await this.offerBurnIn(clear);
+      const clear = await plugin.store.clearOriginals();
+      if (clear.count) await this.offerBurnIn(clear);
     }
     this.update();
   }
 
-  private async offerBurnIn(clear: ClearOriginal[]): Promise<void> {
+  private async offerBurnIn(clear: ClearOriginals): Promise<void> {
     const t = strings();
     const burn = await this.confirm({
-      title: t.burnTitle, body: t.burnBody(clear.length), cancel: t.burnSkip, confirm: t.burnConfirm,
+      title: t.burnTitle, body: t.burnBody(clear.count), cancel: t.burnSkip, confirm: t.burnConfirm,
     });
     if (!burn) return;
-    await this.plugin.burnInOriginals(clear);
+    const { burned, failed } = await this.plugin.store.burnIn(clear);
+    new Notice(t.burnDone(burned));
+    if (failed) new Notice(t.burnFailed);
     this.update();
   }
 
