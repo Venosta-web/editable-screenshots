@@ -181,10 +181,10 @@ export class ScreenshotEditor extends Modal {
     // Shortcuts are in the tooltips, so the labels stay short.
     const toolbar = contentEl.createDiv({ cls: 'editable-screenshots-toolbar' });
     const button = (parent: HTMLElement, label: string,
-      { icon, keys, ariaKeys, cls = '' }: { icon?: string; keys?: string | null; ariaKeys?: string | null; cls?: string }) => {
+      { icon, keys, ariaKeys, cls = '', text = label }: { icon?: string; keys?: string | null; ariaKeys?: string | null; cls?: string; text?: string }) => {
       const element = parent.createEl('button', { cls: `editable-screenshots-button ${cls}`.trim(), attr: { type: 'button' } });
       if (icon) setIcon(element.createSpan({ cls: 'editable-screenshots-icon', attr: { 'aria-hidden': 'true' } }), icon);
-      element.createSpan({ text: label });
+      element.createSpan({ text });
       if (keys) setTooltip(element, `${label} (${keys})`, { placement: 'bottom' });
       if (ariaKeys) element.setAttribute('aria-keyshortcuts', ariaKeys);
       return element;
@@ -192,7 +192,7 @@ export class ScreenshotEditor extends Modal {
     const toolGroup = toolbar.createDiv({ cls: 'editable-screenshots-tools', attr: { role: 'toolbar', 'aria-label': t.tools } });
     for (const tool of this.tools()) {
       const element = button(toolGroup, tool.label(t), {
-        icon: tool.icon, keys: toolKeys(t, tool), ariaKeys: toolAriaKeys(tool), cls: 'editable-screenshots-tool',
+        icon: tool.icon, keys: toolKeys(t, tool), ariaKeys: toolAriaKeys(tool), cls: 'editable-screenshots-tool', text: tool.buttonText?.(t),
       });
       element.setAttribute('aria-pressed', 'false');
       element.addEventListener('click', () => {

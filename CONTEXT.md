@@ -19,7 +19,7 @@ The folder beside a Screenshot, under the name chosen in Settings, that keeps it
 _Avoid_: Backup folder, hidden folder
 
 **Screenshot copy**:
-A Screenshot made by duplicating another. On its first edit it gets its own Original, marks and Text areas (for a Screenshot sequence, its own Frames), copied from its source, and the two diverge from then on.
+A Screenshot made by duplicating another. On its first edit it gets its own Original, marks and Text recognition areas (for a Screenshot sequence, its own Frames), copied from its source, and the two diverge from then on.
 _Avoid_: Duplicate (unlike the OneNote add-in, a copy's marks stay editable)
 
 **Orphaned Original**:
@@ -37,7 +37,7 @@ A Screenshot made of two or more Frames that play one after another in a loop, e
 _Avoid_: GIF, slideshow, animation, walkthrough
 
 **Frame**:
-One image in a Screenshot sequence, with its own Original, marks, Crop and Text areas. A Frame belongs to exactly one Screenshot sequence and is never a Screenshot of its own.
+One image in a Screenshot sequence, with its own Original, marks, Crop and Text recognition areas. A Frame belongs to exactly one Screenshot sequence and is never a Screenshot of its own.
 _Avoid_: Slide, page
 
 **Note image**:
@@ -99,13 +99,13 @@ _Avoid_: Pen icon, edit icon, hover icon
 The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop. For a Screenshot sequence it is the text of every Frame, in Frame order. It exists so Search can find the Screenshot, not as a faithful transcription: words OCR is unsure of, and lines that are noise such as text read from icons, are left out, because a wrong word does more harm than a missing one.
 _Avoid_: Screenshot metadata, transcription, OCR result
 
-**Text area**:
-A rectangle drawn on a Screenshot in the editor to limit its Recognized text to what the note displays inside it. A Screenshot may have several; one without any is read whole, unless Text-area-only recognition is on. Text areas belong to the Screenshot, like its marks, so every Embedding note sees the same ones. Unlike a Mark, a Text area is never shown in the note, and it can't reveal what a Pixelation hides or what lies outside the Crop.
-_Avoid_: OCR region, selection, OCR mark
+**Text recognition area**:
+A rectangle drawn on a Screenshot in the editor to limit its Recognized text to what the note displays inside it. A Screenshot may have several; one without any is read whole, unless Area-only recognition is on. Text recognition areas belong to the Screenshot, like its marks, so every Embedding note sees the same ones. Unlike a Mark, a Text recognition area is never shown in the note, and it can't reveal what a Pixelation hides or what lies outside the Crop.
+_Avoid_: Text area (its former name, which reads like a box for typing text onto the Screenshot), OCR region, selection, OCR mark
 
-**Text-area-only recognition**:
-An optional vault-wide mode in which only text inside Text areas is ever recognized. A Screenshot, or a Frame of a Screenshot sequence, without Text areas contributes no Recognized text, and a Screenshot with none at all gets no Image text section, much like a Standalone image.
-_Avoid_: Selection mode, strict mode, areas-only OCR
+**Area-only recognition**:
+An optional vault-wide mode in which only text inside Text recognition areas is ever recognized. A Screenshot, or a Frame of a Screenshot sequence, without Text recognition areas contributes no Recognized text, and a Screenshot with none at all gets no Image text section, much like a Standalone image.
+_Avoid_: Text-area-only recognition (its former name), selection mode, strict mode, areas-only OCR
 
 **Embedding note**:
 A note that displays a Screenshot as an embed. Search matches on the Screenshot's Recognized text lead to this note.
@@ -115,7 +115,7 @@ _Avoid_: Parent note, owning note
 A Screenshot with no Embedding note. Its text is not recognized, because no note exists for a search to lead to.
 
 **Image text section**:
-A section stored beneath the first embed of a Screenshot in an Embedding note. It holds the Screenshot's Recognized text, Fingerprint, Text areas and Recognition version. When shown, it appears collapsed by default.
+A section stored beneath the first embed of a Screenshot in an Embedding note. It holds the Screenshot's Recognized text, Fingerprint, Text recognition areas and Recognition version. When shown, it appears collapsed by default.
 _Avoid_: OCR block, text callout
 
 **Pending recognition**:
