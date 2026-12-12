@@ -111,6 +111,8 @@ Searching for an error message or a dialog title then finds the note that shows 
 
 The text comes from the screenshot as the note shows it, with its marks and crop, never from its Original, so text you pixelated stays hidden. To read only part of a screenshot, such as a dialog in a full-screen capture, draw one or more **Text areas** around it in the editor. Only the text inside them is recognized, top to bottom. The note never shows text areas, and a screenshot without any is read whole. A screenshot embedded twice in one note gets one section, beneath its first embed. Removing an embed removes its section. **Remove image text from all notes** takes every section out again. The plugin rewrites these sections whenever it needs to, so don't edit them by hand.
 
+![Expanding the Image text section of a mailbox screenshot, which lists every folder and message, then drawing a Text area around the open message in the editor and saving: the section now holds only that message](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/text-areas.gif)
+
 Recognition reads English, plus a **Second language** (by default the language of Obsidian's interface): German, French, Spanish, Italian, Dutch, Portuguese, Polish, Czech, Danish, Swedish or Russian. Turn off **Index on this device** on a device that shouldn't read images. It still receives the text through sync.
 
 ### Network, files and privacy
