@@ -11,6 +11,8 @@ export interface Tool {
   code?: string;
   shift?: boolean;
   label: (t: Strings) => string;
+  // A shorter text for the toolbar button, where the label would be too long; tooltips and hints keep the label.
+  buttonText?: (t: Strings) => string;
   hint: (t: Strings) => string;
 }
 
@@ -21,7 +23,7 @@ export const tools: Tool[] = [
   { id: 'arrow', icon: 'move-up-right', code: 'KeyL', label: (t) => t.toolArrow, hint: (t) => t.toolArrowHint },
   { id: 'pixelate', icon: 'eye-off', code: 'KeyB', label: (t) => t.toolPixelate, hint: (t) => t.toolPixelateHint },
   // Only while Image text recognition is on (ADR 0012).
-  { id: 'text', icon: 'scan-text', code: 'KeyT', label: (t) => t.toolText, hint: (t) => t.toolTextHint },
+  { id: 'text', icon: 'scan-text', code: 'KeyT', label: (t) => t.toolText, buttonText: (t) => t.toolTextButton, hint: (t) => t.toolTextHint },
   { id: 'crop', icon: 'crop', code: 'KeyX', shift: true, label: (t) => t.toolCrop, hint: (t) => t.toolCropHint },
 ];
 

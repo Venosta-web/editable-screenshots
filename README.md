@@ -43,7 +43,7 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 | Step marker | Ctrl/Cmd+I |
 | Arrow | Ctrl/Cmd+L |
 | Pixelate | Ctrl/Cmd+B |
-| Text area (only while text recognition is on) | Ctrl/Cmd+T |
+| Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
 | Redo | Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y |
@@ -70,7 +70,7 @@ A **Screenshot sequence** shows several screenshots in one place, one after anot
 
 ![Opening the first of three screenshots in a note, adding the other two as Frames with Add Frame, dragging the last Frame forward in the filmstrip so the step numbers follow, and saving: the embed in the note plays the Frames in a loop](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/sequence.gif)
 
-- Click **Add Frame** beneath the image to choose other still images embedded in the same note. Select one or more thumbnails and click **Add selected**. The images go after the current Frame in note order. Each Frame gets a copy of the image the way a copied screenshot does: its marks, crop and text areas stay editable, and from then on the two are independent. An image marked up in another tool, or one changed in another program since it was last saved here, comes in as it appears in the note. The source images stay in the note.
+- Click **Add Frame** beneath the image to choose other still images embedded in the same note. Select one or more thumbnails and click **Add selected**. The images go after the current Frame in note order. Each Frame gets a copy of the image the way a copied screenshot does: its marks, crop and text recognition areas stay editable, and from then on the two are independent. An image marked up in another tool, or one changed in another program since it was last saved here, comes in as it appears in the note. The source images stay in the note.
 - An image that is already a Frame of the sequence is listed as **Already a Frame** and can't be picked again, until you edit it or delete its Frame. Frames added from the clipboard, or with an earlier version of the plugin, don't count.
 - Choose **From clipboard** or **paste** a screenshot directly into the editor to add it as the next Frame. When you open the editor from the file explorer, **Add Frame** reads the clipboard directly.
 - The **filmstrip** beneath the image shows every Frame. Click one to edit it. Drag a Frame, or press Alt/Option+Left or Right on it, to move it. Right-click it, or press Shift+F10, to duplicate or delete it. Delete removes the focused Frame.
@@ -82,7 +82,7 @@ When a PNG or JPEG screenshot gets its second Frame, saving turns it into a WebP
 
 Frames of different sizes aren't scaled. The sequence is as wide and as tall as its largest Frame, and smaller Frames are centred on a transparent background, which shows the note's background.
 
-[Text in screenshots](#text-in-screenshots) reads every Frame and writes their text into the one Image text section, in Frame order. Text areas belong to the Frame they're drawn on; a Frame without any is read whole.
+[Text in screenshots](#text-in-screenshots) reads every Frame and writes their text into the one Image text section, in Frame order. Text recognition areas belong to the Frame they're drawn on; a Frame without any is read whole.
 
 > [!IMPORTANT]
 > Update the plugin to 0.6 on every device that syncs the vault before you edit a sequence. An older version opens a sequence as a still image and, if you save it there, replaces it with its first Frame; an older Indexing device reads only the first Frame's text. The Frames themselves survive: the next time you open the sequence with 0.6, the editor offers to restore it from its Frames.
@@ -109,9 +109,9 @@ Searching for an error message or a dialog title then finds the note that shows 
 2. Run **Index embedded images** from the settings or the command palette. It says how many notes it will change before it writes anything, and shows its progress in the status bar. **Stop indexing** stops it.
 3. From then on, a note's image text follows along: saving a screenshot in the editor, a change by another program and a new embed (for example a pasted screenshot) update the sections of the notes concerned. Ordinary typing changes nothing. When a screenshot hasn't changed, its text isn't read again, so devices that sync the same vault don't overwrite each other.
 
-The text comes from the screenshot as the note shows it, with its marks and crop, never from its Original, so text you pixelated stays hidden. To read only part of a screenshot, such as a dialog in a full-screen capture, draw one or more **Text areas** around it in the editor. Only the text inside them is recognized, top to bottom. The note never shows text areas, and a screenshot without any is read whole. A screenshot embedded twice in one note gets one section, beneath its first embed. Removing an embed removes its section. **Remove image text from all notes** takes every section out again. The plugin rewrites these sections whenever it needs to, so don't edit them by hand.
+The text comes from the screenshot as the note shows it, with its marks and crop, never from its Original, so text you pixelated stays hidden. To read only part of a screenshot, such as a dialog in a full-screen capture, draw one or more **Text recognition areas** around it in the editor. Only the text inside them is recognized, top to bottom. The note never shows these areas, and a screenshot without any is read whole. A screenshot embedded twice in one note gets one section, beneath its first embed. Removing an embed removes its section. **Remove image text from all notes** takes every section out again. The plugin rewrites these sections whenever it needs to, so don't edit them by hand.
 
-![Expanding the Image text section of a mailbox screenshot, which lists every folder and message, then drawing a Text area around the open message in the editor and saving: the section now holds only that message](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/text-areas.gif)
+![Expanding the Image text section of a mailbox screenshot, which lists every folder and message, then drawing a Text recognition area around the open message in the editor and saving: the section now holds only that message](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/text-recognition-areas.gif)
 
 Recognition reads English, plus a **Second language** (by default the language of Obsidian's interface): German, French, Spanish, Italian, Dutch, Portuguese, Polish, Czech, Danish, Swedish or Russian. Turn off **Index on this device** on a device that shouldn't read images. It still receives the text through sync.
 
