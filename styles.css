@@ -349,7 +349,7 @@
 }
 
 .editable-screenshots-frame-picker label:not(.is-added):hover,
-.editable-screenshots-frame-picker label:has(input:checked) {
+.editable-screenshots-frame-picker label.is-checked {
   background-color: var(--background-modifier-hover);
 }
 
@@ -362,7 +362,7 @@
   opacity: 0.5;
 }
 
-.editable-screenshots-frame-picker label:has(input:focus-visible) {
+.editable-screenshots-frame-picker label.is-focus-visible {
   outline: 2px solid var(--background-modifier-border-focus);
   outline-offset: -2px;
 }
