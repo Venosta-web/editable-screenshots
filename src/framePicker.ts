@@ -41,7 +41,7 @@ export class FramePicker extends Modal {
         for (const { note, items } of groups) {
           if (!items.length) continue;
           if (titled) list.createDiv({ cls: 'editable-screenshots-frame-picker-note', text: note.basename, attr: { title: note.path } });
-          for (const image of items) this.addChoice(list, image, choices, () => button.setDisabled(!select().length));
+          for (const image of items) this.addChoice(list, image, choices, () => { button.setDisabled(!select().length); });
         }
       }).catch((error: unknown) => {
         console.error('Editable Screenshots: note images could not be listed', error);
@@ -67,7 +67,13 @@ export class FramePicker extends Modal {
       return;
     }
     choices.push({ image, checkbox });
-    checkbox.addEventListener('change', changed);
+    // Mirrored onto the label as classes, so the stylesheet needs no :has().
+    checkbox.addEventListener('change', () => {
+      label.toggleClass('is-checked', checkbox.checked);
+      changed();
+    });
+    checkbox.addEventListener('focus', () => label.toggleClass('is-focus-visible', checkbox.matches(':focus-visible')));
+    checkbox.addEventListener('blur', () => label.removeClass('is-focus-visible'));
   }
 
   private finish(choice: FrameSource): void {
