@@ -6,7 +6,7 @@ describe('OCR quality score', () => {
     const recognized = 'U\u0308BER über über Filterung';
     const expected = 'Über über Filter';
 
-    expect(scoreQuality(recognized, expected)).toEqual({ found: 2, expected: 3, junk: 0, accented: { found: 2, expected: 2 } });
+    expect(scoreQuality(recognized, expected)).toEqual({ found: 2, expected: 3, extra: 2, junk: 0, accented: { found: 2, expected: 2 } });
   });
 
   it('counts only lines without expected words that are mostly symbols or short fragments', () => {

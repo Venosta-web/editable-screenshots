@@ -6,8 +6,8 @@ import { createWorker, type Worker } from 'tesseract.js';
 import core from 'inline:tesseract-core';
 import workerScript from 'inline:tesseract-worker';
 import {
-  areaPixels, prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare, type Area,
-  type OcrWord, type Pixels, type PrepareOptions,
+  areaPixels, prepareForOcr, tesseractMinConfidence, textFromLines, toRgba, windowsPrepare, type Area,
+  type Gray, type OcrWord, type Pixels,
 } from './prepare';
 import { readTesseractLines, tesseractOem, tesseractParameters } from './tesseract';
 import { WindowsOcr } from './windowsOcr';
@@ -55,9 +55,10 @@ export class OcrEngine {
       const texts: string[] = [];
       for (const pixels of parts) {
         if (this.windows && await this.usesWindows(codes)) {
-          texts.push(textFromLines(await this.windows.recognize(codes, await pngForOcr(pixels, windowsPrepare)), 0));
+          const png = await pngForOcr(prepareForOcr(pixels, windowsPrepare));
+          texts.push(textFromLines(await this.windows.recognize(codes, new Uint8Array(await png.arrayBuffer())), 0));
         } else {
-          const lines = await this.tesseract.recognize(await pngForOcr(pixels, tesseractPrepare), codes, load);
+          const lines = await this.tesseract.recognize(pixels, codes, load);
           texts.push(textFromLines(lines, tesseractMinConfidence));
         }
       }
@@ -78,9 +79,9 @@ class TesseractEngine {
   private languages = '';
   private workerUrl: string | null = null;
 
-  async recognize(png: Uint8Array<ArrayBuffer>, codes: string[], load: LoadLanguage): Promise<OcrWord[][]> {
+  async recognize(pixels: Pixels, codes: string[], load: LoadLanguage): Promise<OcrWord[][]> {
     const worker = await this.workerFor(codes, load);
-    return readTesseractLines(worker, new Blob([png], { type: 'image/png' }));
+    return readTesseractLines(worker, pixels, pngForOcr, codes);
   }
 
   async terminate(): Promise<void> {
@@ -130,11 +131,11 @@ async function pixelsOf(image: Blob): Promise<Pixels> {
 }
 
 // A PNG of the pixels as the engine should read them, prepared exactly as the OCR benchmark does (src/ocr/prepare.ts).
-async function pngForOcr(pixels: Pixels, options: PrepareOptions): Promise<Uint8Array<ArrayBuffer>> {
-  const prepared = toRgba(prepareForOcr(pixels, options));
+async function pngForOcr(image: Gray): Promise<Blob> {
+  const prepared = toRgba(image);
   const canvas = new OffscreenCanvas(prepared.width, prepared.height);
   const context = canvas.getContext('2d');
   if (!context) throw new Error('No 2D context for OCR');
   context.putImageData(new ImageData(prepared.data, prepared.width, prepared.height), 0, 0);
-  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  return canvas.convertToBlob({ type: 'image/png' });
 }

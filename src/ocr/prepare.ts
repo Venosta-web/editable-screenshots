@@ -302,10 +302,14 @@ function darkOnLight(image: Gray): Gray {
 
 /** The image as OCR should read it: grayscale, dark text on white where the engine needs it, scaled for the engine. */
 export function prepareForOcr(pixels: Pixels, options: PrepareOptions): Gray {
-  const gray = options.invertDark ? darkOnLight(toGray(pixels)) : toGray(pixels);
-  const scale = ocrScale(pixels.width, pixels.height, options.xHeight ? measureXHeight(gray) : null, options);
-  const width = Math.max(1, Math.round(pixels.width * scale));
-  const height = Math.max(1, Math.round(pixels.height * scale));
+  return scaleForOcr(toGray(pixels), options);
+}
+
+export function scaleForOcr(source: Gray, options: PrepareOptions): Gray {
+  const gray = options.invertDark ? darkOnLight(source) : source;
+  const scale = ocrScale(gray.width, gray.height, options.xHeight ? measureXHeight(gray) : null, options);
+  const width = Math.max(1, Math.round(gray.width * scale));
+  const height = Math.max(1, Math.round(gray.height * scale));
   return resize(gray, width, height);
 }
 
