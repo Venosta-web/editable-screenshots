@@ -4,6 +4,12 @@ const wordsIn = (text: string): string[] =>
 // Words with a letter beyond A to Z, such as umlauts, which a reading order that puts English first tends to lose.
 const accented = (word: string): boolean => /[^a-z0-9]/u.test(word);
 
+/** Search can find the terms in any order, including parts of words. Keep punctuation within each term. */
+export function foundPhrases(text: string, phrases: string[]): string[] {
+  const haystack = text.toLowerCase();
+  return phrases.filter(phrase => phrase.toLowerCase().split(/\s+/).every(term => haystack.includes(term)));
+}
+
 export interface QualityScore {
   found: number;
   expected: number;

@@ -71,6 +71,40 @@ To regenerate fixture images deliberately, render their synthetic HTML sources w
 `node scripts/render-ocr-scenes.mjs --quality`, then copy the updated PNGs and expected text back into `tests/fixtures/ocr/`.
 The renderer requires Chrome or Edge.
 
+### Compare Windows OCR and Tesseract
+
+On one Windows device with English and German OCR support, install the locked dependencies with `npm ci`.
+From the repository root, run the offline comparison with other heavy workloads stopped.
+
+```sh
+npm run benchmark:ocr:compare
+```
+
+The command prints a Markdown report and writes it to `ocr-benchmark/out/comparison.md`.
+See the [Windows baseline](docs/ocr-comparison.md) for a complete run. The comparison needs no vault,
+Obsidian, browser or external OCR service. It reads only the synthetic PNGs in
+[quality-cases.json](tests/fixtures/ocr/quality-cases.json) and [cases.json](tests/fixtures/ocr/cases.json).
+It counts shared filenames once and checks that their transcriptions and languages agree. This gives
+15 Screenshots for word scores, including three outside the quality baseline below. Six have Search phrases.
+Each term in a phrase must occur somewhere in the Recognized text, ignoring case and order but keeping
+punctuation within terms. The word, accented, extra and junk counts use the quality rules above.
+
+Both engines receive the same source PNGs and apply their own plugin preparation and filters. Windows OCR
+must select English for English fixtures and German for German fixtures. Tesseract reads `eng` and
+`deu+eng` respectively. A missing language, unexpected Windows selection or engine failure leaves the
+affected rows marked `n/a` and the engine total incomplete. The other engine still runs and the command
+exits with a nonzero status. The plugin's usual fallback stays unchanged.
+
+Startup includes creating the Windows OCR process or loading and verifying Language data and starting
+the bundled Tesseract worker. Each engine warms up on the first Screenshot in its group. The timed reads
+include preparation, PNG encoding, recognition, retries and filtering. Fixture loading, decoding and scoring
+are outside the timer. Compare timings from the same device and run.
+
+To share a result, review the Markdown report and copy just that file. It includes synthetic filenames and
+missed fixture phrases, with no Recognized text or image data. Keep private captures, transcriptions and
+any files from `--save` out of the repository. Run `npm test -- tests/ocrComparison.test.ts tests/ocrQualityScore.test.ts`
+to check scoring, timing and unavailable engines on any platform.
+
 ### Baseline
 
 Recognition version 7 keeps the automatic page layout, text-height scaling, dark-theme preparation and noise
