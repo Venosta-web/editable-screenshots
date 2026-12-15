@@ -25,7 +25,7 @@ import { PNG } from 'pngjs';
 import jpeg from 'jpeg-js';
 import { createWorker } from 'tesseract.js';
 import { languageFiles } from '../src/ocr/languageFiles.ts';
-import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, toRgba, windowsPrepare } from '../src/ocr/prepare.ts';
+import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, windowsPrepare } from '../src/ocr/prepare.ts';
 import { readingOrder } from '../src/ocr/readingOrder.ts';
 import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract.ts';
 import { WindowsOcr } from '../src/ocr/windowsOcr.ts';
@@ -98,9 +98,10 @@ function decode(bytes, file) {
   return { width: image.width, height: image.height, data: new Uint8ClampedArray(image.data) };
 }
 
-function encode(gray) {
-  const rgba = toRgba(gray);
-  return PNG.sync.write({ width: rgba.width, height: rgba.height, data: Buffer.from(rgba.data.buffer) }, { colorType: 0 });
+function encode({ width, height, data }) {
+  // The page stays in memory during the retries. Encode its gray bytes directly to avoid a 64 MB RGBA copy.
+  const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  return PNG.sync.write({ width, height, data: bytes }, { inputColorType: 0, colorType: 0, inputHasAlpha: false });
 }
 
 // Words split at anything that isn't a letter or digit, so `invoiceTotal(items` counts as two real words.
@@ -122,8 +123,8 @@ function score(text, { phrases, words }) {
 let worker = null;
 let workerLanguages = '';
 const windowsOcr = windows ? new WindowsOcr() : null;
-async function read(png, languages) {
-  if (windowsOcr) return windowsOcr.recognize(languages, png);
+async function read(pixels, languages, encodeImage) {
+  if (windowsOcr) return windowsOcr.recognize(languages, encodeImage(prepareForOcr(pixels, prepare)));
   if (languages.join('+') !== workerLanguages) {
     await worker?.terminate();
     worker = null;
@@ -138,18 +139,18 @@ async function read(png, languages) {
     await worker.setParameters(values.psm === undefined ? tesseractParameters : { tessedit_pageseg_mode: values.psm });
     workerLanguages = languages.join('+');
   }
-  return readTesseractLines(worker, png);
+  return readTesseractLines(worker, pixels, encodeImage, languages, prepare, minConfidence);
 }
 
 const outDir = values.quality && !positionals[0]
   ? path.resolve('ocr-benchmark', 'out')
   : path.join(folder, 'out');
 const percent = (found, total) => (total ? 100 * found / total : 0).toFixed(1);
-const formatQuality = ({ found, expected, junk, accented }) =>
-  `word recall ${percent(found, expected)}% (${found}/${expected}) | accented ${accented.found}/${accented.expected} | junk lines ${junk}`;
+const formatQuality = ({ found, expected, extra, junk, accented }) =>
+  `word recall ${percent(found, expected)}% (${found}/${expected}) | accented ${accented.found}/${accented.expected} | extra words ${extra} | junk lines ${junk}`;
 
 let phrasesTotal = 0, phrasesFound = 0, wordsTotal = 0, garbageTotal = 0, seconds = 0;
-const qualityTotal = { found: 0, expected: 0, junk: 0, accented: { found: 0, expected: 0 } };
+const qualityTotal = { found: 0, expected: 0, extra: 0, junk: 0, accented: { found: 0, expected: 0 } };
 try {
   if (values.save) await mkdir(outDir, { recursive: true });
   for (const entry of cases) {
@@ -158,9 +159,14 @@ try {
     if (windowsOcr) await windowsOcr.start(languages);
     const pixels = decode(await readFile(path.join(folder, entry.file)), entry.file);
     const started = performance.now();
-    const prepared = prepareForOcr(pixels, prepare);
-    const png = encode(prepared);
-    const text = textFromLines(await read(png, languages), minConfidence);
+    let dimensions, png;
+    const text = textFromLines(await read(pixels, languages, (image) => {
+      const bytes = encode(image);
+      // The first encoded image is the full page. Later images are individual retries.
+      dimensions ??= `${image.width}×${image.height}`;
+      if (values.save) png ??= bytes;
+      return bytes;
+    }), minConfidence);
     const elapsed = (performance.now() - started) / 1000;
     seconds += elapsed;
     const label = `${entry.file} (${languages.join('+')})`.padEnd(44);
@@ -169,10 +175,11 @@ try {
       const result = scoreQuality(text, entry.words);
       qualityTotal.found += result.found;
       qualityTotal.expected += result.expected;
+      qualityTotal.extra += result.extra;
       qualityTotal.junk += result.junk;
       qualityTotal.accented.found += result.accented.found;
       qualityTotal.accented.expected += result.accented.expected;
-      console.log(`${label} ${formatQuality(result)} | ${prepared.width}×${prepared.height} ${elapsed.toFixed(1)} s`);
+      console.log(`${label} ${formatQuality(result)} | ${dimensions} ${elapsed.toFixed(1)} s`);
     } else {
       const result = score(text, entry);
       phrasesTotal += entry.phrases.length;

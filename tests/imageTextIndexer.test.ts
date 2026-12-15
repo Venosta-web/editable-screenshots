@@ -273,6 +273,24 @@ describe('Index embedded images', () => {
 });
 
 describe('Background indexing', () => {
+  it('leaves the previous recognition version alone until an explicit refresh', async () => {
+    const fingerprint = await fingerprintOf(image);
+    const saved = section(fingerprint, recognitionVersion - 1);
+    const { indexer, contents, clock } = vaultWith(saved);
+    try {
+      indexer.noteChanged(note);
+      clock.advance(3000);
+      await settled(indexer);
+      expect(contents()).toBe(saved);
+      expect(recognize).not.toHaveBeenCalled();
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+      await indexer.update([note], () => {});
+      expect(contents()).toBe(section(fingerprint, recognitionVersion, 'eng', 'Fresh text'));
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
   it('leaves an older section alone when only the order of its languages differs', async () => {
     const markdown = section(await fingerprintOf(image), 2, 'eng+deu');
     const { indexer, contents, clock } = vaultWith(markdown, null, 'deu');

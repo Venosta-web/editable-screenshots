@@ -9,9 +9,10 @@ export const calloutType = 'image-text';
  * section written before versions were recorded. Version 3 reads the second language before English (ADR 0015).
  * Version 4 leaves out lines that are noise, such as text read from icons, and symbols before a line (ADR 0016).
  * Version 5 scales Screenshots for Tesseract by the height of their text (ADR 0017). Version 6 turns dark-theme
- * Screenshots into dark text on white for Tesseract (ADR 0018).
+ * Screenshots into dark text on white for Tesseract (ADR 0018). Version 7 rechecks small labels and ambiguous
+ * characters within the same Screenshot or Text recognition area.
  */
-export const recognitionVersion = 6;
+export const recognitionVersion = 7;
 const title = 'Image text';
 
 export interface ImageText {

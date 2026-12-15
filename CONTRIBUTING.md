@@ -50,13 +50,14 @@ npm run benchmark:ocr
 ```
 
 The command runs offline. It uses the plugin's bundled Tesseract worker and WebAssembly core, with the same pixel
-preparation, scaling, layout mode, and confidence filter. It loads the pinned English and German Language data
-from the installed packages and verifies it against the plugin's release hashes.
+preparation, scaling, layout mode, character checks, retries and confidence filter. It loads the pinned English
+and German Language data from the installed packages and verifies it against the plugin's release hashes.
 
 The synthetic Screenshots and their expected text are listed in
 [quality-cases.json](tests/fixtures/ocr/quality-cases.json). Word recall matches complete words case-insensitively,
-keeps accents, and credits each expected occurrence at most once. A junk line contains no expected word and has more
-than half of its non-whitespace characters in symbols or fragments of at most two characters. Both metrics score the
+keeps accents, and credits each expected occurrence at most once. Extra words include unrecognised spellings
+and repetitions beyond the expected count. A junk line contains no expected word and has more than half of
+its non-whitespace characters in symbols or fragments of at most two characters. All metrics score the
 text after the plugin's filters for uncertain words and noise lines (ADR 0016). Total recall divides the sum of matched
 words by the sum of expected words.
 The accented count is the same word recall for the expected words with letters beyond A to Z, such as umlauts.
@@ -72,29 +73,34 @@ The renderer requires Chrome or Edge.
 
 ### Baseline
 
-Tesseract.js 7.0.0 with Recognition version 6: lines that are noise left out (ADR 0016), Screenshots scaled up so
-their text reaches an x-height of 19 pixels (ADR 0017), and dark-theme Screenshots turned into dark text on white
-(ADR 0018). The last column is the size of the image Tesseract reads.
+Recognition version 7 keeps the automatic page layout, text-height scaling, dark-theme preparation and noise
+filters of version 6. It checks possible umlauts against the pixels when German is selected and compares numeric
+endings with digits in the same Screenshot or Text recognition area. Tesseract can retry up to 12 uncertain or
+missing rows in single-line mode, including up to three checks of filename extensions.
 
-| Screenshot | Word recall | Accented | Junk lines | Prepared |
-| --- | ---: | ---: | ---: | ---: |
-| German dialog | 86.7% (13/15) | 8/10 | 0 | 1500×645 |
-| German cropped dialog | 88.9% (24/27) | 1/1 | 0 | 1260×570 |
-| German dark settings | 97.7% (42/43) | 2/3 | 0 | 4343×2443 |
-| German drive properties | 100.0% (59/59) | 12/12 | 0 | 1680×990 |
-| Full window with navigation tree | 100.0% (98/98) | 0/0 | 0 | 4320×2160 |
-| Dark settings | 97.6% (80/82) | 0/0 | 0 | 4343×2443 |
-| Phone browser crop | 100.0% (4/4) | 0/0 | 0 | 984×414 |
-| Checklist with icons | 100.0% (26/26) | 0/0 | 0 | 2010×1230 |
-| Dense full window (1920×1080) | 96.0% (215/224) | 0/0 | 0 | 5333×3000 |
-| Dense dark window (1920×1080) | 100.0% (257/257) | 0/0 | 0 | 5333×3000 |
-| Light page with dark sidebar | 97.5% (115/118) | 0/0 | 0 | 3840×2160 |
-| Dark window with light dialog | 100.0% (56/56) | 0/0 | 0 | 3474×1954 |
-| **Total** | **98.0% (989/1009)** | **23/26** | **0** | |
+With Tesseract.js 7.0.0 on the checked-in fixtures, word recall rose from 989 to 1000 of 1009 words, including
+26 of 26 accented words (previously 23). Extra words fell from 13 to 10. Neither run produced a junk line.
+The last column is the size of the image Tesseract reads on its first pass.
 
-The phrase fixtures in [cases.json](tests/fixtures/ocr/cases.json), which `tests/ocrRecall.test.ts` also reads, find
-27 of 29 phrases. Check them per Screenshot as well after a change to scaling, because Tesseract's layout analysis can
-drop a whole row of buttons at one scale and read it at the next:
+| Screenshot | Word recall | Accented | Extra words | Junk lines | Prepared |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| German dialog | 100.0% (15/15) | 10/10 | 0 | 0 | 1500×645 |
+| German cropped dialog | 96.3% (26/27) | 1/1 | 1 | 0 | 1260×570 |
+| German dark settings | 100.0% (43/43) | 3/3 | 0 | 0 | 4343×2443 |
+| German drive properties | 100.0% (59/59) | 12/12 | 0 | 0 | 1680×990 |
+| Full window with navigation tree | 100.0% (98/98) | 0/0 | 0 | 0 | 4320×2160 |
+| Dark settings | 100.0% (82/82) | 0/0 | 3 | 0 | 4343×2443 |
+| Phone browser crop | 100.0% (4/4) | 0/0 | 0 | 0 | 984×414 |
+| Checklist with icons | 100.0% (26/26) | 0/0 | 0 | 0 | 2010×1230 |
+| Dense full window (1920×1080) | 96.4% (216/224) | 0/0 | 6 | 0 | 5333×3000 |
+| Dense dark window (1920×1080) | 100.0% (257/257) | 0/0 | 0 | 0 | 5333×3000 |
+| Light page with dark sidebar | 100.0% (118/118) | 0/0 | 0 | 0 | 3840×2160 |
+| Dark window with light dialog | 100.0% (56/56) | 0/0 | 0 | 0 | 3474×1954 |
+| **Total** | **99.1% (1000/1009)** | **26/26** | **10** | **0** | |
+
+The phrase fixtures in [cases.json](tests/fixtures/ocr/cases.json) find all 29 phrases, up from 27.
+These catch dropped buttons and punctuation in terms such as `2027.xlsx`, which the word score splits in two.
+Run the phrase benchmark separately after changing recognition.
 
 ```sh
 node --experimental-strip-types scripts/ocr-benchmark.mjs tests/fixtures/ocr

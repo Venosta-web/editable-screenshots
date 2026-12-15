@@ -96,7 +96,7 @@ _Avoid_: Pen icon, edit icon, hover icon
 ### Image text
 
 **Recognized text**:
-The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop. For a Screenshot sequence it is the text of every Frame, in Frame order. It exists so Search can find the Screenshot, not as a faithful transcription: words OCR is unsure of, and lines that are noise such as text read from icons, are left out, because a wrong word does more harm than a missing one.
+The text that OCR extracts from a Screenshot as the note displays it, including its marks and crop. For a Screenshot sequence it is the text of every Frame, in Frame order. Search depends on exact labels, paths, commands and error codes. OCR leaves out uncertain words and noise such as text read from icons because a wrong word does more harm than a missing one.
 _Avoid_: Screenshot metadata, transcription, OCR result
 
 **Text recognition area**:

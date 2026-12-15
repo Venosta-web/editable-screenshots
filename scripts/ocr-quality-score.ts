@@ -7,6 +7,7 @@ const accented = (word: string): boolean => /[^a-z0-9]/u.test(word);
 export interface QualityScore {
   found: number;
   expected: number;
+  extra: number;
   junk: number;
   /** The same count for the expected words with accented letters only. */
   accented: { found: number; expected: number };
@@ -18,13 +19,17 @@ export function scoreQuality(text: string, transcription: string): QualityScore 
   for (const word of expected) remaining.set(word, (remaining.get(word) ?? 0) + 1);
 
   let found = 0;
+  let extra = 0;
   let accentedFound = 0;
   let junk = 0;
   for (const line of text.split('\n')) {
     const words = wordsIn(line);
     for (const word of words) {
       const count = remaining.get(word) ?? 0;
-      if (count === 0) continue;
+      if (count === 0) {
+        extra++;
+        continue;
+      }
       remaining.set(word, count - 1);
       found++;
       if (accented(word)) accentedFound++;
@@ -39,5 +44,5 @@ export function scoreQuality(text: string, transcription: string): QualityScore 
     if (visible - longWords > visible / 2) junk++;
   }
 
-  return { found, expected: expected.length, junk, accented: { found: accentedFound, expected: expected.filter(accented).length } };
+  return { found, expected: expected.length, extra, junk, accented: { found: accentedFound, expected: expected.filter(accented).length } };
 }
