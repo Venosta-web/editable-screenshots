@@ -14,22 +14,13 @@
 //            the Recognized text, ignoring case, as in Obsidian's Search.
 //   Garbage: the share of recognized words the image doesn't show. Only images with `words` count.
 // `--engine windows` needs Windows; it runs the same PowerShell process the plugin starts.
-import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { PNG } from 'pngjs';
-import jpeg from 'jpeg-js';
-import { createWorker } from 'tesseract.js';
-import { languageFiles } from '../src/ocr/languageFiles.ts';
-import { prepareForOcr, tesseractMinConfidence, tesseractPrepare, textFromLines, windowsPrepare } from '../src/ocr/prepare.ts';
+import { tesseractMinConfidence, tesseractPrepare, windowsPrepare } from '../src/ocr/prepare.ts';
 import { readingOrder } from '../src/ocr/readingOrder.ts';
-import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract.ts';
-import { WindowsOcr } from '../src/ocr/windowsOcr.ts';
-import { scoreQuality } from './ocr-quality-score.ts';
+import { benchmarkEngine, decode, encode } from './ocr-benchmark-engine.mjs';
+import { foundPhrases, scoreQuality } from './ocr-quality-score.ts';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -70,46 +61,11 @@ if (values.quality && cases.some(({ words }) => typeof words !== 'string' || !/[
   throw new Error(`Each Screenshot in ${manifest} needs expected words`);
 }
 
-const require = createRequire(import.meta.url);
-const bundledWorkerPath = fileURLToPath(new URL('./ocr-bundled-worker.mjs', import.meta.url));
-const langPath = path.join(folder, '.lang');
-const languageSource = (code) => require.resolve(`@tesseract.js-data/${code}/4.0.0_best_int/${code}.traineddata.gz`);
-
-async function loadLanguage(code) {
-  const data = await readFile(languageSource(code));
-  if (createHash('sha256').update(data).digest('hex') !== languageFiles[code]?.sha256) {
-    throw new Error(`Installed OCR Language data does not match the plugin's release for ${code}`);
-  }
-  return { code, data };
-}
-
-async function stageLanguage(code) {
-  await mkdir(langPath, { recursive: true });
-  const target = path.join(langPath, `${code}.traineddata.gz`);
-  if (!existsSync(target)) await copyFile(languageSource(code), target);
-}
-
-function decode(bytes, file) {
-  if (/\.png$/i.test(file)) {
-    const png = PNG.sync.read(bytes);
-    return { width: png.width, height: png.height, data: new Uint8ClampedArray(png.data.buffer, png.data.byteOffset, png.data.length) };
-  }
-  const image = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
-  return { width: image.width, height: image.height, data: new Uint8ClampedArray(image.data) };
-}
-
-function encode({ width, height, data }) {
-  // The page stays in memory during the retries. Encode its gray bytes directly to avoid a 64 MB RGBA copy.
-  const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  return PNG.sync.write({ width, height, data: bytes }, { inputColorType: 0, colorType: 0, inputHasAlpha: false });
-}
-
 // Words split at anything that isn't a letter or digit, so `invoiceTotal(items` counts as two real words.
 const wordsIn = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 function score(text, { phrases, words }) {
-  const haystack = text.toLowerCase();
-  const found = phrases.filter((phrase) => phrase.toLowerCase().split(/\s+/).every((term) => haystack.includes(term)));
+  const found = foundPhrases(text, phrases);
   const recognized = wordsIn(text);
   const truth = words ? new Set(wordsIn(words)) : null;
   return {
@@ -120,27 +76,11 @@ function score(text, { phrases, words }) {
   };
 }
 
-let worker = null;
-let workerLanguages = '';
-const windowsOcr = windows ? new WindowsOcr() : null;
-async function read(pixels, languages, encodeImage) {
-  if (windowsOcr) return windowsOcr.recognize(languages, encodeImage(prepareForOcr(pixels, prepare)));
-  if (languages.join('+') !== workerLanguages) {
-    await worker?.terminate();
-    worker = null;
-    const options = { cacheMethod: 'none', gzip: true };
-    if (values.quality) {
-      const data = await Promise.all(languages.map(loadLanguage));
-      worker = await createWorker(data, tesseractOem, { ...options, workerPath: bundledWorkerPath });
-    } else {
-      await Promise.all(languages.map(stageLanguage));
-      worker = await createWorker(languages, tesseractOem, { ...options, langPath });
-    }
-    await worker.setParameters(values.psm === undefined ? tesseractParameters : { tessedit_pageseg_mode: values.psm });
-    workerLanguages = languages.join('+');
-  }
-  return readTesseractLines(worker, pixels, encodeImage, languages, prepare, minConfidence);
-}
+const engine = await benchmarkEngine({
+  windows, prepare, minConfidence, psm: values.psm,
+  langPath: values.quality ? undefined : path.join(folder, '.lang'),
+});
+let active = '';
 
 const outDir = values.quality && !positionals[0]
   ? path.resolve('ocr-benchmark', 'out')
@@ -156,17 +96,23 @@ try {
   for (const entry of cases) {
     const second = values.second ?? (entry.languages ?? []).find((code) => code !== 'eng') ?? 'none';
     const languages = readingOrder(second === 'none' ? ['eng'] : ['eng', second]);
-    if (windowsOcr) await windowsOcr.start(languages);
     const pixels = decode(await readFile(path.join(folder, entry.file)), entry.file);
-    const started = performance.now();
+    let started = performance.now();
+    if (active !== languages.join('+')) {
+      await engine.terminate();
+      await engine.start(languages);
+      active = languages.join('+');
+    }
+    // Preserve the single-engine benchmark's historical timing (Tesseract includes worker startup).
+    if (windows) started = performance.now();
     let dimensions, png;
-    const text = textFromLines(await read(pixels, languages, (image) => {
+    const text = await engine.read(pixels, (image) => {
       const bytes = encode(image);
       // The first encoded image is the full page. Later images are individual retries.
       dimensions ??= `${image.width}×${image.height}`;
       if (values.save) png ??= bytes;
       return bytes;
-    }), minConfidence);
+    });
     const elapsed = (performance.now() - started) / 1000;
     seconds += elapsed;
     const label = `${entry.file} (${languages.join('+')})`.padEnd(44);
@@ -199,8 +145,7 @@ try {
     }
   }
 } finally {
-  windowsOcr?.terminate();
-  await worker?.terminate();
+  await engine.terminate();
 }
 if (values.quality) {
   console.log(`\n${'Total'.padEnd(44)} ${formatQuality(qualityTotal)} | ${seconds.toFixed(1)} s`);
