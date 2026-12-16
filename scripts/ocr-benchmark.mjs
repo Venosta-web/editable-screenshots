@@ -36,6 +36,7 @@ const { values, positionals } = parseArgs({
     'min-confidence': { type: 'string' },
     psm: { type: 'string' },
     quality: { type: 'boolean', default: false },
+    'check-limits': { type: 'boolean', default: false },
     save: { type: 'boolean', default: false },
     second: { type: 'string' },
   },
@@ -57,6 +58,9 @@ const manifest = values.quality ? 'quality-cases.json' : 'cases.json';
 const cases = JSON.parse(await readFile(path.join(folder, manifest), 'utf8'))
   .filter((entry) => !values.only || entry.file.includes(values.only));
 if (!cases.length) throw new Error(`No Screenshots match in ${manifest}`);
+if (values['check-limits'] && (!values.quality || cases.length !== 1 || windows)) {
+  throw new Error('--check-limits needs one Tesseract quality fixture in a fresh process');
+}
 if (values.quality && cases.some(({ words }) => typeof words !== 'string' || !/[\p{L}\p{N}]/u.test(words))) {
   throw new Error(`Each Screenshot in ${manifest} needs expected words`);
 }
@@ -150,7 +154,12 @@ try {
 if (values.quality) {
   console.log(`\n${'Total'.padEnd(44)} ${formatQuality(qualityTotal)} | ${seconds.toFixed(1)} s`);
   // Peak memory of the whole process, the Tesseract worker thread included.
-  console.log(`Peak memory ${Math.round(process.resourceUsage().maxRSS / 1024)} MB`);
+  const peakMB = Math.round(process.resourceUsage().maxRSS / 1024);
+  console.log(`Peak memory ${peakMB} MB`);
+  if (values['check-limits'] && (seconds >= 10 || peakMB >= 350)) {
+    console.error('Dense OCR must take under 10 seconds and peak below 350 MB (CONTRIBUTING.md).');
+    process.exitCode = 1;
+  }
 } else {
   console.log(`\nRecall ${percent(phrasesFound, phrasesTotal)} % (${phrasesFound}/${phrasesTotal})   Garbage ${percent(garbageTotal, wordsTotal)} % (${garbageTotal}/${wordsTotal})   ${seconds.toFixed(1)} s`);
 }

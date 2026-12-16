@@ -90,14 +90,11 @@ function cubic(x: number): number {
   return 0;
 }
 
-// Resamples `lines` lines of `from` samples each to `to` samples. Sample k of line l sits at
-// l * lineStride + k * stride, in the source and in the result alike (with `to` in place of `from`).
-function resampleAxis(source: Float32Array, from: number, to: number, lines: number, stride: (length: number) => number, lineStride: (length: number) => number): Float32Array {
-  const out = new Float32Array(lines * to);
+// Precompute the clamped source positions and weights for each output pixel on one axis.
+function samples(from: number, to: number) {
   const ratio = from / to;
-  // Shrinking widens the kernel, so every source pixel counts.
   const support = Math.max(1, ratio);
-  for (let d = 0; d < to; d++) {
+  return Array.from({ length: to }, (_, d) => {
     const center = (d + 0.5) * ratio - 0.5;
     const taps: number[] = [];
     const weights: number[] = [];
@@ -109,22 +106,44 @@ function resampleAxis(source: Float32Array, from: number, to: number, lines: num
       weights.push(weight);
       total += weight;
     }
-    for (let line = 0; line < lines; line++) {
-      let sum = 0;
-      for (let k = 0; k < taps.length; k++) sum += (source[line * lineStride(from) + (taps[k] ?? 0) * stride(from)] ?? 0) * (weights[k] ?? 0);
-      out[line * lineStride(to) + d * stride(to)] = sum / total;
-    }
-  }
-  return out;
+    return { taps, weights, total };
+  });
 }
 
 /** The image resized to `width` × `height`. */
 export function resize(image: Gray, width: number, height: number): Gray {
   if (width === image.width && height === image.height) return image;
-  // Rows first, from image.width to width samples each; then columns, from image.height to height.
-  const rows = resampleAxis(Float32Array.from(image.data), image.width, width, image.height, () => 1, (length) => length);
-  const columns = resampleAxis(rows, image.height, height, width, () => width, () => 1);
-  return { width, height, data: Uint8ClampedArray.from(columns) };
+  const horizontal = samples(image.width, width);
+  const vertical = samples(image.height, height);
+  const data = new Uint8ClampedArray(width * height);
+  // A cubic filter reads four rows when enlarging and a wider band when shrinking.
+  // Cache that band instead of two full Float32 images (64 MB for the final pass alone).
+  const capacity = Math.min(image.height, Math.ceil(4 * Math.max(1, image.height / height)));
+  const cache = Array.from({ length: capacity }, () => ({ y: -1, pixels: new Float32Array(width) }));
+  function resizedRow(y: number): Float32Array {
+    const row = cache[y % capacity]!;
+    if (row.y === y) return row.pixels;
+    const offset = y * image.width;
+    for (let x = 0; x < width; x++) {
+      const { taps, weights, total } = horizontal[x]!;
+      let sum = 0;
+      for (let i = 0; i < taps.length; i++) sum += image.data[offset + taps[i]!]! * weights[i]!;
+      row.pixels[x] = sum / total;
+    }
+    row.y = y;
+    return row.pixels;
+  }
+
+  for (const [y, { taps, weights, total }] of vertical.entries()) {
+    const rows = taps.map(resizedRow);
+    for (let x = 0; x < width; x++) {
+      let sum = 0;
+      for (let k = 0; k < rows.length; k++) sum += rows[k]![x]! * weights[k]!;
+      // Preserve the old Float32 rounding before clamping to a byte.
+      data[y * width + x] = Math.fround(sum / total);
+    }
+  }
+  return { width, height, data };
 }
 
 // Text height. Ink is any pixel that stands out from the background of its tile, the tile's most common shade, so
