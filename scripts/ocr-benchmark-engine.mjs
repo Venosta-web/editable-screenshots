@@ -84,7 +84,9 @@ export async function benchmarkEngine({ windows, langPath, psm, prepare, minConf
   }
 
   async function read(pixels, encodeImage = encode) {
-    const lines = await readTesseractLines(worker, pixels, encodeImage, languages, prepare ?? tesseractPrepare, minConfidence);
+    const lines = await readTesseractLines(
+      worker, pixels, encodeImage, languages, prepare ?? tesseractPrepare, minConfidence, psm,
+    );
     return textFromLines(lines, minConfidence);
   }
 
