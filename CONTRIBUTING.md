@@ -30,8 +30,9 @@ Run what CI runs:
 
 ```sh
 npm run lint
-npm test          # vitest, tests/ folder
-npm run build     # type-check and production build
+npm test                     # vitest, tests/ folder
+npm run benchmark:ocr:limits  # one process per dense Screenshot
+npm run build                # type-check and production build
 ```
 
 - **Tests.** Put logic that doesn't need Obsidian (marks, file names, fingerprints, rendering) in plain modules under `src/` and cover it with a test in `tests/`. Bug fixes should come with a test that failed before the fix.
@@ -49,7 +50,9 @@ After installing dependencies, run the benchmark before and after a recognition 
 npm run benchmark:ocr
 ```
 
-The command runs offline. It uses the plugin's bundled Tesseract worker and WebAssembly core, with the same pixel
+The command runs offline. It builds the benchmark and its worker with esbuild in the ignored
+`ocr-benchmark/bin/` directory so Node can run both without loading the TypeScript compiler during the
+measurement. It uses the plugin's bundled Tesseract worker and WebAssembly core, with the same pixel
 preparation, scaling, layout mode, character checks, retries and confidence filter. It loads the pinned English
 and German Language data from the installed packages and verifies it against the plugin's release hashes.
 
@@ -142,19 +145,25 @@ node --experimental-strip-types scripts/ocr-benchmark.mjs tests/fixtures/ocr
 
 ### Limits
 
-A prepared image never exceeds 6000 pixels a side or 16 megapixels (`maxSide` and `maxPixels` in
-`src/ocr/prepare.ts`). Both dense windows reach that limit. Read alone with
-`npm run benchmark:ocr -- --only dense-full` or `--only dense-dark`, each must take under 10 seconds, and the peak
-memory the benchmark prints at the end, the Tesseract worker included, must stay under 350 MB; on the development
-machine the light one takes about 7.4 seconds and 270 MB, the dark one 6.6 to 8.4 seconds and 270 MB. Try other
-settings with `--x-height`, `--target`, `--max-scale`, `--max-side` and `--max-pixels`, and read dark-theme
-Screenshots as they are with `--invert no`.
+Tesseract prepares at most 6000 pixels a side and 16 megapixels (`maxSide` and `maxPixels` in
+`src/ocr/prepare.ts`). Both dense windows reach that limit. The resizer keeps only the rows needed
+for the current output row and writes directly into the grayscale image.
+
+Run `npm run benchmark:ocr:limits` to check both dense windows. Each runs in a fresh process and must
+take under 10 seconds including worker startup. The reported peak memory of that process, including
+the Tesseract worker, must stay under 350 MB. The full suite reads several images in one process,
+so its peak is a separate measurement.
+
+To check just one, run `npm run benchmark:ocr -- --only dense-full --check-limits` or substitute
+`dense-dark`. Try other settings with `--x-height`, `--target`, `--max-scale`, `--max-side` and
+`--max-pixels`, and read dark-theme Screenshots as they are with `--invert no`. The `--psm` option
+sets the layout for full pages. Retries always read a single line.
 
 ## Pull requests
 
 - Branch from `main` and keep one change per PR.
 - Describe what changed and why from the user's side, and how you tested it. Add a short clip or screenshot for anything visible.
-- CI (lint, tests, build) must pass before merging.
+- CI (lint, tests, OCR limits, build) must pass before merging.
 
 ## Releases
 

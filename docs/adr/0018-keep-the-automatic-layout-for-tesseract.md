@@ -54,3 +54,13 @@ the Recognition version stays at 5.
 - `--psm <mode>` in the benchmark measures another layout mode alone. Compare the modes again after a change to
   preparation, such as inverting light text on dark backgrounds (issue #34): sparse text misses that text today, and
   that alone may change the result.
+
+## Follow-up for Recognition version 7
+
+The full Screenshot or Text recognition area still uses automatic layout. Tesseract can now retry
+up to 12 individual rows or filename extensions in single-line mode. This leaves both sparse-text
+modes unused. In the benchmark, `--psm` selects the full-page layout and retries stay single-line.
+
+Tesseract.js 7 restores per-call parameters only after a successful read. If a retry failed on a
+checklist, the same worker found just 25 of 98 words on the next full window. Specifying the layout
+on each read restores all 98 words and keeps the checklist's first reading.

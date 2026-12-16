@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import { createWorker, type Worker } from 'tesseract.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readingOrder } from '../src/ocr/readingOrder';
 import { scoreQuality } from '../scripts/ocr-quality-score';
 import { tesseractMinConfidence, textFromLines, toRgba } from '../src/ocr/prepare';
@@ -31,6 +31,20 @@ const allowedErrors: Record<string, { missing: number; extra: number }> = {
   '10-cropped-dialog.png': { missing: 1, extra: 1 },
   '21-dense-full-window.png': { missing: 8, extra: 6 },
 };
+
+async function readFixture(worker: Worker, entry: Case, failFirstRetry = false): Promise<string> {
+  const png = PNG.sync.read(readFileSync(new URL(entry.file, folder)));
+  const pixels = { width: png.width, height: png.height, data: new Uint8ClampedArray(png.data) };
+  let calls = 0;
+  const lines = await readTesseractLines(worker, pixels, image => {
+    if (failFirstRetry && ++calls === 2) return Buffer.from('invalid retry PNG');
+    const prepared = toRgba(image);
+    const out = new PNG({ width: prepared.width, height: prepared.height });
+    out.data = Buffer.from(prepared.data.buffer);
+    return PNG.sync.write(out, { colorType: 0 });
+  }, entry.languages);
+  return textFromLines(lines, tesseractMinConfidence);
+}
 
 describe('Tesseract recognition of the OCR fixtures', () => {
   // Tesseract.js in Node reads Language data from a folder; passing it as { code, data } hits the bug workerFix.ts
@@ -58,17 +72,31 @@ describe('Tesseract recognition of the OCR fixtures', () => {
     rmSync(langPath, { recursive: true, force: true });
   });
 
+  it('keeps automatic layout on the next screenshot after a failed single-line retry', async () => {
+    // Let the real worker reject the bad image after applying its layout options.
+    // An error handler stops Tesseract.js from also throwing outside the rejected promise.
+    const errorHandler = vi.fn();
+    const worker = await createWorker(['eng'], tesseractOem, { langPath, cacheMethod: 'none', gzip: true, errorHandler });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await worker.setParameters(tesseractParameters);
+      const checklist = quality.find(entry => entry.file === '18-checklist.png')!;
+      const tree = quality.find(entry => entry.file === '16-workspace-tree.png')!;
+      const first = await readFixture(worker, checklist, true);
+      expect(errorHandler).toHaveBeenCalledOnce();
+      const retained = scoreQuality(first, checklist.words);
+      expect(retained.found).toBe(retained.expected);
+      const result = scoreQuality(await readFixture(worker, tree), tree.words);
+      expect(result.found).toBe(result.expected);
+    } finally {
+      warn.mockRestore();
+      await worker.terminate();
+    }
+  }, 30_000);
+
   it.each([...cases, ...quality.filter(entry => !cases.some(other => other.file === entry.file))])(
     'reads $file without adding spurious search terms', async entry => {
-      const png = PNG.sync.read(readFileSync(new URL(entry.file, folder)));
-      const pixels = { width: png.width, height: png.height, data: new Uint8ClampedArray(png.data) };
-      const lines = await readTesseractLines(await workerFor(entry.languages), pixels, image => {
-        const prepared = toRgba(image);
-        const out = new PNG({ width: prepared.width, height: prepared.height });
-        out.data = Buffer.from(prepared.data.buffer);
-        return PNG.sync.write(out, { colorType: 0 });
-      }, entry.languages);
-      const text = textFromLines(lines, tesseractMinConfidence);
+      const text = await readFixture(await workerFor(entry.languages), entry);
       for (const phrase of entry.phrases ?? []) {
         for (const term of phrase.split(/\s+/)) expect(text.toLowerCase(), phrase).toContain(term.toLowerCase());
       }

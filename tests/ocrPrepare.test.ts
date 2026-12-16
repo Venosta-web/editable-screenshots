@@ -101,6 +101,20 @@ describe('prepareForOcr', () => {
     expect(big.data[7]).toBe(200);
     expect(big.data.length).toBe(32);
   });
+  it('keeps the same clamped edge pixels and Float32 rounding when enlarging and shrinking', () => {
+    // Reference bytes from the full-image two-pass filter.
+    const small = { width: 3, height: 3, data: Uint8ClampedArray.of(0, 200, 255, 255, 0, 45, 20, 220, 10) };
+    expect([...resize(small, 5, 6).data]).toEqual([
+      0, 67, 214, 255, 255,
+      51, 91, 154, 196, 217,
+      232, 143, 25, 56, 94,
+      238, 152, 31, 17, 23,
+      68, 118, 171, 76, 2,
+      0, 102, 235, 104, 0,
+    ]);
+    const large = { width: 9, height: 12, data: Uint8ClampedArray.from({ length: 108 }, (_, i) => (i * 31) % 256) };
+    expect([...resize(large, 4, 3).data]).toEqual([53, 128, 193, 121, 155, 183, 91, 90, 161, 75, 113, 191]);
+  });
   it('gives the scaled size', () => {
     const prepared = prepareForOcr({ width: 100, height: 50, data: new Uint8ClampedArray(100 * 50 * 4).fill(255) }, windowsPrepare);
     expect([prepared.width, prepared.height]).toEqual([200, 100]);

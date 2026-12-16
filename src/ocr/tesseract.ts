@@ -10,13 +10,15 @@ export const tesseractParameters = { tessedit_pageseg_mode: PSM.AUTO };
 export async function readTesseractLines(
   worker: Worker, pixels: Pixels, encode: (image: Gray) => ImageLike | Promise<ImageLike>,
   languages: string[], options = tesseractPrepare, minimum = tesseractMinConfidence,
+  pageMode = tesseractParameters.tessedit_pageseg_mode,
 ) {
   const source = toGray(pixels);
   const page = scaleForOcr(source, options);
   const german = languages.includes('deu');
   const read = async (image: Gray, singleLine: boolean) => {
-    // Per-call parameters are restored by Tesseract.js before it returns. Keep automatic layout for the next page.
-    const params = singleLine ? { rotateAuto: false, tessedit_pageseg_mode: PSM.SINGLE_LINE } : {};
+    // Tesseract.js 7 restores per-call options only on success. A rejected row must not
+    // leave the next Screenshot or Text recognition area in single-line mode.
+    const params = { rotateAuto: false, tessedit_pageseg_mode: singleLine ? PSM.SINGLE_LINE : pageMode };
     const { data } = await worker.recognize(await encode(image), params, { text: true, blocks: true });
     const lines = (data.blocks ?? []).flatMap(block =>
       block.paragraphs.flatMap(paragraph => paragraph.lines.map(line => line.words)));

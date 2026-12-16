@@ -104,7 +104,11 @@ class TesseractEngine {
     this.worker = createWorker(
       languages,
       tesseractOem,
-      { workerPath: this.workerUrl, workerBlobURL: false, cacheMethod: 'none', gzip: true },
+      {
+        workerPath: this.workerUrl, workerBlobURL: false, cacheMethod: 'none', gzip: true,
+        // Without a handler Tesseract.js also throws the rejected job outside its promise.
+        errorHandler: (error: unknown) => console.warn('Editable Screenshots: Tesseract worker error', error),
+      },
     ).then(async (worker) => {
       // Tesseract's API reads one block of text by default. Screenshots hold many: automatic layout reads 87 % of the
       // benchmark's phrases instead of 80 % (scripts/ocr-benchmark.mjs).
