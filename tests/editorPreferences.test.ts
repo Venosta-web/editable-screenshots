@@ -4,7 +4,7 @@ import { layoutOf } from '../src/annotationPresets';
 import { emptyAnnotations, type Annotations } from '../src/marks';
 import { stringsFor } from '../src/i18n';
 import { shortcutId, toolAriaKeys, toolKeys, tools } from '../src/keys';
-import { defaultLineStyleOf, readSettings } from '../src/settings';
+import { defaultLineStyleOf, readSettings, SettingsTab, type SettingsHost } from '../src/settings';
 
 vi.mock('obsidian', () => ({
   Platform: { isMacOS: false },
@@ -22,6 +22,22 @@ function profile() {
 }
 
 describe('Editor preferences on this device', () => {
+  it('saves the default instruction format in the vault and ignores invalid values', async () => {
+    const saveSettings = vi.fn();
+    const plugin = { settings: readSettings({}), saveSettings, indexing: { onChange() {} } } as unknown as SettingsHost;
+    const tab = new SettingsTab(plugin.app, plugin);
+    expect(tab.getControlValue('instructionFormat')).toBe('numbered');
+    for (const instructionFormat of ['table', 'caption', 'checklist', 'numbered']) {
+      await tab.setControlValue('instructionFormat', instructionFormat);
+      expect(tab.getControlValue('instructionFormat')).toBe(instructionFormat);
+      expect(readSettings(JSON.parse(JSON.stringify(plugin.settings))).instructionFormat).toBe(instructionFormat);
+    }
+    await tab.setControlValue('instructionFormat', 'bad');
+    expect(saveSettings).toHaveBeenCalledTimes(4);
+    expect(tab.getControlValue('instructionFormat')).toBe('numbered');
+    expect(readSettings({ instructionFormat: 'bad' }).instructionFormat).toBe('numbered');
+  });
+
   it('shares named presets across profiles while remembering only the last crop, masks and tools locally', () => {
     const desktop = profile();
     const first = new EditorPreferences(desktop);

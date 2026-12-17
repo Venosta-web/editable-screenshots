@@ -7,6 +7,7 @@ import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
 import { CaptionDestinationChanged, CaptionInsertFailed, type Caption } from './caption';
 import type { CaptionDestination } from './instructionsPanel';
+import type { InstructionFormat } from './instructions';
 import { imageType } from './files';
 import { MarginModal } from './marginModal';
 import { MagnifierModal } from './magnifierModal';
@@ -70,7 +71,8 @@ export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
   readonly guide?: GuideEdit;
-  readonly initialAction?: 'replace' | 'frame' | 'instructions';
+  readonly initialAction?: 'replace' | 'frame' | 'instructions' | 'caption';
+  readonly instructionFormat?: InstructionFormat;
   readonly caption?: CaptionDestination;
   suggestStep?: () => Promise<StepSuggestion | null>;
   readonly preferences: EditorPreferences;
@@ -294,8 +296,15 @@ export class EditorView {
       margins: () => this.openMargins(),
       stepNumbering: () => this.openStepNumbering(),
       showSteps: () => this.openSteps(),
-      caption: this.host.caption,
-      insertCaption: (caption) => void this.save(0, caption),
+      instructions: {
+        destination: this.host.caption,
+        format: this.host.initialAction === 'caption' ? 'caption' : this.host.instructionFormat,
+        read: () => ({
+          steps: this.session?.instructionSteps() ?? [], current: this.current, frames: this.frames.length, selected: this.single,
+        }),
+        select: (step) => { if (this.single !== step) this.selectStep(step); },
+        save: (caption) => void this.save(0, caption),
+      },
       steps: {
         select: (step) => this.selectStep(step),
         move: (step, target) => this.moveStep(step, target),
@@ -396,7 +405,7 @@ export class EditorView {
     this.stage.focus();
     if ((this.host.guide?.replace || this.host.initialAction === 'replace') && this.session.canReplace) this.replaceButton.click();
     else if (this.host.initialAction === 'frame') this.chooseFrameSource();
-    else if (this.host.initialAction === 'instructions') this.toolbar.toggleInstructions();
+    else if (this.host.initialAction === 'instructions' || this.host.initialAction === 'caption') this.toolbar.toggleInstructions();
   }
 
   // The Text area tool only while Image text recognition is on.
@@ -495,6 +504,12 @@ export class EditorView {
     this.setTool('select');
   }
 
+  private describeStep(step: StepMark): void {
+    if (!this.state?.marks.includes(step) || this.drag || this.saving) return;
+    if (!this.toolbar.instructions.open) this.toolbar.toggleInstructions();
+    this.toolbar.instructions.focusStep(step, true);
+  }
+
   private moveStep(step: StepMark, target: StepMark): void {
     if (!this.session || this.drag || this.saving) return;
     this.settle();
@@ -520,6 +535,7 @@ export class EditorView {
     this.selection = [mark];
     this.changed();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+    this.toolbar.instructions.focusStep(mark);
   }
 
   private get outputType(): string {
@@ -884,6 +900,7 @@ export class EditorView {
     if (event.key === 'F2' && !altKey && !shiftKey) {
       const mark = this.single;
       if (mark?.type === 'label') this.openLabel(mark);
+      else if (mark?.type === 'step' && this.host.caption) this.describeStep(mark);
       else if (mark?.type === 'magnifier') this.openMagnifier(mark);
       else if (mark?.type === 'spotlight') this.dimming.focus();
       else return false;
@@ -989,6 +1006,7 @@ export class EditorView {
     this.selection = [mark];
     this.render();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+    if (mark.type === 'step') this.toolbar.instructions.focusStep(mark);
     return true;
   }
 
@@ -1023,6 +1041,7 @@ export class EditorView {
       return;
     }
     if (this.insertion) {
+      event.preventDefault();
       this.insertStep({ type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() });
       return;
     }
@@ -1057,6 +1076,7 @@ export class EditorView {
         const mark: Mark = { type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() };
         this.commit(() => this.add(mark));
         this.selection = [mark];
+        if (this.toolbar.instructions.focusStep(mark)) event.preventDefault();
       }
       this.showHint();
     } else {
@@ -1199,6 +1219,7 @@ export class EditorView {
       menu.addSeparator();
     }
     if (selected?.type === 'step') {
+      if (this.host.caption) menu.addItem((item) => item.setTitle(t.describeStep).setIcon('file-text').onClick(() => this.describeStep(selected)));
       menu.addItem((item) => item.setTitle(t.insertStepBefore).setIcon('arrow-up-from-line')
         .onClick(() => this.startInsertion({ anchor: selected, side: 'before' })));
       menu.addItem((item) => item.setTitle(t.insertStepAfter).setIcon('arrow-down-from-line')
@@ -1832,6 +1853,7 @@ export class EditorView {
         this.dimmingValue.setText(intensity + '%');
       }
       if (this.toolbar.steps.open) this.toolbar.steps.update(this.state, cropOf(this.state, this.image), this.firstStep(), this.single);
+      this.toolbar.instructions.refresh();
     }
     const style = hasStyleOptions(this.single) ? 'selection'
       : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;

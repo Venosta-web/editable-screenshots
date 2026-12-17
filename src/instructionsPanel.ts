@@ -1,16 +1,33 @@
 import { setIcon } from 'obsidian';
 import { captionMarkdown, validCaption, type Caption } from './caption';
 import type { Strings } from './i18n';
+import { defaultInstructionFormat, instructionFormats, instructionMarkdown, isInstructionFormat,
+  type InstructionFormat, type InstructionStep } from './instructions';
+import type { Item, StepMark } from './marks';
 
 export interface CaptionDestination {
   note: string;
   prefix(): string | Promise<string>;
 }
 
-/** One draft per open editor, independent of Frame selection and image undo history. */
+export interface InstructionActions {
+  destination?: CaptionDestination;
+  format?: InstructionFormat;
+  read(): { steps: InstructionStep[]; current: number; frames: number; selected: Item | null };
+  select(step: StepMark): void;
+  save(caption: Caption): void;
+}
+
+/** The caption belongs to this editor. Step drafts follow the session's markers. */
 export class InstructionsPanel {
   readonly root: HTMLElement;
   private readonly input: HTMLTextAreaElement;
+  private readonly picker: HTMLSelectElement;
+  private format: InstructionFormat;
+  private readonly heading: HTMLElement;
+  private readonly fields: HTMLElement;
+  private readonly rows = new Map<StepMark, { number: number; row: HTMLElement; input: HTMLTextAreaElement }>();
+  private steps: InstructionStep[] = [];
   private readonly preview: HTMLElement;
   private readonly status: HTMLElement;
   private readonly insert: HTMLButtonElement;
@@ -18,8 +35,9 @@ export class InstructionsPanel {
   private request = 0;
   open = false;
 
-  constructor(parent: HTMLElement, private readonly t: Strings, private readonly destination: CaptionDestination | undefined,
-    save: (caption: Caption) => void, close: () => void) {
+  constructor(parent: HTMLElement, private readonly t: Strings, private readonly actions: InstructionActions, close: () => void) {
+    const { destination } = actions;
+    this.format = actions.format ?? defaultInstructionFormat;
     this.root = parent.createDiv({
       cls: 'editable-screenshots-tool-panel editable-screenshots-instructions',
       attr: { role: 'region', 'aria-label': t.instructions, tabindex: '-1' },
@@ -29,21 +47,32 @@ export class InstructionsPanel {
     const dismiss = header.createEl('button', { attr: { 'aria-label': t.closeInstructions } });
     setIcon(dismiss, 'x');
     dismiss.addEventListener('click', close);
+    const body = this.root.createDiv({ cls: 'editable-screenshots-instruction-body' });
     if (destination) {
-      const note = this.root.createDiv({ cls: 'editable-screenshots-caption-note' });
+      const note = body.createDiv({ cls: 'editable-screenshots-caption-note' });
       setIcon(note.createSpan({ attr: { 'aria-hidden': 'true' } }), 'file-text');
       note.createSpan({ text: destination.note });
     }
-    const label = this.root.createEl('label', { text: t.caption });
-    this.input = label.createEl('textarea', { attr: { rows: '3', 'aria-label': t.caption, placeholder: t.captionPlaceholder } });
+    const format = body.createEl('label', { text: t.instructionFormat });
+    this.picker = format.createEl('select', { cls: 'dropdown', attr: { 'aria-label': t.instructionFormat } });
+    for (const value of instructionFormats) this.picker.createEl('option', { value, text: t.instructionFormats[value] });
+    this.picker.value = this.format;
+    this.picker.disabled = !destination;
+    this.picker.addEventListener('change', () => {
+      if (isInstructionFormat(this.picker.value)) this.setFormat(this.picker.value);
+    });
+    const label = body.createEl('label', { text: t.caption });
+    this.input = label.createEl('textarea', { attr: { rows: '2', 'aria-label': t.caption, placeholder: t.captionPlaceholder } });
     this.input.disabled = !destination;
     this.input.addEventListener('input', () => this.update());
-    this.root.createEl('strong', { text: t.captionPreview });
-    this.preview = this.root.createDiv({ cls: 'editable-screenshots-caption-preview' });
-    this.status = this.root.createDiv({ cls: 'editable-screenshots-step-hint', attr: { role: 'status' } });
+    this.heading = body.createEl('strong');
+    this.fields = body.createDiv({ cls: 'editable-screenshots-instruction-steps' });
+    body.createEl('strong', { text: t.captionPreview });
+    this.preview = body.createDiv({ cls: 'editable-screenshots-caption-preview' });
+    this.status = body.createDiv({ cls: 'editable-screenshots-step-hint', attr: { role: 'status' } });
     this.insert = this.root.createEl('button', { text: t.insertCaption, cls: 'mod-cta' });
     this.insert.addEventListener('click', () => {
-      if (this.prefix !== undefined) save({ prefix: this.prefix, text: this.input.value });
+      if (this.prefix !== undefined) actions.save({ prefix: this.prefix, text: this.markdown() });
     });
     this.hide();
   }
@@ -56,20 +85,21 @@ export class InstructionsPanel {
   }
 
   async show(): Promise<void> {
+    const { destination } = this.actions;
     const request = ++this.request;
     this.open = true;
     this.root.toggleClass('is-open', true);
     this.root.toggle(true);
     this.prefix = undefined;
-    this.status.setText(this.destination ? this.t.loading : this.t.captionNeedsNote);
-    this.update();
-    if (!this.destination) {
+    this.status.setText(destination ? this.t.loading : this.t.captionNeedsNote);
+    this.refresh();
+    if (!destination) {
       this.root.focus();
       return;
     }
     this.input.focus();
     try {
-      const prefix = await this.destination.prefix();
+      const prefix = await destination.prefix();
       if (request !== this.request) return;
       this.prefix = prefix;
       this.update();
@@ -78,13 +108,84 @@ export class InstructionsPanel {
     }
   }
 
+  private setFormat(format: InstructionFormat): void {
+    this.format = format;
+    this.picker.value = format;
+    this.rows.clear();
+    this.fields.empty();
+    this.refresh();
+  }
+
+  focusStep(step: StepMark, explicit = false): boolean {
+    if (!this.open || !this.actions.destination) return false;
+    if (explicit && this.format === 'caption') this.setFormat('numbered');
+    const row = this.rows.get(step);
+    row?.input.focus();
+    return !!row;
+  }
+
+  // Keep the textareas and their native undo stacks during movement, styling and selection.
+  refresh(): void {
+    if (!this.open) return;
+    const { steps, current, frames, selected } = this.actions.read();
+    this.steps = steps;
+    const show = this.format !== 'caption' && !!this.actions.destination;
+    this.fields.toggle(show);
+    this.heading.toggle(show);
+    if (show) {
+      const local = steps.filter((entry) => entry.frame === current);
+      this.heading.setText(frames > 1 ? this.t.frameLabel(current + 1, frames) : this.t.instructionSteps);
+      if (this.rows.size !== local.length || local.some(({ step, number }) => this.rows.get(step)?.number !== number)) {
+        this.rows.clear();
+        this.fields.empty();
+        for (const entry of local) this.addRow(entry);
+      }
+      if (!local.length) this.fields.setText(this.t.instructionEmpty);
+      for (const [step, { row }] of this.rows) {
+        row.toggleClass('is-selected', step === selected);
+        row.setCssProps({ '--editable-screenshots-fill': step.fill, '--editable-screenshots-ink': step.ink });
+      }
+    }
+    this.update();
+  }
+
+  private addRow({ number, step, draft }: InstructionStep): void {
+    const { t } = this;
+    const table = this.format === 'table';
+    const row = this.fields.createDiv({ cls: 'editable-screenshots-instruction-row' });
+    row.createSpan({ cls: 'editable-screenshots-step-badge', text: String(number) });
+    const field = (key: 'description' | 'value', label: string, placeholder: string) => {
+      const box = row.createEl('textarea', { attr: { rows: '1', 'aria-label': label, placeholder } });
+      box.value = draft[key];
+      box.addEventListener('focus', () => this.actions.select(step));
+      box.addEventListener('input', () => {
+        draft[key] = box.value;
+        this.update();
+      });
+      return box;
+    };
+    const input = field('description', table ? t.stepSetting(number) : t.stepDescription(number),
+      table ? t.instructionColumns.setting : t.stepPlaceholder);
+    if (table) field('value', t.stepValue(number), t.instructionColumns.value);
+    this.rows.set(step, { number, row, input });
+  }
+
+  private markdown(): string {
+    return instructionMarkdown(this.input.value, this.format, this.steps, this.t.instructionColumns);
+  }
+
   private update(): void {
-    const text = this.input.value;
+    const text = this.markdown();
+    const withSteps = this.format !== 'caption' && this.steps.length > 0;
+    const empty = withSteps ? this.t.instructionPreviewEmpty : this.t.captionEmpty;
+    const hint = withSteps ? this.t.instructionHint : this.t.captionHint;
     const caption = { text, prefix: this.prefix ?? '' };
     const valid = validCaption(caption);
     this.insert.disabled = this.prefix === undefined || !valid;
-    this.preview.setText(text.trim() ? captionMarkdown(caption) : this.t.captionEmpty);
+    const instructions = withSteps && (!text.trim() || text !== this.input.value);
+    this.insert.setText(instructions ? this.t.insertInstructions : this.t.insertCaption);
+    this.preview.setText(text.trim() ? captionMarkdown(caption) : empty);
     this.preview.toggleClass('is-empty', !text.trim());
-    if (this.prefix !== undefined) this.status.setText(text.trim() && !valid ? this.t.captionReserved : this.t.captionHint);
+    if (this.prefix !== undefined) this.status.setText(text.trim() && !valid ? this.t.captionReserved : hint);
   }
 }

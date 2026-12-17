@@ -27,6 +27,8 @@ let presetName: Control;
 let labelText: Control;
 let caption: Control;
 let captionPreview: Control;
+let instructionFormat: Control;
+const stepFields = new Map<string, Control>();
 let zoom: Control;
 let dimming: Control;
 let border: Control;
@@ -66,9 +68,14 @@ class Control extends EventTarget {
     }
     if (tag === 'input' && options?.type === 'color') border = child;
     if (tag === 'input' && options?.type === 'checkbox' && options.value) presetChecks.set(options.value, child);
+    if (tag === 'select' && label === stringsFor(language).instructionFormat) {
+      child.tagName = 'SELECT';
+      instructionFormat = child;
+    }
     if (tag === 'textarea') {
       child.tagName = 'TEXTAREA';
       if (label === stringsFor(language).caption) caption = child;
+      else if (label) stepFields.set(label, child);
       else labelText = child;
     }
     if (tag === 'canvas' && options?.attr?.role === 'img') {
@@ -85,6 +92,7 @@ class Control extends EventTarget {
     const child = new Control();
     if (options?.cls === 'editable-screenshots-stage') stage = child;
     if (options?.cls === 'editable-screenshots-caption-preview') captionPreview = child;
+    if (options?.cls === 'editable-screenshots-instruction-steps') child.empty = () => stepFields.clear();
     if (options?.cls === 'editable-screenshots-preset-options') presetChecks.clear();
     return child;
   }
@@ -188,7 +196,7 @@ function markEvents() {
 }
 
 async function setup(textAreas = false, initialAction?: EditorHost['initialAction'], states = [emptyAnnotations()],
-  markClipboard = new MarkClipboard()) {
+  markClipboard = new MarkClipboard(), instructionFormat?: EditorHost['instructionFormat']) {
   vi.stubGlobal('window', { setTimeout: (callback: () => void) => callback() });
   const paths = Array.from({ length: 20 }, (_, i) => i % 4 === 0 ? 'repeat.png' : `image-${i}.png`);
   const note = 'Guide.md';
@@ -212,7 +220,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
     }) as unknown as Shot);
     shot = frames[0]!;
     editor = new ScreenshotEditor(app, {
-      preferences, initialAction, markClipboard,
+      preferences, initialAction, markClipboard, instructionFormat,
       caption: { note, prefix: () => '>   ' },
       presets: { list: () => presets, save: async (next) => { presets = next; } },
       guide, name: file.name, draft: false, save, load: async () => ({
@@ -241,6 +249,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
 afterEach(() => {
   language = 'en';
   buttons.clear();
+  stepFields.clear();
   presetChecks.clear();
   images.length = 0;
   pickReplacement.mockClear();
@@ -285,6 +294,73 @@ describe('Selecting marks in the editor', () => {
     buttons.get(t.insertCaption)!.click();
     await tick();
     expect(save).toHaveBeenCalledExactlyOnceWith(expect.anything(), true, 'everywhere', { prefix: '>   ', text: caption.value });
+    review.close();
+  });
+
+  it('accepts descriptions during placement, keeps them on reordered steps and inserts one table', async () => {
+    const { editor, review, save } = await setup(false, 'instructions', [state([step(70, 50)])], undefined, 'checklist');
+    await key(review, 'e');
+    expect(instructionFormat.value).toBe('checklist');
+    const type = (label: string, value: string) => {
+      const field = stepFields.get(label)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      return field;
+    };
+    type(t.stepDescription(1), 'DNS');
+    await mod(editor(), 'i');
+    pointer('pointerdown', 280, 80);
+    const second = type(t.stepDescription(2), 'Gateway');
+    expect(captionPreview.value).toBe('>   - [ ] **1.** DNS\n>   - [ ] **2.** Gateway');
+    expect(await key(editor(), 'Enter', {}, second)).toBe(false);
+    expect(await key(editor(), 'z', { ctrlKey: true, code: 'KeyZ' }, second)).toBe(false);
+    expect(await pasteImage(editor(), second)).toBe(false);
+    more(t.stepList);
+    const row = buttons.get(t.stepLabel(2))!;
+    row.click();
+    row.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowUp', altKey: true }));
+    more(t.instructions);
+    await tick();
+    expect(stepFields.get(t.stepDescription(1))!.value).toBe('Gateway');
+    await mod(editor(), 'z');
+    expect(stepFields.get(t.stepDescription(1))!.value).toBe('DNS');
+    instructionFormat.value = 'table';
+    instructionFormat.dispatchEvent(new Event('change'));
+    expect(stepFields.get(t.stepSetting(1))!.value).toBe('DNS');
+    type(t.stepValue(1), 'A|B');
+    caption.value = 'Network';
+    caption.dispatchEvent(new Event('input'));
+    const markdown = 'Network\n\n| Step | Setting | Expected value |\n| --- | --- | --- |\n| 1 | DNS | A\\|B |\n| 2 | Gateway |  |';
+    expect(captionPreview.value).toBe('>   ' + markdown.replace('\n\n', '\n>\n>   ').replaceAll('\n|', '\n>   |'));
+    const insert = buttons.get(t.insertCaption)!;
+    expect(insert.value).toBe(t.insertInstructions);
+    insert.click();
+    await tick();
+    expect(save.mock.calls[0]![3]).toEqual({ prefix: '>   ', text: markdown });
+    expect(JSON.stringify(save.mock.calls[0]![0])).not.toContain('Gateway');
+    await key(review, 'e');
+    expect(instructionFormat.value).toBe('checklist');
+    expect(stepFields.get(t.stepDescription(1))!.value).toBe('');
+    buttons.get(t.cancel)!.click();
+    review.close();
+  });
+
+  it('opens the selected description with F2, even after starting in caption-only mode', async () => {
+    const { editor, review, save } = await setup(false, 'caption', [state([step(70, 50)])]);
+    await key(review, 'e');
+    expect(instructionFormat.value).toBe('caption');
+    buttons.get(t.closeInstructions)!.click();
+    pointer('pointerdown', 70, 50);
+    pointer('pointerup', 70, 50);
+    const focus = vi.spyOn(Control.prototype, 'focus');
+    expect(await key(editor(), 'F2', {}, stage)).toBe(true);
+    const field = stepFields.get(t.stepDescription(1))!;
+    expect(focus.mock.contexts.at(-1)).toBe(field);
+    field.value = 'Apply changes';
+    field.dispatchEvent(new Event('input'));
+    expect(captionPreview.value).toBe('>   - **1.** Apply changes');
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![3]).toBeUndefined();
     review.close();
   });
 
