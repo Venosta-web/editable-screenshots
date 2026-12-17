@@ -47,6 +47,8 @@ export class EditorPreferences {
       const value = saved.shortcuts?.[id];
       if (id !== 'select' && typeof value === 'string') shortcuts[id] = value;
     }
+    // Older layouts could already assign the new Extract text shortcut to a different tool.
+    if (shortcuts.extract === undefined && Object.values(shortcuts).includes('Shift+KeyT')) shortcuts.extract = '';
     this.layout = {
       pinned: toolList(saved.pinned, defaultPins),
       recent: toolList(saved.recent, []).slice(0, recentLimit),
@@ -133,6 +135,6 @@ export class EditorPreferences {
 
   /** Text recognition can be temporarily disabled without losing its place in either list. */
   drawingTool(textAreas: boolean): ToolId {
-    return this.recent.find((id) => id !== 'select' && id !== 'crop' && (id !== 'text' || textAreas)) ?? 'highlight';
+    return this.recent.find((id) => id !== 'select' && id !== 'crop' && id !== 'extract' && (id !== 'text' || textAreas)) ?? 'highlight';
   }
 }

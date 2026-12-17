@@ -95,6 +95,7 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Spotlight | Choose **More → Spotlight** or assign a shortcut |
 | Write a caption or step instructions | Ctrl/Cmd+Shift+I or **More → Instructions** |
 | Describe the selected step or edit a text label, magnifier or Spotlight dimming level | F2 |
+| Extract text for review and copying | Ctrl/Cmd+Shift+T or **More → Extract text** |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
@@ -158,6 +159,18 @@ The Markdown preview includes visible steps with text across all Frames. The num
 Choose **Save and insert instructions** or **Save and insert caption**. The text goes below this occurrence of the image and any generated **Image text** section. It follows the surrounding list or quotation. In an open editor, the cursor lands on the next line. For an image in a table or several images on one line, give the image its own line first.
 
 **Save** alone skips the text. Closing the panel with **Esc** keeps your draft until you close the screenshot editor. After insertion, edit the text directly in the note. Renumbering steps, redactions and text recognition leave it alone.
+
+### Copy text from a visible area
+
+Choose **More → Extract text** or press **Ctrl/Cmd+Shift+T**. From a note you can also put the cursor on an image and run **Extract text from screenshot**. This works with indexing off. An existing tool assignment for this shortcut takes precedence.
+
+1. Drag around a command, error message or other text. With the image focused, **Space** reads the whole visible Frame.
+2. Compare the result with the full-resolution selection above it. Correct any errors, especially punctuation, spacing and similar-looking characters.
+3. Choose **Copy text** to copy the edited plain text, including line breaks. You can close the editor without saving.
+
+Extraction uses the current crop and visible marks, including unsaved pixelation and redactions. The selection and corrections are temporary. Drawing a new selection, switching tools or changing Frames clears them. If the file changes outside the editor, reopen it to read the updated image.
+
+Extraction leaves the note, saved **Text recognition areas** and indexing settings unchanged. It uses the same [local OCR engines and language data](#network-files-and-privacy) as search. If a language file is unavailable, use **Import language data file** and try again. A later redaction cannot remove text you have already copied.
 
 ### Add a text label or callout
 
@@ -270,7 +283,7 @@ The text comes from the screenshot as the note shows it, with its marks and crop
 
 ![Expanding the Image text section of a mailbox screenshot, which lists every folder and message, then drawing a Text recognition area around the open message in the editor and saving: the section now holds only that message](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/text-recognition-areas.gif)
 
-Recognition reads English, plus a **Second language** (by default the language of Obsidian's interface): German, French, Spanish, Italian, Dutch, Portuguese, Polish, Czech, Danish, Swedish or Russian. Turn off **Index on this device** on a device that shouldn't read images. It still receives the text through sync.
+Recognition reads English plus a **Second language** that defaults to the language of Obsidian's interface. Supported choices are German, French, Spanish, Italian, Dutch, Portuguese, Polish, Czech, Danish, Swedish and Russian. Turn off **Index on this device** to skip background recognition and receive indexed text through sync. **Extract text** still works on request.
 
 ### Network, files and privacy
 
@@ -279,7 +292,7 @@ OCR runs on your device. Neither images nor notes leave it.
 - **On Windows**, the plugin uses the OCR built into Windows. It starts Windows PowerShell in the background and hands it each screenshot through a pipe; PowerShell reads no files and writes none. It reads with the Windows OCR language that matches the plugin's second language, else English, else the languages of your Windows account. Add OCR languages in Windows under **Settings → Time & language → Language & region**.
 - **On macOS and Linux**, and on Windows when PowerShell can't start or no Windows OCR language is installed, it uses [Tesseract](https://github.com/tesseract-ocr/tesseract) compiled to WebAssembly ([Tesseract.js](https://github.com/naptha/tesseract.js)), which is part of the plugin.
 
-Tesseract can take up to 12 closer looks at small labels, uncertain lines and filename extensions per screenshot or text recognition area. It checks possible numeric endings such as `01` against digits visible in the same area. When German is selected, it also looks for the two dots above **ä**, **ö** and **ü**. Check the screenshot itself before using a command or error code, since similar characters can still be confused.
+For search, Tesseract can take up to 12 closer looks at small labels, uncertain lines and filename extensions per screenshot or text recognition area. It checks possible numeric endings such as `01` against digits visible in the same area. When German is selected, it also looks for the two dots above **ä**, **ö** and **ü**. **Extract text** reads the selection as a single block and keeps uncertain words for you to review. Check the screenshot itself before using a command or error code, since similar characters can still be confused.
 
 Windows OCR and Tesseract can give different results. When devices sync the same vault, the first device to read a screenshot writes its text. To apply improved recognition to existing screenshots, run **Index embedded images** on your preferred indexing device. You can review the number of affected notes before proceeding.
 

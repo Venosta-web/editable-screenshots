@@ -9,7 +9,7 @@ import {
   areaPixels, prepareForOcr, tesseractMinConfidence, textFromLines, toRgba, windowsPrepare, type Area,
   type Gray, type OcrWord, type Pixels,
 } from './prepare';
-import { readTesseractLines, tesseractOem, tesseractParameters } from './tesseract';
+import { readTesseractLines, readTesseractSelection, tesseractOem, tesseractParameters } from './tesseract';
 import { WindowsOcr } from './windowsOcr';
 import { fixedWorkerScript } from './workerFix';
 
@@ -49,7 +49,7 @@ export class OcrEngine {
    * another in the order given (ADR 0012).
    */
   recognize(image: Blob, codes: string[], load: LoadLanguage, areas: Area[] | null = null): Promise<string> {
-    const job = this.queue.then(async () => {
+    return this.enqueue(async () => {
       const whole = await pixelsOf(image);
       const parts = areas ? areas.map((area) => areaPixels(whole, area)).filter((part): part is Pixels => part !== null) : [whole];
       const texts: string[] = [];
@@ -64,6 +64,30 @@ export class OcrEngine {
       }
       return texts.filter(Boolean).join('\n');
     });
+  }
+
+  /** ADR 0024. Only the flattened selection enters the queue. No Search filters or stored areas. */
+  extract(pixels: Pixels, codes: string[], load: LoadLanguage, signal: AbortSignal): Promise<string> {
+    return this.enqueue(async () => {
+      signal.throwIfAborted();
+      if (this.windows && await this.usesWindows(codes)) {
+        const png = await pngForOcr(prepareForOcr(pixels, windowsPrepare));
+        const bytes = new Uint8Array(await png.arrayBuffer());
+        signal.throwIfAborted();
+        const lines = await this.windows.recognize(codes, bytes);
+        signal.throwIfAborted();
+        return lines.map((line) => line.map((word) => word.text).join(' ')).join('\n');
+      }
+      const worker = await this.tesseract.workerFor(codes, load);
+      signal.throwIfAborted();
+      const text = await readTesseractSelection(worker, pixels, pngForOcr);
+      signal.throwIfAborted();
+      return text;
+    });
+  }
+
+  private enqueue(run: () => Promise<string>): Promise<string> {
+    const job = this.queue.then(run);
     this.queue = job.catch(() => undefined);
     return job;
   }
@@ -93,7 +117,7 @@ class TesseractEngine {
     this.workerUrl = null;
   }
 
-  private async workerFor(codes: string[], load: LoadLanguage): Promise<Worker> {
+  async workerFor(codes: string[], load: LoadLanguage): Promise<Worker> {
     const key = codes.join('+');
     if (this.worker && key === this.languages) return this.worker;
     await this.terminate();

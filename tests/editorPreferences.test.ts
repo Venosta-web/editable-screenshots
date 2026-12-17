@@ -74,7 +74,8 @@ describe('Editor preferences on this device', () => {
     const laptop = profile();
     const prefs = new EditorPreferences(desktop);
     expect(prefs.tools.map(toolAriaKeys)).toEqual([
-      'Escape', 'Control+R', 'Control+I', 'Control+L', 'Control+B', 'Control+Shift+B', null, null, null, 'Control+T', 'Control+Shift+X',
+      'Escape', 'Control+R', 'Control+I', 'Control+L', 'Control+B', 'Control+Shift+B', null, null, null,
+      'Control+Shift+T', 'Control+T', 'Control+Shift+X',
     ]);
     expect(prefs.setShortcut('arrow', 'Shift+KeyK')).toBe(true);
     expect(prefs.setShortcut('step', 'KeyL')).toBe(true);
@@ -108,6 +109,16 @@ describe('Editor preferences on this device', () => {
     const restored = new EditorPreferences(device).tools;
     expect(restored.slice(1, 4).map(shortcutId)).toEqual(['KeyI', 'KeyR', 'Shift+Digit2']);
     expect(toolAriaKeys(restored[3]!)).toBe('Control+Shift+2');
+  });
+
+  it('honours an earlier extraction shortcut assignment and never starts a new capture in Extract text', () => {
+    const device = profile();
+    device.saveLocalStorage('editable-screenshots-editor', { shortcuts: { arrow: 'Shift+KeyT' } });
+    const prefs = new EditorPreferences(device);
+    expect(shortcutId(prefs.tools.find(tool => tool.id === 'arrow')!)).toBe('Shift+KeyT');
+    expect(shortcutId(prefs.tools.find(tool => tool.id === 'extract')!)).toBe('');
+    prefs.remember('extract');
+    expect(prefs.drawingTool(false)).toBe('highlight');
   });
 
   it('keeps an existing Ctrl+D tool binding until freed, then reserves it for Duplicate', () => {

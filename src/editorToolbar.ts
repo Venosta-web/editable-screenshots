@@ -1,6 +1,7 @@
 import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { AnnotationLayout } from './annotationPresets';
 import type { EditorPreferences } from './editorPreferences';
+import { ExtractPanel, type ReadSelection } from './extractPanel';
 import type { Strings } from './i18n';
 import { InstructionsPanel, type InstructionActions } from './instructionsPanel';
 import { StepList, type StepActions } from './stepList';
@@ -17,6 +18,7 @@ interface ToolbarActions {
   stepNumbering: () => void;
   showSteps: () => void;
   instructions: InstructionActions;
+  readSelection: ReadSelection;
   steps: StepActions;
   canPasteMarks: () => boolean;
   pasteMarks: () => void;
@@ -56,6 +58,7 @@ export class EditorToolbar {
   readonly stage: HTMLElement;
   readonly steps: StepList;
   readonly instructions: InstructionsPanel;
+  readonly extraction: ExtractPanel;
   private readonly tray: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly toggle: HTMLButtonElement;
@@ -101,7 +104,8 @@ export class EditorToolbar {
       duplicate && shortcutLabel(t, duplicate), duplicate && ariaShortcut(duplicate));
     this.resetCrop = button(context, t.resetCrop, 'crop', actions.resetCrop);
     const end = bar.createDiv({ cls: 'editable-screenshots-actions' });
-    this.toggle = button(end, t.toolPanel, 'panel-right', () => this.setPanel(this.steps.open || this.instructions.open || !prefs.panelOpen));
+    this.toggle = button(end, t.toolPanel, 'panel-right', () =>
+      this.setPanel(this.steps.open || this.instructions.open || this.active === 'extract' || !prefs.panelOpen));
     this.toggle.addClass('editable-screenshots-panel-toggle');
     button(end, t.cancel, '', actions.cancel);
     this.save = button(end, t.save, '', actions.save, shortcutLabel(t, saveCode), ariaShortcut(saveCode));
@@ -111,6 +115,7 @@ export class EditorToolbar {
     this.stage = workspace.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
     this.steps = new StepList(workspace, t, actions.steps, () => this.closePanel());
     this.instructions = new InstructionsPanel(workspace, t, actions.instructions, () => this.closePanel());
+    this.extraction = new ExtractPanel(workspace, t, actions.readSelection, () => this.closePanel());
     this.panel = workspace.createDiv({
       cls: 'editable-screenshots-tool-panel', attr: { role: 'region', 'aria-label': t.toolPanel, tabindex: '-1' },
     });
@@ -180,6 +185,7 @@ export class EditorToolbar {
   }
 
   private setPanel(open: boolean, focus = true): void {
+    if (this.active === 'extract') this.actions.choose('select');
     this.steps.toggle(false);
     this.instructions.hide();
     this.prefs.setPanel(open);
@@ -192,6 +198,7 @@ export class EditorToolbar {
   }
 
   showSteps(): void {
+    if (this.active === 'extract') this.actions.choose('select');
     this.instructions.hide();
     this.panel.hide();
     this.toggle.setAttribute('aria-expanded', 'false');
@@ -199,6 +206,7 @@ export class EditorToolbar {
   }
 
   toggleInstructions(): void {
+    if (this.active === 'extract') this.actions.choose('select');
     if (this.instructions.open) return this.closePanel();
     this.steps.toggle(false);
     this.panel.hide();
@@ -207,10 +215,12 @@ export class EditorToolbar {
   }
 
   inPanel(node: Node): boolean {
-    return this.panel.contains(node) || this.steps.root.contains(node) || this.instructions.root.contains(node);
+    return this.panel.contains(node) || this.steps.root.contains(node) || this.instructions.root.contains(node)
+      || this.extraction.root.contains(node);
   }
 
   closePanel(): void {
+    if (this.active === 'extract') return this.actions.choose('select');
     if (this.steps.open || this.instructions.open) {
       this.setPanel(this.prefs.panelOpen, false);
       this.stage.focus();
@@ -255,6 +265,17 @@ export class EditorToolbar {
   }
 
   setActive(id: ToolId, remember: boolean): void {
+    if (id === 'extract') {
+      this.steps.toggle(false);
+      this.instructions.hide();
+      this.panel.hide();
+      this.toggle.setAttribute('aria-expanded', 'false');
+      this.extraction.toggle(true);
+    } else if (this.active === 'extract') {
+      this.extraction.toggle(false);
+      this.panel.toggle(this.prefs.panelOpen);
+      this.toggle.setAttribute('aria-expanded', String(this.prefs.panelOpen));
+    }
     this.active = id;
     if (remember) {
       this.prefs.remember(id);

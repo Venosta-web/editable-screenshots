@@ -12,6 +12,8 @@ import { tools } from '../src/keys';
 import { defaultLineStyle } from '../src/lineStyle';
 import { MarkClipboard } from '../src/markClipboard';
 import { emptyAnnotations, type Annotations, type Mark } from '../src/marks';
+import { LanguageDataError } from '../src/ocr/languageStore';
+import * as render from '../src/render';
 import { defaultStepStyle } from '../src/stepStyle';
 import type { Shot } from '../src/store/store';
 import { MemoryNotes } from './support/memoryNotes';
@@ -27,6 +29,8 @@ let presetName: Control;
 let labelText: Control;
 let caption: Control;
 let captionPreview: Control;
+let extracted: Control;
+let extractStatus: Control;
 let instructionFormat: Control;
 const stepFields = new Map<string, Control>();
 let zoom: Control;
@@ -75,12 +79,13 @@ class Control extends EventTarget {
     if (tag === 'textarea') {
       child.tagName = 'TEXTAREA';
       if (label === stringsFor(language).caption) caption = child;
+      else if (label === stringsFor(language).extractResult) extracted = child;
       else if (label) stepFields.set(label, child);
       else labelText = child;
     }
     if (tag === 'canvas' && options?.attr?.role === 'img') {
       if (label === stringsFor(language).labelPreview) child.getContext = () => ({ scale() {} });
-      else if (label !== stringsFor(language).magnifierPreview) canvas = child;
+      else if (label !== stringsFor(language).magnifierPreview && label !== stringsFor(language).extractSelection) canvas = child;
     }
     if (tag === 'img') {
       child.src = options?.attr?.src;
@@ -91,6 +96,7 @@ class Control extends EventTarget {
   createDiv(options?: { cls?: string }) {
     const child = new Control();
     if (options?.cls === 'editable-screenshots-stage') stage = child;
+    if (options?.cls === 'editable-screenshots-extract-status') extractStatus = child;
     if (options?.cls === 'editable-screenshots-caption-preview') captionPreview = child;
     if (options?.cls === 'editable-screenshots-instruction-steps') child.empty = () => stepFields.clear();
     if (options?.cls === 'editable-screenshots-preset-options') presetChecks.clear();
@@ -103,6 +109,7 @@ class Control extends EventTarget {
   getContext(): { scale(): void } | null { return null; }
   getBoundingClientRect() { return { left: 0, top: 0, bottom: 480, width: 640, height: 480 }; }
   setPointerCapture() {}
+  setSelectionRange() {}
   hasPointerCapture() { return false; }
   contains() { return false; }
   matches(selector: string) { return selector.split(', ').includes(this.tagName.toLowerCase()); }
@@ -207,6 +214,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
     getResourcePath: (file: TFile) => file.path,
   } } as unknown as App;
   const save = vi.fn<EditorHost['save']>().mockResolvedValue(undefined);
+  const extract = vi.fn<EditorHost['extract']>().mockResolvedValue('Extracted');
   const release = vi.fn();
   const closed = vi.fn();
   const preferences = new EditorPreferences({ loadLocalStorage: () => null, saveLocalStorage() {} });
@@ -221,6 +229,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
     shot = frames[0]!;
     editor = new ScreenshotEditor(app, {
       preferences, initialAction, markClipboard, instructionFormat,
+      extract, sourcePath: file.path,
       caption: { note, prefix: () => '>   ' },
       presets: { list: () => presets, save: async (next) => { presets = next; } },
       guide, name: file.name, draft: false, save, load: async () => ({
@@ -241,7 +250,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
   review.open();
   await tick();
   return {
-    paths, notes, note, review, edit, closed, save, release, preferences, frameFromBytes, editor: () => editor, presets: () => presets,
+    paths, notes, note, review, edit, closed, save, extract, release, preferences, frameFromBytes, editor: () => editor, presets: () => presets,
     change: () => shot.state.marks.push({ type: 'step', x: 10, y: 10, ...defaultStepStyle }),
   };
 }
@@ -274,6 +283,151 @@ describe('Selecting marks in the editor', () => {
     buttons.get(t.moreTools)!.click();
     choices.get(label)!();
   }
+
+  function drawSelection() {
+    pointer('pointerdown', 320, 160);
+    pointer('pointermove', 60, 40);
+    pointer('pointerup', 60, 40);
+  }
+
+  it('extracts with indexing off, preserving saved areas, native editing and the clipboard until Copy', async () => {
+    const original = state([middle]);
+    original.textAreas.push({ type: 'text', x: 1, y: 1, w: 30, h: 10 });
+    const pixels = { width: 260, height: 120, data: new Uint8ClampedArray() } as ImageData;
+    const renderArea = vi.spyOn(render, 'selectionPixels').mockReturnValue(pixels);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const { editor, review, save, extract, notes, note, frameFromBytes } = await setup(false, undefined, [original]);
+    const before = notes.text(note);
+    await key(review, 'e');
+    expect(await key(editor(), 'T', { ctrlKey: true, shiftKey: true, code: 'KeyT' }, stage)).toBe(true);
+    expect(stage.dataset).toMatchObject({ tool: 'extract' });
+    const copy = buttons.get(t.extractCopy)!;
+    expect(copy.disabled).toBe(true);
+    extract.mockResolvedValueOnce('> echo "Grusse"\n| sort');
+    drawSelection();
+    await tick();
+    expect(renderArea.mock.calls[0]![4]).toMatchObject({ x: 60, y: 40, w: 260, h: 120 });
+    expect(extract.mock.calls[0]![0]).toBe(pixels);
+    expect(extracted.value).toBe('> echo "Grusse"\n| sort');
+    expect(await key(editor(), 'Enter', {}, extracted)).toBe(false);
+    expect(await key(editor(), 'z', { ctrlKey: true, code: 'KeyZ' }, extracted)).toBe(false);
+    expect(await pasteImage(editor(), extracted)).toBe(false);
+    expect(frameFromBytes).not.toHaveBeenCalled();
+    const corrected = '  > echo "Grüße, München!"  \n| sort -u  ';
+    extracted.value = corrected;
+    extracted.dispatchEvent(new Event('input'));
+    expect(writeText).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    copy.click();
+    await tick();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(corrected);
+    expect(extractStatus.value).toBe(t.extractCopied);
+    expect(notes.text(note)).toBe(before);
+    buttons.get(t.extractClose)!.click();
+    expect(extracted.value).toBe('');
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state).toEqual(original);
+    expect(save.mock.calls[0]!.slice(1)).toEqual([true, 'everywhere', undefined]);
+    review.close();
+  });
+
+  it('discards late OCR and corrections when a new selection, Frame or mask replaces the source', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const { editor, review, extract, save } = await setup(false, 'extract', [emptyAnnotations(), emptyAnnotations()]);
+    await key(review, 'e');
+    const copy = buttons.get(t.extractCopy)!;
+    let finish!: (value: string) => void;
+    extract.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    drawSelection();
+    expect(extractStatus.value).toBe(t.extractReading);
+    drawSelection();
+    await tick();
+    expect(extract.mock.calls[0]![1].aborted).toBe(true);
+    finish('Older result');
+    await tick();
+    expect(extracted.value).toBe('Extracted');
+    buttons.get(t.frameLabel(2, 2))!.click();
+    expect(extracted.value).toBe('');
+    expect(copy.disabled).toBe(true);
+    extract.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    drawSelection();
+    more(t.toolRedact);
+    drawSelection();
+    finish('Hidden password');
+    await tick();
+    expect(extracted.value).toBe('');
+    expect(copy.disabled).toBe(true);
+    more(t.extractText);
+    drawSelection();
+    await tick();
+    extracted.value = 'Corrected';
+    extracted.dispatchEvent(new Event('input'));
+    more(t.toolCrop);
+    drawSelection();
+    expect(extracted.value).toBe('');
+    expect(copy.disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    editor().dismiss();
+    review.close();
+  });
+
+  it('explains unavailable language data, failed reads and clipboard errors without losing corrections', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const { editor, review, extract, save, paths } = await setup(false, 'extract');
+    const writeText = vi.fn().mockRejectedValue(new Error('Clipboard busy'));
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await key(review, 'e');
+    const copy = buttons.get(t.extractCopy)!;
+    const retry = buttons.get(t.extractRetry)!;
+    extract.mockRejectedValueOnce(new LanguageDataError('download', 'deu')).mockRejectedValueOnce(new Error('OCR failed'))
+      .mockResolvedValueOnce('');
+    await key(editor(), ' ', {}, stage);
+    expect(extractStatus.value).toBe(t.languageDownloadFailed('Deutsch'));
+    expect(copy.disabled).toBe(true);
+    retry.click();
+    await tick();
+    expect(extractStatus.value).toBe(t.extractFailed);
+    expect(extracted.value).toBe('');
+    retry.click();
+    await tick();
+    expect(extractStatus.value).toBe(t.extractEmpty);
+    expect(copy.disabled).toBe(true);
+    expect(writeText).not.toHaveBeenCalled();
+    extracted.value = 'Corrected';
+    extracted.dispatchEvent(new Event('input'));
+    copy.click();
+    await tick();
+    expect(extractStatus.value).toBe(t.extractCopyFailed);
+    editor().sourceChanged('unrelated.png');
+    expect(extracted.value).toBe('Corrected');
+    editor().sourceChanged(paths[0]!);
+    expect(extractStatus.value).toBe(t.extractChanged);
+    expect(extracted.value).toBe('');
+    expect(copy.disabled).toBe(true);
+    drawSelection();
+    expect(extract).toHaveBeenCalledTimes(3);
+    expect(save).not.toHaveBeenCalled();
+    editor().dismiss();
+    review.close();
+  });
+
+  it('invalidates pending reads when the editor closes', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const { editor, review, extract } = await setup(false, 'extract');
+    await key(review, 'e');
+    let reject!: (reason: Error) => void;
+    extract.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    drawSelection();
+    editor().dismiss();
+    expect(extract.mock.calls[0]![1].aborted).toBe(true);
+    reject(new Error('Late error'));
+    await tick();
+    expect(extractStatus.value).toBe(t.extractHint);
+    expect(extracted.value).toBe('');
+    review.close();
+  });
 
   it('previews Markdown in Instructions and inserts only on request without an image change', async () => {
     const { editor, review, save, frameFromBytes } = await setup(false, 'instructions');
