@@ -53,6 +53,14 @@ When you edit an embed of a shared screenshot, **Save** offers the choices that 
 
 Copies live beside the shared file and have their own Originals, marks, Frames and Text recognition areas. **Redacting a copy leaves the shared screenshot and its Original unchanged.** Other embeds can still show the sensitive information.
 
+### Tools and shortcuts
+
+Open **More** for every available tool, including **Pixelate** and, when recognition is on, **Text recognition area**. To keep the current tool on the toolbar, choose **More** and pin it. Unpin and pin it again to move it to the end.
+
+Choose **More → Customize toolbar** to see your three most recent tools, change pins, show or hide tool names, or reset the toolbar. The panel sits beside the image in wide windows and below it in narrow ones. Press **Esc** inside the panel to collapse it. The layout, recent tools and open panel stay on this device. Default mark styles stay with the vault.
+
+Use **Tab** to reach the toolbar, **More**, **Cancel** and **Save**. Choose a tool from the menu with the arrow keys and **Enter**. Select a mark to edit its style or delete it from the toolbar. With **Crop** active, **Remove crop** restores the full image.
+
 | Tool | Shortcut in the editor |
 | --- | --- |
 | Highlight | Ctrl/Cmd+R |

@@ -13,7 +13,8 @@
   flex-direction: column;
 }
 
-.editable-screenshots-modal .modal-content {
+.editable-screenshots-modal .modal-content,
+.editable-screenshots-editor {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -55,8 +56,210 @@
   margin-inline-start: auto;
 }
 
+.editable-screenshots-editor {
+  container: screenshot-editor / inline-size;
+  overflow: auto;
+  padding: 3px;
+}
+
+.editable-screenshots-editor .editable-screenshots-footer button,
+.editable-screenshots-editor .editable-screenshots-frames > button,
+.editable-screenshots-tool-panel > button {
+  max-width: 100%;
+  min-height: var(--input-height);
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-editor-bar,
+.editable-screenshots-history,
+.editable-screenshots-context,
+.editable-screenshots-pins {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+}
+
+.editable-screenshots-editor-bar {
+  flex-wrap: wrap;
+  gap: var(--size-4-2) var(--size-4-3);
+}
+
+.editable-screenshots-editor-bar .editable-screenshots-tools {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.editable-screenshots-pins {
+  gap: 2px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .editable-screenshots-button {
   gap: var(--size-4-2);
+}
+
+.editable-screenshots-tool {
+  position: relative;
+}
+
+.editable-screenshots-history button,
+.editable-screenshots-context button,
+.editable-screenshots-panel-toggle,
+.editable-screenshots-recent button,
+.editable-screenshots-pins.is-compact button {
+  padding-inline: var(--size-4-2);
+}
+
+.editable-screenshots-history .editable-screenshots-button-label,
+.editable-screenshots-context .editable-screenshots-button-label,
+.editable-screenshots-panel-toggle .editable-screenshots-button-label,
+.editable-screenshots-recent .editable-screenshots-button-label,
+.editable-screenshots-pins.is-compact .editable-screenshots-button-label {
+  display: none;
+}
+
+.editable-screenshots-pins.is-compact .editable-screenshots-style-dot {
+  position: absolute;
+  inset-inline-end: 4px;
+  bottom: 4px;
+  width: 6px;
+  height: 6px;
+}
+
+.editable-screenshots-workspace {
+  display: flex;
+  gap: var(--size-4-3);
+  flex: 1;
+  min-height: 10rem;
+}
+
+.editable-screenshots-workspace .editable-screenshots-stage {
+  min-width: 0;
+}
+
+.editable-screenshots-tool-panel {
+  flex: 0 0 16rem;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--size-4-3);
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-tool-panel strong {
+  display: block;
+  margin-bottom: var(--size-4-2);
+}
+
+.editable-screenshots-device-hint {
+  color: var(--text-muted);
+  margin-top: var(--size-4-3);
+  font-size: var(--font-ui-smaller);
+}
+
+.editable-screenshots-recent:not(:empty) {
+  margin-bottom: var(--size-4-4);
+}
+
+.editable-screenshots-recent button {
+  margin-inline-end: var(--size-4-1);
+}
+
+.editable-screenshots-tool-panel button.editable-screenshots-pin {
+  display: flex;
+  width: 100%;
+  padding: var(--size-4-1) var(--size-4-2);
+  text-align: start;
+  background: transparent;
+  box-shadow: none;
+}
+
+.editable-screenshots-tool-panel .editable-screenshots-pin:hover {
+  background: var(--background-modifier-hover);
+}
+
+.editable-screenshots-tool-panel:focus-visible,
+.editable-screenshots-tool-panel .editable-screenshots-pin:focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+}
+
+.editable-screenshots-pin-state {
+  margin-inline-start: auto;
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.editable-screenshots-pin[aria-pressed="true"] .editable-screenshots-pin-state,
+.editable-screenshots-panel-toggle[aria-expanded="true"] .editable-screenshots-icon {
+  color: var(--interactive-accent);
+}
+
+.editable-screenshots-pin[aria-pressed="true"] .editable-screenshots-pin-state svg {
+  fill: currentColor;
+}
+
+.editable-screenshots-tool-panel label {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin-block: var(--size-4-3);
+}
+
+/* Preserve the action labels and the complete More menu as the available width shrinks. */
+@container screenshot-editor (max-width: 76rem) {
+  .editable-screenshots-pins button {
+    padding-inline: var(--size-4-2);
+  }
+
+  .editable-screenshots-pins .editable-screenshots-button-label {
+    display: none;
+  }
+
+  .editable-screenshots-pins .editable-screenshots-style-dot {
+    position: absolute;
+    inset-inline-end: 4px;
+    bottom: 4px;
+    width: 6px;
+    height: 6px;
+  }
+}
+
+@container screenshot-editor (max-width: 42rem) {
+  .editable-screenshots-workspace {
+    flex-direction: column;
+    min-height: 14rem;
+  }
+
+  .editable-screenshots-tool-panel {
+    flex-basis: 42%;
+  }
+
+  .editable-screenshots-editor-bar,
+  .editable-screenshots-editor-bar .editable-screenshots-actions {
+    gap: var(--size-4-1);
+  }
+
+  .editable-screenshots-editor-bar .editable-screenshots-tools {
+    margin-inline-end: auto;
+  }
+
+  .editable-screenshots-editor-bar button {
+    padding-inline: var(--size-4-2);
+  }
+}
+
+@container screenshot-editor (max-width: 26rem) {
+  .editable-screenshots-editor-bar .editable-screenshots-tools {
+    max-width: 100%;
+  }
+
+  .editable-screenshots-editor-bar button {
+    padding-inline: 6px;
+  }
 }
 
 /* The tools sit in one tray; the chosen one is raised out of it rather than filled with the accent. */
