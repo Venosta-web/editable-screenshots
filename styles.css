@@ -836,6 +836,75 @@
   box-shadow: 0 0 0 1px var(--background-modifier-border);
 }
 
+.modal.editable-screenshots-template {
+  width: min(94vw, 36rem);
+}
+
+.modal.editable-screenshots-documentation {
+  width: min(94vw, 58rem);
+  max-width: none;
+}
+
+.editable-screenshots-template .modal-content {
+  font-size: var(--font-ui-small);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--size-4-1);
+}
+
+.editable-screenshots-template-columns {
+  display: grid;
+  gap: var(--size-4-5);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+}
+
+.editable-screenshots-template label {
+  display: block;
+  font-weight: var(--font-semibold);
+  margin-bottom: var(--size-4-3);
+}
+
+.editable-screenshots-template :is(input[type="text"], textarea, select) {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-1);
+  font-weight: var(--font-normal);
+}
+
+.editable-screenshots-template textarea {
+  resize: vertical;
+  line-height: 1.5;
+  font-family: var(--font-monospace);
+}
+
+.editable-screenshots-template-output {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+}
+
+.editable-screenshots-template-output .editable-screenshots-caption-preview {
+  background-color: var(--background-secondary);
+  max-height: 42vh;
+  min-height: 8rem;
+  overflow: auto;
+  padding: var(--size-4-3);
+}
+
+.editable-screenshots-template .editable-screenshots-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: var(--size-4-4);
+}
+
+.editable-screenshots-template button {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  white-space: normal;
+}
+
 .modal.editable-screenshots-label {
   width: min(94vw, 500px);
 }

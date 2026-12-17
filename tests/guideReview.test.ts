@@ -28,6 +28,7 @@ let labelText: Control;
 let caption: Control;
 let captionPreview: Control;
 let instructionFormat: Control;
+let templatePicker: Control;
 const stepFields = new Map<string, Control>();
 let zoom: Control;
 let dimming: Control;
@@ -62,6 +63,7 @@ class Control extends EventTarget {
     if (tag === 'button' && label) buttons.set(label, child);
     if (tag === 'input' && options?.attr?.type === 'checkbox') reviewed = child;
     if (tag === 'input' && options?.type === 'text') presetName = child;
+    if (tag === 'select' && label === stringsFor(language).template) templatePicker = child;
     if (tag === 'input' && options?.type === 'range') {
       if (label === stringsFor(language).spotlightDimming) dimming = child;
       else zoom = child;
@@ -196,7 +198,8 @@ function markEvents() {
 }
 
 async function setup(textAreas = false, initialAction?: EditorHost['initialAction'], states = [emptyAnnotations()],
-  markClipboard = new MarkClipboard(), instructionFormat?: EditorHost['instructionFormat']) {
+  markClipboard = new MarkClipboard(), instructionFormat?: EditorHost['instructionFormat'],
+  overrides: Pick<EditorHost, 'caption' | 'templates'> = {}) {
   vi.stubGlobal('window', { setTimeout: (callback: () => void) => callback() });
   const paths = Array.from({ length: 20 }, (_, i) => i % 4 === 0 ? 'repeat.png' : `image-${i}.png`);
   const note = 'Guide.md';
@@ -232,6 +235,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
       setStepStyle: async () => {}, setLineStyle: async () => {},
       stepStyle: () => defaultStepStyle, lineStyle: () => defaultLineStyle, style: () => ({ font: 'sans-serif' }),
       pixelation: () => 'secure', textAreas: () => textAreas, textAreasOnly: () => false, onClosed() {},
+      ...overrides,
     });
     editor.open();
   });
@@ -342,6 +346,88 @@ describe('Selecting marks in the editor', () => {
     expect(instructionFormat.value).toBe('checklist');
     expect(stepFields.get(t.stepDescription(1))!.value).toBe('');
     buttons.get(t.cancel)!.click();
+    review.close();
+  });
+
+  const templateSetup = () => setup(false, 'instructions', [state([step(70, 50)])], undefined, 'checklist', {
+    caption: { note: 'Guide.md', prefix: () => '>   ', screenshot: '![[repeat.png|320]]', recognizedText: async () => 'Indexed text' },
+    templates: [{ name: 'Team guide', markdown: '## {{title}}\n\n{{screenshot}}\n\n{{instructions}}\n\n{{recognized_text}}' }],
+  });
+
+  it('previews the current step draft, cancels without saving, then inserts a vault guide only once', async () => {
+    const { review, save } = await templateSetup();
+    await key(review, 'e');
+    const type = (label: string, value: string) => {
+      const field = stepFields.get(label)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+    };
+    type(t.stepDescription(1), 'Open');
+    buttons.get(t.useTemplate)!.click();
+    expect(stepFields.get(t.instructions)!.value).toBe('- [ ] **1.** Open');
+    type(t.instructions, 'Temporary change');
+    buttons.get(t.cancel)!.click();
+    expect(save).not.toHaveBeenCalled();
+    buttons.get(t.useTemplate)!.click();
+    expect(stepFields.get(t.instructions)!.value).toBe('- [ ] **1.** Open');
+    type(t.templateFields.title, 'Team $&');
+    templatePicker.selectedIndex = t.templateExamples.length;
+    templatePicker.dispatchEvent(new Event('change'));
+    buttons.get(t.useRecognizedText)!.click();
+    const submit = buttons.get(t.saveAndInsertGuide)!;
+    expect(submit.disabled).toBe(true);
+    await tick();
+    expect(stepFields.get(t.templateFields.recognized_text)!.value).toBe('Indexed text');
+    type(t.templateFields.recognized_text, '> [!image-text]- Reserved');
+    expect(submit.disabled).toBe(true);
+    type(t.templateFields.recognized_text, 'Reviewed');
+    expect(captionPreview.value).toBe('>   ## Team $&\n>\n>   ![[repeat.png|320]]\n>\n>   - [ ] **1.** Open\n>\n>   Reviewed');
+    submit.click();
+    submit.click();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]![3]).toMatchObject({
+      prefix: '>   ', text: '## Team $&\n\n![[repeat.png|320]]\n\n- [ ] **1.** Open\n\nReviewed',
+      embed: { line: 2, original: '![[repeat.png|320]]' },
+    });
+    expect(JSON.stringify(save.mock.calls[0]![0])).not.toContain('Reviewed');
+    review.close();
+  });
+
+  it('retains the editable guide after a failed insertion', async () => {
+    const { review, editor, save } = await templateSetup();
+    await key(review, 'e');
+    buttons.get(t.useTemplate)!.click();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    save.mockRejectedValueOnce(new CaptionInsertFailed());
+    const submit = buttons.get(t.saveAndInsertGuide)!;
+    submit.click();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    expect(submit.disabled).toBe(false);
+    const title = stepFields.get(t.templateFields.title)!;
+    title.value = 'Corrected';
+    title.dispatchEvent(new Event('input'));
+    expect(captionPreview.value).toContain('## Corrected');
+    editor().dismiss();
+    review.close();
+  });
+
+  it('does not overwrite manual corrections typed while reading indexed text', async () => {
+    const { review, editor, save } = await templateSetup();
+    await key(review, 'e');
+    buttons.get(t.useTemplate)!.click();
+    buttons.get(t.useRecognizedText)!.click();
+    const field = stepFields.get(t.templateFields.recognized_text)!;
+    field.value = 'Corrected by hand';
+    field.dispatchEvent(new Event('input'));
+    await tick();
+    expect(field.value).toBe('Corrected by hand');
+    expect(captionPreview.value).toContain('Corrected by hand');
+    expect(captionPreview.value).not.toContain('Indexed text');
+    buttons.get(t.cancel)!.click();
+    editor().dismiss();
+    expect(save).not.toHaveBeenCalled();
     review.close();
   });
 

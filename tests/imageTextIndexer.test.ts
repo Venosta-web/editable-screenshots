@@ -111,6 +111,26 @@ beforeEach(() => {
 });
 
 describe('Index embedded images', () => {
+  it('offers only current recognized text to templates without indexing or changing the note', async () => {
+    const markdown = section(await fingerprintOf(image), recognitionVersion);
+    const { indexer, indexing, contents, replaceScreenshot, sync } = vaultWith(markdown);
+    indexing.mockReturnValue(false);
+    try {
+      expect(await indexer.recognizedText(note, screenshot)).toBe('Saved text');
+      expect(await indexer.recognizedText(plainNote, screenshot)).toBe('');
+      expect(contents()).toBe(markdown);
+      sync(markdown.replace('languages: eng', 'languages: eng areas: 1,2,3,4'));
+      expect(await indexer.recognizedText(note, screenshot)).toBe('');
+      sync(markdown);
+      replaceScreenshot(fakeImage('redacted').buffer);
+      expect(await indexer.recognizedText(note, screenshot)).toBe('');
+      expect(contents()).toBe(markdown);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
   it('reads only the new copy when a local Redaction splits two embeds on one line', async () => {
     const bytes = fakeImage('source').buffer;
     const fingerprint = await fingerprintOf(bytes);

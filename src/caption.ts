@@ -1,6 +1,6 @@
 // Captions are an explicit, one-time note edit. They never enter the Screenshot or the OCR record (ADR 19).
 import { stillSelected, type EmbedTarget } from './embeds';
-import { afterImageText, blankLine, containerPrefix, imageTextMarker, noteSource, type Resolve } from './imageText';
+import { afterImageText, blankLine, containerPrefix, embedLinksAt, imageTextMarker, noteSource, type Resolve } from './imageText';
 import type { NoteEmbed, NoteInsertion, NotesPort } from './notes';
 
 export class CaptionDestinationChanged extends Error {}
@@ -9,6 +9,8 @@ export class CaptionInsertFailed extends Error {}
 export interface Caption {
   prefix: string;
   text: string;
+  /** Position in a Documentation template that takes the existing or newly saved embed. */
+  embed?: NoteEmbed & { customized: boolean };
 }
 
 /** The preview and the note use exactly the same Markdown, including continuation indentation. */
@@ -53,20 +55,52 @@ export function draftCaptionPrefix(markdown: string, from: { line: number; ch: n
   return prefixFor(lines, embeds, selected);
 }
 
-/** Include a blank continuation line for the next instruction or paste. */
-export function captionLines(caption: Caption): string[] {
-  if (!validCaption(caption)) throw new CaptionDestinationChanged();
-  return [blankLine(caption.prefix), ...captionMarkdown(caption).split('\n'), caption.prefix];
+/** Keep the author's size or alt text across a local copy. Drafts get Obsidian's final link format. */
+function savedEmbed(embed: NonNullable<Caption['embed']>, link: string): string {
+  if (!embed.customized) return link;
+  const saved = embedLinksAt(link)[0];
+  if (saved?.link === embed.link) return embed.original;
+  const preview = embedLinksAt(embed.original)[0];
+  if (!saved || !preview || saved.wiki !== preview.wiki) return link;
+  return embed.original.slice(0, preview.start) + saved.destination + embed.original.slice(preview.start + preview.destination.length);
 }
 
-function insertCaption(text: string, line: number, caption: Caption): NoteInsertion {
+/** First line starts at the old embed's column. Later lines continue the list or quote. */
+export function captionBlock(caption: Caption, link: string) {
+  if (!validCaption(caption)) throw new CaptionDestinationChanged();
+  const { prefix, embed } = caption;
+  const lines = captionMarkdown(caption).split('\n');
+  if (!embed) return { lines: [link, blankLine(prefix), ...lines, prefix], imageLine: 0 };
+  const at = embed.ch + prefix.length;
+  const line = lines[embed.line]!;
+  lines[embed.line] = line.slice(0, at) + savedEmbed(embed, link) + line.slice(at + embed.original.length);
+  lines[0] = lines[0]!.slice(prefix.length);
+  lines.push(prefix);
+  return { lines, imageLine: embed.line };
+}
+
+function insertCaption(text: string, selected: NoteEmbed, caption: Caption): NoteInsertion {
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(newline);
-  if (containerPrefix(lines[line]!) !== caption.prefix) throw new CaptionDestinationChanged();
+  const { line, ch, original } = selected;
+  const source = lines[line]!;
+  if (containerPrefix(source) !== caption.prefix) throw new CaptionDestinationChanged();
   const at = afterImageText(lines, line);
-  const block = captionLines(caption);
-  lines.splice(at, 0, ...block);
-  return { text: lines.join(newline), cursor: { line: at + block.length - 1, ch: caption.prefix.length } };
+  const { lines: block, imageLine } = captionBlock(caption, original);
+  // Keep surrounding prose on the image line. Only list and quote markers move to the first line.
+  const start = source.slice(0, ch);
+  const indent = caption.prefix.length;
+  if (imageLine === 0) block[0] = start + block[0]!;
+  else {
+    block[0] = start.slice(0, indent) + block[0]!;
+    block[imageLine] = caption.prefix + start.slice(indent) + block[imageLine]!.slice(indent);
+  }
+  block[imageLine] += source.slice(ch + original.length);
+  // Keep the entire generated section directly under its image, outside the author's prose.
+  const below = block.splice(imageLine + 1);
+  lines.splice(at, 0, ...below);
+  lines.splice(line, 1, ...block);
+  return { text: lines.join(newline), cursor: { line: at + imageLine + below.length - 1, ch: indent } };
 }
 
 /** A local copy can move generated sections. Find the same embed in the rewritten prose. */
@@ -74,7 +108,7 @@ export function afterRedirect(text: string, index: number, copy: string, resolve
   const { embeds } = noteSource(text.split(/\r?\n/));
   const selected = embeds[index];
   if (!selected || resolve(selected.link) !== copy) throw new CaptionDestinationChanged();
-  return insertCaption(text, selected.line, caption);
+  return insertCaption(text, selected, caption);
 }
 
 /** Preflight before image writes, then validate again inside the editor transaction or vault.process. */
@@ -87,7 +121,7 @@ export async function prepareCaption(notes: NotesPort, target: EmbedTarget, path
     const changed = await notes.process(target.note, (text) => {
       if (saved === path) {
         const current = locateCaption(text, target, path, resolve);
-        return insertCaption(text, current.selected.line, caption);
+        return insertCaption(text, current.selected, caption);
       }
       // Converting to an animated WebP can make Obsidian rewrite the link during Save.
       const lines = text.split(/\r?\n/);
@@ -95,7 +129,7 @@ export async function prepareCaption(notes: NotesPort, target: EmbedTarget, path
       const renamed = embeds[index];
       if (!renamed || renamed.line !== selected.line || renamed.ch !== selected.ch ||
           resolve(renamed.link) !== saved || prefixFor(lines, embeds, renamed) !== prefix) throw new CaptionDestinationChanged();
-      return insertCaption(text, renamed.line, caption);
+      return insertCaption(text, renamed, caption);
     });
     if (!changed) throw new CaptionDestinationChanged();
   };

@@ -101,6 +101,18 @@ export class ImageTextIndexer {
     return note.endsWith('.md') && inIndexedFolders(note, this.host.indexedFolders());
   }
 
+  /** Read an existing section for an author's review without running OCR or changing the note. */
+  async recognizedText(note: string, path: string): Promise<string> {
+    const { notes, store } = this.host;
+    const text = notes.liveText?.(note) ?? await notes.read(note);
+    const section = imageTextSections(text, this.resolverFor(note)).get(path);
+    if (!section?.text || section.pending) return '';
+    const shot = await store.screenshotToRead(path);
+    const areas = shot && this.textAreas(shot);
+    if (!shot || !areas || !sameSource(section, { fingerprint: shot.fingerprint, areas: framesTextAreaKey(areas) })) return '';
+    return section.text;
+  }
+
   /** The languages to read with: the second language first, then English. */
   languages(): string[] {
     return languagesToRead(this.host.secondLanguage(), this.host.appLanguage());

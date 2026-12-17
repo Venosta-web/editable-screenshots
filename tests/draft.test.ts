@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EditorTransaction } from 'obsidian';
 import { draftScreenshot, PasteDestinationChanged, takePastedImage } from '../src/draft';
 import { CaptionDestinationChanged } from '../src/caption';
+import { guideCaption } from '../src/documentationTemplates';
 import { EditSession } from '../src/editSession';
 import { defaultLineStyle } from '../src/lineStyle';
 import { defaultStepStyle } from '../src/stepStyle';
@@ -72,6 +73,18 @@ async function setup(title: string | null = 'Server', prefix = '') {
 }
 
 describe('a pasted Draft screenshot', () => {
+  it('uses the final attachment link exactly once in a guide, including after a name collision', async () => {
+    const { draft, session, storage, note, transaction } = await setup('Server', '> 1. ');
+    storage.put(attachment, fakeImage('existing'));
+    const screenshot = `![[${draft.name}]]`;
+    const caption = guideCaption('## {{title}}\n\n{{screenshot}}\n\n{{instructions}}',
+      { screenshot, title: 'Network', instructions: 'Save' }, screenshot, draft.captionPrefix());
+    await draft.save(session.edited(), caption);
+    expect(note.text).toBe(`# Adapter\n> 1. ## Network\n>\n>    ![[Images/${name} 1.png]]\n>\n>    Save\n>    \nKeep this text.`);
+    expect(note.from).toEqual({ line: 6, ch: 5 });
+    expect(transaction).toHaveBeenCalledOnce();
+  });
+
   it('can be edited and discarded without even looking up an attachment path or writing to the vault', async () => {
     const { operations, session, target, note, transaction } = await setup();
     session.frame.state.crop = { x: 2, y: 1, w: 12, h: 8 };
@@ -103,6 +116,15 @@ describe('a pasted Draft screenshot', () => {
     expect(note.text).toBe(`# Adapter\n> 1. ![[${attachment}]]\n>\n>    First\n>    Second\n>    \nKeep this text.`);
     expect(note.from).toEqual({ line: 5, ch: 5 });
     expect(transaction).toHaveBeenCalledOnce();
+  });
+
+  it('uses Obsidian’s Markdown link format even when the preview guessed the final filename', async () => {
+    const { draft, session, target, note } = await setup();
+    const screenshot = `![[${draft.name}]]`;
+    const link = `![Adapter](${encodeURIComponent(draft.name)})`;
+    target.link.mockReturnValue(link);
+    await draft.save(session.edited(), guideCaption('{{screenshot}}\n\nCheck', { screenshot }, screenshot, ''));
+    expect(note.text).toBe(`# Adapter\n${link}\n\nCheck\n\nKeep this text.`);
   });
 
   it('rejects a caption in a table before creating the attachment', async () => {

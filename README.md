@@ -145,6 +145,22 @@ Place a step marker in the extra space or draw an arrow from the margin to a con
 
 Margins belong to the current Frame. Resizing them keeps marks aligned with the capture. **Crop** shows the Original so you can adjust the visible area separately. **Clear margins** followed by **Apply** removes the extra space. Marks that no longer fit stay editable when you add the space back.
 
+### Prepare a guide from a documentation template
+
+Put the cursor on a screenshot and run **Use documentation template** from the command palette. To include a caption or step descriptions you’re writing in the editor, choose **More → Instructions → Use documentation template**.
+
+1. Pick **Installation**, **Configuration**, **Troubleshooting** or a named template from your vault.
+2. Edit the fields and check the Markdown preview. **Use indexed text** copies the current image text from this note for you to review. It doesn’t start recognition. You can also type or paste text, including for a new or edited screenshot.
+3. Choose **Insert guide** or, in the screenshot editor, **Save and insert guide**. The layout reuses the selected embed. If you omit that image, the guide goes below it. **Cancel** discards the preview.
+
+The inserted Markdown belongs to the note. Later template changes, redactions and OCR updates leave it alone. Remove any sensitive text from the guide itself.
+
+![A shared export checklist template with six editable fields beside the Markdown preview](docs/documentation-template.jpg)
+
+Under **Settings → Editable Screenshots → In notes → Manage templates**, start with an example, enter a name and edit the layout. Use `{{title}}`, `{{screenshot}}`, `{{instructions}}`, `{{expected_result}}`, `{{verification}}` and `{{recognized_text}}`. Separate sections with a blank line. A section with only empty fields is skipped, including its heading. Field values can contain Markdown, and placeholders inside a value stay literal.
+
+**Save template** shares the name and layout through the vault’s plugin settings. The values you enter in a preview stay out of those settings.
+
 ### Write captions and step instructions
 
 Open a screenshot from a note or paste a new draft, then choose **More → Instructions**. You can also put the cursor on an embed and run **Write screenshot instructions** or **Write screenshot caption** from the command palette. If you assigned **Ctrl/Cmd+Shift+I** to a tool, it keeps that shortcut.
