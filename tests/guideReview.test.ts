@@ -1,10 +1,12 @@
 import type { App, Modal, TFile } from 'obsidian';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenshotEditor, type EditorHost } from '../src/editor';
+import { EditorPreferences } from '../src/editorPreferences';
 import { Embeds } from '../src/embeds';
 import { guideItems, type GuideEdit } from '../src/guide';
 import { GuideReview } from '../src/guideReview';
 import { stringsFor } from '../src/i18n';
+import { tools } from '../src/keys';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations } from '../src/marks';
 import { defaultStepStyle } from '../src/stepStyle';
@@ -13,6 +15,9 @@ import { MemoryNotes } from './support/memoryNotes';
 
 // Exercise the real preview, editor, keyboard handlers and prompt callbacks with a small Obsidian stand-in.
 const choices = new Map<string, () => void>();
+const buttons = new Map<string, Control>();
+let language = 'en';
+let stage: Control;
 const images: Control[] = [];
 const pickReplacement = vi.fn();
 vi.mock('../src/replacementPicker', () => ({
@@ -27,19 +32,27 @@ class Control extends EventTarget {
   src?: string;
   inert = false;
   disabled = false;
-  createEl(tag: string, options?: { attr?: { src?: string } }) {
+  createEl(tag: string, options?: { attr?: { src?: string; 'aria-label'?: string } }) {
     const child = new Control();
+    const label = options?.attr?.['aria-label'];
+    if (tag === 'button' && label) buttons.set(label, child);
     if (tag === 'img') {
       child.src = options?.attr?.src;
       images.push(child);
     }
     return child;
   }
-  createDiv() { return new Control(); }
+  createDiv(options?: { cls?: string }) {
+    const child = new Control();
+    if (options?.cls === 'editable-screenshots-stage') stage = child;
+    return child;
+  }
+  appendChild() {}
   createSpan() { return new Control(); }
   removeAttribute(name: string) { if (name === 'src') this.src = undefined; }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   getContext() { return null; }
+  getBoundingClientRect() { return { left: 0, bottom: 32 }; }
   contains() { return false; }
   matches() { return false; }
   setAttribute() {}
@@ -56,11 +69,22 @@ class Control extends EventTarget {
 
 vi.mock('obsidian', () => ({
   Platform: { isMacOS: false },
-  getLanguage: () => 'en',
+  getLanguage: () => language,
   setIcon() {},
   setTooltip() {},
   FuzzySuggestModal: class {},
   Notice: class {},
+  Menu: class {
+    label = '';
+    constructor() { choices.clear(); }
+    addItem(build: (item: unknown) => void) { build(this); }
+    addSeparator() {}
+    setTitle(label: string) { this.label = label; return this; }
+    setIcon() { return this; }
+    setChecked() { return this; }
+    onClick(handler: () => void) { choices.set(this.label, handler); return this; }
+    showAtPosition() {}
+  },
   Modal: class {
     modalEl = new Control();
     contentEl = new Control();
@@ -84,14 +108,15 @@ vi.mock('obsidian', () => ({
 
 const t = stringsFor('en');
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-async function key(view: Modal, key: string, extra = {}) {
+async function key(view: Modal, key: string, extra = {}, target?: Control) {
   const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...extra });
+  if (target) Object.defineProperty(event, 'target', { value: target });
   view.modalEl.dispatchEvent(event);
   await tick();
   return event.defaultPrevented;
 }
 
-async function setup() {
+async function setup(textAreas = false) {
   vi.stubGlobal('window', { setTimeout: (callback: () => void) => callback() });
   const paths = Array.from({ length: 20 }, (_, i) => i % 4 === 0 ? 'repeat.png' : `image-${i}.png`);
   const note = 'Guide.md';
@@ -104,11 +129,13 @@ async function setup() {
   const save = vi.fn<EditorHost['save']>().mockResolvedValue(undefined);
   const release = vi.fn();
   const closed = vi.fn();
+  const preferences = new EditorPreferences({ loadLocalStorage: () => null, saveLocalStorage() {} });
   let editor: ScreenshotEditor;
   let shot: Shot;
   const edit = vi.fn((file: TFile, guide: GuideEdit) => {
     shot = { image: { width: 40, height: 30, close: release }, state: emptyAnnotations() } as unknown as Shot;
     editor = new ScreenshotEditor(app, {
+      preferences,
       guide, name: file.name, draft: false, save, load: async () => ({
         frames: [shot], interval: 1000, still: { path: file.path, fingerprint: 'source', original: null, marks: null },
       }),
@@ -116,7 +143,7 @@ async function setup() {
       frameFromBytes: async () => shot, copyFrame: (frame) => ({ ...frame }),
       setStepStyle: async () => {}, setLineStyle: async () => {},
       stepStyle: () => defaultStepStyle, lineStyle: () => defaultLineStyle, style: () => ({ font: 'sans-serif' }),
-      pixelation: () => 'secure', textAreas: () => false, textAreasOnly: () => false, onClosed() {},
+      pixelation: () => 'secure', textAreas: () => textAreas, textAreasOnly: () => false, onClosed() {},
     });
     editor.open();
   });
@@ -126,12 +153,14 @@ async function setup() {
   review.open();
   await tick();
   return {
-    paths, notes, note, review, edit, closed, save, release, editor: () => editor,
+    paths, notes, note, review, edit, closed, save, release, preferences, editor: () => editor,
     change: () => shot.state.marks.push({ type: 'step', x: 10, y: 10, ...defaultStepStyle }),
   };
 }
 
 afterEach(() => {
+  language = 'en';
+  buttons.clear();
   images.length = 0;
   pickReplacement.mockClear();
   vi.unstubAllGlobals();
@@ -139,6 +168,59 @@ afterEach(() => {
 });
 
 describe('Keyboard guide review', () => {
+  it.each([['en', false], ['de', true]] as const)('offers all available tools in More during review (%s)', async (locale, ocr) => {
+    language = locale;
+    const labels = stringsFor(locale);
+    const { review, preferences, save } = await setup(ocr);
+    preferences.togglePin('text');
+    await key(review, 'e');
+    expect(preferences.recent).toEqual([]);
+    const more = buttons.get(labels.moreTools)!;
+    more.click();
+    expect(choices.has(labels.toolText)).toBe(ocr);
+    for (const tool of tools) {
+      if (tool.id === 'text' && !ocr) continue;
+      more.click();
+      choices.get(tool.label(labels))!();
+      expect(stage.dataset).toMatchObject({ tool: tool.id });
+      expect(preferences.recent[0]).toBe(tool.id);
+    }
+    more.click();
+    choices.get(labels.unpinTool(labels.toolCrop))!();
+    expect(preferences.pinned).not.toContain('crop');
+    more.click();
+    choices.get(labels.pinTool(labels.toolCrop))!();
+    expect(preferences.pinned.at(-1)).toBe('crop');
+    more.click();
+    choices.get(labels.customizeToolbar)!();
+    expect(preferences.panelOpen).toBe(true);
+    buttons.get(labels.toolPanel)!.click();
+    expect(preferences.panelOpen).toBe(false);
+    buttons.get(labels.cancel)!.click();
+    expect(save).not.toHaveBeenCalled();
+    await key(review, 'e');
+    buttons.get(labels.save)!.click();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    review.close();
+  });
+
+  it('keeps the mark selected when Tab leaves the canvas for the toolbar', async () => {
+    const { review, editor, save } = await setup();
+    await key(review, 'e');
+    const remove = buttons.get(t.deleteMark)!;
+    expect(remove.disabled).toBe(true);
+    await key(editor(), 'i', { code: 'KeyI', ctrlKey: true, shiftKey: false });
+    expect(await key(editor(), ' ', {}, stage)).toBe(true);
+    expect(await key(editor(), 'Tab', {}, stage)).toBe(false);
+    expect(remove.disabled).toBe(false);
+    remove.click();
+    expect(remove.disabled).toBe(true);
+    await key(editor(), 'Enter', { ctrlKey: true });
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toHaveLength(0);
+    review.close();
+  });
+
   it('walks 20 occurrences, including repeats, and releases every preview without opening the editor on Skip', async () => {
     const { review, paths, notes, note, edit, save, closed } = await setup();
     const original = notes.text(note);
