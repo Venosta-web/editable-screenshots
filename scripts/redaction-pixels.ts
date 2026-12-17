@@ -3,8 +3,9 @@ import { saveLocalEdit } from '../src/editScope';
 import { EditSession } from '../src/editSession';
 import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
-import { emptyAnnotations, type RedactionMark } from '../src/marks';
-import { readReplacementFile } from '../src/replacement';
+import { emptyAnnotations, fullCrop, type RedactionMark } from '../src/marks';
+import { drawShot } from '../src/render';
+import { readReplacementFile, transferAnnotations } from '../src/replacement';
 import { defaultStepStyle } from '../src/stepStyle';
 import { CanvasRenderer } from '../src/store/canvas';
 import { ScreenshotStore, type EditedFrame } from '../src/store/store';
@@ -150,22 +151,51 @@ async function moveAfterSave(extension: string, type: string) {
       bitmap.close();
     }
   }
-  // A fresh PNG replaces a still in its existing format. Only the current mask transfers.
+  // Align a fresh PNG 16 pixels to the left. The previous Original is black across both old positions.
   const session = new EditSession(await store.load(path), (frame) => store.copyOf(frame));
   try {
     const file = new File([await pattern()], 'capture.png');
     const image = await readReplacementFile(file, session.still!);
     const capture = await store.frameFromBytes(image.bytes, image.type);
-    assert(session.replace(capture) && session.uncheckedFrame === 0, 'Missing Replacement review');
+    const previous = session.frame.shot.image;
+    const bounds = { ...fullCrop(previous), x: -16 };
+    const preview = surface();
+    const { state } = transferAnnotations(session.frame.state, previous, capture.image, bounds);
+    drawShot(preview, capture.image, state, { font: 'sans-serif' }, {
+      view: fullCrop(capture.image), overlay: { image: previous, bounds, opacity: 0.75 },
+    });
+    const blended = preview.getImageData(8, 16, 1, 1).data;
+    assert(blended[1]! > 45 && blended[1]! < 75, 'The previous capture was missing from the preview');
+    assert(session.replace(capture, bounds) && session.uncheckedFrame === 0, 'Missing Replacement review');
+    // Part of the confirmed mask is outside the Crop. Inspect even the Original of the failed save.
+    session.change(() => { session.frame.state.crop = { x: 0, y: 0, w: 32, h: 40 }; });
     session.preview!.confirm(session.frame.state, true);
+    const writes: [string, ArrayBuffer][] = [];
+    const write = storage.writeBinary.bind(storage);
+    storage.writeBinary = async (target, bytes) => {
+      writes.push([target, bytes.slice(0)]);
+      await write(target, bytes);
+    };
+    storage.failOnce((operation) => operation === 'writeBinary');
+    try {
+      await store.save(path, session.edited());
+      throw new Error('Expected the first Original write to fail');
+    } catch (error) {
+      if (!(error instanceof Error && error.message.startsWith('writeBinary '))) throw error;
+    }
     await store.save(path, session.edited());
-    for (const file of [path, '_originals/' + path]) {
-      const bitmap = await renderer.decode(await storage.readBinary(file), type);
+    assert(writes.length === 2, 'Missing failed or retried Original');
+    writes.push([path, await storage.readScreenshot(path)]);
+    for (const [file, bytes] of writes) {
+      const bitmap = await renderer.decode(bytes, type);
       const ctx = surface();
       ctx.drawImage(bitmap, 0, 0);
       const pixel = (x: number) => ctx.getImageData(x, 16, 1, 1).data;
-      assert(pixel(16).some((value, i) => i < 3 && value > 32), file + ' kept the previous capture');
-      assert(pixel(48)[3] === 255 && pixel(48).slice(0, 3).every((value) => value <= 3), file + ' lost a transferred mask');
+      assert(bitmap.width === (file === path ? 32 : 64), file + ' used the wrong crop');
+      assert(pixel(8).slice(0, 3).some((value) => value > 96), file + ' kept the alignment overlay');
+      for (const at of file === path ? [24] : [24, 40]) {
+        assert(pixel(at)[3] === 255 && pixel(at).slice(0, 3).every((value) => value <= 3), file + ' lost a transferred mask');
+      }
       checked++;
       bitmap.close();
     }

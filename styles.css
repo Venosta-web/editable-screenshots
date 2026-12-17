@@ -311,6 +311,27 @@
   gap: var(--size-4-2) var(--size-4-3);
 }
 
+.editable-screenshots-alignment label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-alignment input[type="number"] {
+  width: 5em;
+}
+
+.editable-screenshots-alignment,
+.editable-screenshots-alignment-warning {
+  font-size: var(--font-ui-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.editable-screenshots-alignment-warning {
+  color: var(--text-warning);
+  min-height: 1.5em;
+}
+
 .editable-screenshots-replacement {
   display: flex;
   flex-wrap: wrap;

@@ -19,6 +19,8 @@ export interface DrawOptions {
   firstStep?: number;
   /** Outline the Text areas, which only the editor shows (ADR 0012). */
   textAreas?: boolean;
+  /** Previous capture in the alignment dialog only. Never part of a Shot or its annotations. */
+  overlay?: { image: ImageBitmap; bounds: Rect; opacity: number };
 }
 
 type Canvas2D = CanvasRenderingContext2D;
@@ -155,6 +157,13 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.translate(-view.x, -view.y);
   ctx.drawImage(image, 0, 0);
+  if (options.overlay) {
+    const { image: previous, bounds, opacity } = options.overlay;
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.drawImage(previous, bounds.x, bounds.y, bounds.w, bounds.h);
+    ctx.restore();
+  }
   for (const type of markOrder) {
     for (const mark of marks) if (mark.type === type) drawMark(ctx, image, mark, unit, numbers.get(mark), style);
   }
@@ -176,7 +185,7 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
   ctx.restore();
 }
 
-export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: number): void {
+export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: number, handles = true): void {
   ctx.save();
   ctx.translate(-view.x, -view.y);
   ctx.fillStyle = 'rgb(0 0 0 / 55%)';
@@ -188,7 +197,7 @@ export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: numbe
   ctx.lineWidth = 1.5 * unit;
   ctx.setLineDash([6 * unit, 4 * unit]);
   ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
-  drawHandles(ctx, rectHandles(rect), unit);
+  if (handles) drawHandles(ctx, rectHandles(rect), unit);
   ctx.restore();
 }
 

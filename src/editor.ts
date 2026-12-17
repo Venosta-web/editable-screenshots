@@ -1,5 +1,6 @@
 // The Screenshot editor: a modal with tool buttons, the image and a one-line hint for the current tool.
 import { App, Menu, Modal, Notice, Setting, setIcon, setTooltip, type TFile } from 'obsidian';
+import { AlignmentModal } from './alignmentModal';
 import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { MarkColoursModal } from './markColours';
@@ -13,7 +14,7 @@ import {
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
-import { clipboardImage, CurrentScreenshot, readReplacementFile, type ReplacementFile } from './replacement';
+import { clipboardImage, CurrentScreenshot, readReplacementFile, redactionOutsideCrop, type ReplacementFile } from './replacement';
 import { ReplacementPicker } from './replacementPicker';
 import { PasteDestinationChanged, takePastedImage } from './draft';
 import type { ScreenshotUsage } from './embeds';
@@ -159,6 +160,7 @@ export class ScreenshotEditor extends Modal {
   private addingNoteFrames = false;
   private framePicker: FramePicker | null = null;
   private replacementPicker?: ReplacementPicker;
+  private alignment?: AlignmentModal;
   private scopePrompt: ScopeModal | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
@@ -1144,12 +1146,7 @@ export class ScreenshotEditor extends Modal {
       if (!this.opened) return;
       const shot = await this.decodeFrame(capture.bytes, capture.type);
       if (!shot) return;
-      if (!this.opened || !session.replace(shot)) {
-        shot.image.close();
-        return;
-      }
-      this.showFrame(0);
-      this.setTool('select');
+      if (await this.placeReplacement(session, shot)) this.showReplacement(0);
     } catch (error) {
       if (!this.opened) return;
       if (error instanceof CurrentScreenshot) new Notice(this.t.currentScreenshot);
@@ -1164,6 +1161,31 @@ export class ScreenshotEditor extends Modal {
         this.updateControls();
         this.stage.focus();
       }
+    }
+  }
+
+  private showReplacement(index: number): void {
+    this.showFrame(index);
+    this.setTool(redactionOutsideCrop(this.state!) ? 'crop' : 'select');
+  }
+
+  private async placeReplacement(session: EditSession, shot: Shot): Promise<boolean> {
+    let replaced = false;
+    try {
+      if (!this.opened) return false;
+      const { state } = session.frame;
+      let bounds: Rect | null = fullCrop(shot.image);
+      if (state.crop || state.marks.length || state.textAreas.length) {
+        bounds = await new Promise<Rect | null>((resolve) => {
+          this.alignment = new AlignmentModal(this.app, this.t, session.frame, shot.image, this.host.style(), resolve);
+          this.alignment.open();
+        });
+      }
+      replaced = this.opened && bounds !== null && session.replace(shot, bounds);
+      return replaced;
+    } finally {
+      this.alignment = undefined;
+      if (!replaced) shot.image.close();
     }
   }
 
@@ -1226,7 +1248,7 @@ export class ScreenshotEditor extends Modal {
     this.settle();
     const unchecked = this.session.uncheckedFrame;
     if (unchecked !== -1) {
-      this.showFrame(unchecked);
+      this.showReplacement(unchecked);
       this.status.setText(this.t.reviewRequired);
       this.reviewed.focus();
       return;
@@ -1315,6 +1337,7 @@ export class ScreenshotEditor extends Modal {
     this.opened = false;
     this.framePicker?.close();
     this.replacementPicker?.close();
+    this.alignment?.close();
     this.unsavedPrompt?.close();
     this.scopePrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
