@@ -1,8 +1,12 @@
 # Editable Screenshots
 
-Mark up screenshots in Obsidian with **step markers**, **highlights**, **arrows**, **pixelation** and **redaction**. Open an image again later to move, delete or renumber marks or widen the crop. Saved redactions are permanent.
+Mark up screenshots in Obsidian with **step markers**, **highlights**, **arrows** and **pixelation**. Reopen an image later to move or delete marks or widen the crop.
 
 The note embeds an ordinary image with the marks drawn in, so it looks the same on GitHub, in exports and on devices without the plugin.
+
+> [!NOTE]
+> **Using the published plugin?** See the [0.7.4 user guide](https://github.com/Venosta-web/editable-screenshots/blob/0.7.4/README.md) for the controls available in that release.
+> This README covers the development version. Permanent redaction, screenshot replacement and guide review are still unreleased.
 
 ![Clicking the pen on an embedded screenshot, deleting step marker 1 so the others renumber, moving a highlight to another row, pixelating the email addresses, cropping away the empty space and saving: the embed in the note updates at once](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/demo.gif)
 
@@ -19,7 +23,9 @@ When you save an edited screenshot for the first time, the plugin keeps two file
 - the **Original** with the full uncropped image, permanent redactions and any Secure pixelation
 - a JSON file with the crop, the marks and a **fingerprint** of the saved image
 
-Both carry the image's name. A [Screenshot sequence](#screenshot-sequences) keeps a folder named `<image>.frames` there instead, with each Frame's Original and one `sequence.json` for all of them. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**). Removing every mark and the crop turns the Original back into the embedded image and deletes both files.
+Both carry the image's name. A [Screenshot sequence](#screenshot-sequences) keeps a folder named `<image>.frames` there instead, with each Frame's Original and one `sequence.json` for all of them. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**).
+
+To restore the Original for a still, clear all marks, the crop and any Text recognition areas. Reset the starting number to 1 and save. This removes the separate editing files. Pixels covered by saved redactions or Secure pixelation stay covered.
 
 The fingerprint lets the plugin find the Original again when the name no longer leads to it:
 
@@ -104,7 +110,11 @@ While typing in a field, you can paste, delete or undo text without editing the 
 
 If you previously assigned **Ctrl/Cmd+D** to a tool, it keeps that shortcut until you change it. You can always duplicate selected marks from the toolbar.
 
-Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next. The dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
+By default, step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next. The dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
+
+To add a missing step, right-click a marker and choose **Insert step before** or **Insert step after**. Click where the new marker should go, or press Space to place it in the centre. Esc cancels. Later Frames continue from the new total.
+
+To reorder steps in the current Frame, choose **More → Step list**. Drag a step onto another or use Alt/Option+↑ or ↓ on a focused row. You can also right-click a marker, choose **Change step number**, enter the new number and press Enter. Each marker keeps its position and style. Steps outside the crop in this Frame keep their numbers. For example, if step 5 is hidden, inserting after step 4 creates step 6.
 
 Choose **More → Step numbering** or right-click a step marker to set the **Starting number** for the whole screenshot. When editing an embed in a note, choose **Continue from previous screenshot** to fill in the next number, then **Apply**. The first screenshot under a heading suggests 1. Steps count across all Frames, including steps hidden by the crop. If the preceding screenshot has steps 4–6 with step 5 hidden, the suggestion is 7.
 

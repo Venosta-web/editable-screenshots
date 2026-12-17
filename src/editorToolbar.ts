@@ -2,6 +2,7 @@ import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { AnnotationLayout } from './annotationPresets';
 import type { EditorPreferences } from './editorPreferences';
 import type { Strings } from './i18n';
+import { StepList, type StepActions } from './stepList';
 import {
   ariaShortcut, saveCode, shortcutLabel, toolAriaKeys, toolKeys, undoCode, type Tool, type ToolId,
 } from './keys';
@@ -12,6 +13,8 @@ interface ToolbarActions {
   style(): Menu | null;
   selectAll: () => void;
   stepNumbering: () => void;
+  showSteps: () => void;
+  steps: StepActions;
   canPasteMarks: () => boolean;
   pasteMarks: () => void;
   reuse: (layout: AnnotationLayout) => void;
@@ -48,6 +51,7 @@ export class EditorToolbar {
   readonly redo: HTMLButtonElement;
   readonly save: HTMLButtonElement;
   readonly stage: HTMLElement;
+  readonly steps: StepList;
   private readonly tray: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly toggle: HTMLButtonElement;
@@ -93,7 +97,7 @@ export class EditorToolbar {
       duplicate && shortcutLabel(t, duplicate), duplicate && ariaShortcut(duplicate));
     this.resetCrop = button(context, t.resetCrop, 'crop', actions.resetCrop);
     const end = bar.createDiv({ cls: 'editable-screenshots-actions' });
-    this.toggle = button(end, t.toolPanel, 'panel-right', () => this.setPanel(!prefs.panelOpen));
+    this.toggle = button(end, t.toolPanel, 'panel-right', () => this.setPanel(this.steps.open || !prefs.panelOpen));
     this.toggle.addClass('editable-screenshots-panel-toggle');
     button(end, t.cancel, '', actions.cancel);
     this.save = button(end, t.save, '', actions.save, shortcutLabel(t, saveCode), ariaShortcut(saveCode));
@@ -101,6 +105,7 @@ export class EditorToolbar {
 
     const workspace = parent.createDiv({ cls: 'editable-screenshots-workspace' });
     this.stage = workspace.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
+    this.steps = new StepList(workspace, t, actions.steps, () => this.closePanel());
     this.panel = workspace.createDiv({
       cls: 'editable-screenshots-tool-panel', attr: { role: 'region', 'aria-label': t.toolPanel, tabindex: '-1' },
     });
@@ -140,6 +145,7 @@ export class EditorToolbar {
     }
     menu.addSeparator();
     menu.addItem((item) => item.setTitle(t.stepNumbering).setIcon('list-ordered').onClick(actions.stepNumbering));
+    menu.addItem((item) => item.setTitle(t.stepList).setIcon('list').onClick(actions.showSteps));
     menu.addItem((item) => item.setTitle(t.selectAllMarks).setIcon('square-dashed').onClick(actions.selectAll));
     if (actions.canPasteMarks()) {
       menu.addItem((item) => item.setTitle(t.pasteLastMarks).setIcon('clipboard-paste').onClick(actions.pasteMarks));
@@ -166,6 +172,7 @@ export class EditorToolbar {
   }
 
   private setPanel(open: boolean, focus = true): void {
+    this.steps.toggle(false);
     this.prefs.setPanel(open);
     this.toggle.setAttribute('aria-expanded', String(open));
     this.panel.toggle(open);
@@ -175,11 +182,22 @@ export class EditorToolbar {
     }
   }
 
+  showSteps(): void {
+    this.panel.hide();
+    this.toggle.setAttribute('aria-expanded', 'false');
+    this.steps.toggle(true);
+  }
+
   inPanel(node: Node): boolean {
-    return this.panel.contains(node);
+    return this.panel.contains(node) || this.steps.root.contains(node);
   }
 
   closePanel(): void {
+    if (this.steps.open) {
+      this.setPanel(this.prefs.panelOpen, false);
+      this.stage.focus();
+      return;
+    }
     this.setPanel(false);
     this.toggle.focus();
   }

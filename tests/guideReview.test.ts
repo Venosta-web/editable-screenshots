@@ -83,6 +83,7 @@ class Control extends EventTarget {
   hide() {}
   empty() {}
   focus() {}
+  scrollIntoView() {}
 }
 
 vi.mock('obsidian', () => ({
@@ -449,6 +450,30 @@ describe('Selecting marks in the editor', () => {
     await mod(editor(), 's');
     expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
       step(70, 50), edge, step(54, 66), { ...edge, x: 564, y: 136 },
+    ]);
+    review.close();
+  });
+
+  it('moves a step past a hidden row and places one new step from the list with Space', async () => {
+    const first = step(70, 50), hidden = step(500, 60), last = step(280, 80);
+    const original = state([first, hidden, last]);
+    original.crop = { x: 0, y: 0, w: 320, h: 240 };
+    const { review, editor, save } = await setup(false, undefined, [original]);
+    await key(review, 'e');
+    buttons.get(t.moreTools)!.click();
+    choices.get(t.stepList)!();
+    expect(buttons.get(t.hiddenStepLabel(2))!.disabled).toBe(true);
+    const row = buttons.get(t.stepLabel(3))!;
+    row.click();
+    row.dispatchEvent(Object.assign(new Event('keydown'), { key: 'ArrowUp', altKey: true }));
+    buttons.get(t.insertAfter)!.click();
+    expect(await key(editor(), ' ', {}, stage)).toBe(true);
+    expect(await key(editor(), ' ', {}, stage)).toBe(false);
+    await mod(editor(), 'z');
+    await mod(editor(), 'y');
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
+      last, hidden, { type: 'step', x: 160, y: 120, ...defaultStepStyle }, first,
     ]);
     review.close();
   });
