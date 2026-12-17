@@ -3,13 +3,17 @@ import {
   type SettingDefinition, type SettingDefinitionItem,
 } from 'obsidian';
 import { validFolderName } from './files';
+import type { EditorPreferences } from './editorPreferences';
 import type { ClearOriginals, ScreenshotStore } from './store/store';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { strings, type Strings } from './i18n';
 import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
 import type { IndexingRun, IndexingState } from './ocr/indexingRun';
 import { tidyFolders, wholeVault } from './ocr/scope';
-import { altLabel, deleteKeys, menuKeys, redoCode, saveCode, shortcutLabel, toolKeys, tools, undoCode } from './keys';
+import {
+  altLabel, deleteKeys, menuKeys, redoCode, saveCode, shortcutChoices, shortcutId, shortcutLabel, toolKeys, tools, undoCode,
+  type ToolId,
+} from './keys';
 import { defaultStepStyle, isColour, isStepSize, stepSizes, type StepSize, type StepStyle } from './stepStyle';
 
 export type Pixelation = 'secure' | 'reversible';
@@ -121,6 +125,7 @@ export function readSettings(data: unknown): Settings {
 /** A running indexing: fetching Language data first, then reading note `done + 1` of `total`. */
 export interface SettingsHost extends Plugin {
   settings: Settings;
+  readonly preferences: EditorPreferences;
   saveSettings(): Promise<void>;
   /** Where Originals, marks and Frames are kept. */
   readonly store: ScreenshotStore;
@@ -526,10 +531,61 @@ export class SettingsTab extends PluginSettingTab {
         for (const key of keys) setting.controlEl.createEl('kbd', { text: key });
       },
     });
-    const rows: SettingDefinition[] = [];
+    const { preferences } = this.plugin;
+    const selects = new Map<ToolId, HTMLSelectElement>();
+    // Refresh the other choices in place so changing a shortcut never moves keyboard focus.
+    const refresh = (only?: ToolId) => {
+      const current = preferences.tools;
+      const owners = new Map(current.filter((tool) => tool.code).map((tool) => [shortcutId(tool), tool]));
+      for (const tool of current) {
+        const select = selects.get(tool.id);
+        if (!select || (only && only !== tool.id)) continue;
+        select.value = shortcutId(tool);
+        for (const option of Array.from(select.options)) {
+          const owner = owners.get(option.value);
+          const shortcut = shortcutChoices.get(option.value);
+          if (!shortcut) continue;
+          const label = shortcutLabel(t, shortcut.code, shortcut.shift);
+          const taken = owner && owner.id !== tool.id;
+          option.disabled = !!taken;
+          option.text = taken ? `${label} · ${owner.label(t)}` : label;
+        }
+      }
+    };
+    const rows: SettingDefinition[] = [{
+      name: t.toolShortcuts, desc: t.toolShortcutsDesc,
+      render: (setting) => {
+        setting.setName(t.toolShortcuts).setDesc(t.toolShortcutsDesc).addButton((button) => {
+          button.setButtonText(t.resetShortcuts).onClick(() => {
+            preferences.resetShortcuts();
+            refresh();
+          });
+        });
+      },
+    }];
     for (const tool of tools) {
-      const keys = toolKeys(t, tool);
-      if (tool.id !== 'select' && keys) rows.push(row(tool.label(t), [keys]));
+      if (tool.id === 'select') continue;
+      const name = tool.label(t);
+      const desc = t.defaultShortcut(toolKeys(t, tool) ?? t.noShortcut);
+      rows.push({
+        name, desc,
+        render: (setting) => {
+          setting.setName(name).setDesc(desc).addDropdown((dropdown) => {
+            const select = dropdown.selectEl;
+            select.setAttribute('aria-label', name);
+            select.addClass('editable-screenshots-shortcut');
+            dropdown.addOption('', t.noShortcut);
+            for (const id of shortcutChoices.keys()) dropdown.addOption(id, '');
+            selects.set(tool.id, select);
+            refresh(tool.id);
+            dropdown.onChange((value) => {
+              preferences.setShortcut(tool.id, value);
+              refresh();
+            });
+          });
+          return () => { selects.delete(tool.id); };
+        },
+      });
     }
     rows.push(
       row(t.shortcutSelect, [t.keyEscape]),

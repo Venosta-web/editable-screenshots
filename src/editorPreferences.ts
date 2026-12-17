@@ -1,6 +1,6 @@
 // Workspace choices stay in Obsidian's vault-specific local storage on this device (ADR 0026).
 // An editor tab can share them with the modal without sharing a Screenshot or its Undo history.
-import { tools, type ToolId } from './keys';
+import { shortcutId, tools, toolsWithShortcuts, type Tool, type ToolId, type ToolShortcuts } from './keys';
 
 const storageKey = 'editable-screenshots-editor';
 const defaultPins: ToolId[] = ['select', 'step', 'arrow', 'highlight', 'redact', 'crop'];
@@ -16,6 +16,7 @@ interface Layout {
   recent: ToolId[];
   panelOpen: boolean;
   labels: boolean;
+  shortcuts: ToolShortcuts;
 }
 
 function toolList(value: unknown, fallback: ToolId[]): ToolId[] {
@@ -37,11 +38,17 @@ export class EditorPreferences {
       console.warn('Editable Screenshots: could not read local editor preferences', error);
     }
     const saved = (data && typeof data === 'object' ? data : {}) as Partial<Layout>;
+    const shortcuts: ToolShortcuts = {};
+    for (const { id } of tools) {
+      const value = saved.shortcuts?.[id];
+      if (id !== 'select' && typeof value === 'string') shortcuts[id] = value;
+    }
     this.layout = {
       pinned: toolList(saved.pinned, defaultPins),
       recent: toolList(saved.recent, []).slice(0, recentLimit),
       panelOpen: saved.panelOpen === true,
       labels: saved.labels !== false,
+      shortcuts: toolsWithShortcuts(shortcuts) ? shortcuts : {},
     };
   }
 
@@ -49,6 +56,23 @@ export class EditorPreferences {
   get recent(): readonly ToolId[] { return this.layout.recent; }
   get panelOpen(): boolean { return this.layout.panelOpen; }
   get labels(): boolean { return this.layout.labels; }
+  get tools(): Tool[] { return toolsWithShortcuts(this.layout.shortcuts)!; }
+
+  setShortcut(id: ToolId, value: string): boolean {
+    const tool = tools.find((candidate) => candidate.id === id);
+    if (!tool || id === 'select') return false;
+    const shortcuts = { ...this.layout.shortcuts };
+    if (value === shortcutId(tool)) delete shortcuts[id];
+    else shortcuts[id] = value;
+    // Validate the full set, including the Text recognition tool while recognition is disabled.
+    if (!toolsWithShortcuts(shortcuts)) return false;
+    this.update({ shortcuts });
+    return true;
+  }
+
+  resetShortcuts(): void {
+    this.update({ shortcuts: {} });
+  }
 
   private update(change: Partial<Layout>): void {
     this.layout = { ...this.layout, ...change };

@@ -61,7 +61,13 @@ Choose **More → Customize toolbar** to see your three most recent tools, chang
 
 Use **Tab** to reach the toolbar, **More**, **Cancel** and **Save**. Choose a tool from the menu with the arrow keys and **Enter**. Select a mark to edit its style or delete it from the toolbar. With **Crop** active, **Remove crop** restores the full image.
 
-| Tool | Shortcut in the editor |
+In **Settings → Editable Screenshots → Shortcuts in the editor**, choose **Ctrl/Cmd** plus a letter or digit, optionally with **Shift**, or choose **No shortcut** to free a key. A combination already assigned to another tool shows that tool’s name. **Restore defaults** resets tool shortcuts on this device and keeps your toolbar layout. Save, Undo, Redo and clipboard shortcuts stay available.
+
+With the cursor on an embed, run **Edit screenshot**, **Replace screenshot** (stills only) or **Add a Frame to a screenshot** from the command palette. Assign hotkeys for these commands and **Review screenshots in this note** in **Settings → Hotkeys**.
+
+While typing in a field, you can paste, delete or undo text without editing the image. Move focus back to the canvas to use the editor shortcuts again.
+
+| Tool | Default shortcut in the editor |
 | --- | --- |
 | Highlight | Ctrl/Cmd+R |
 | Step marker | Ctrl/Cmd+I |

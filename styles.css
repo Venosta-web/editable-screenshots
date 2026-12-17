@@ -469,6 +469,11 @@
   gap: var(--size-4-1);
 }
 
+.editable-screenshots-shortcut {
+  width: 14em;
+  max-width: 100%;
+}
+
 /* The Edit button: fixed to the window over the top-right corner of the embedded screenshot under the pointer. */
 .editable-screenshots-edit-button {
   position: fixed;
