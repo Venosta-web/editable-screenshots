@@ -1,13 +1,17 @@
 // A selection holds references to the current Frame's items. It never becomes part of the editing format.
 import { markBounds, moveMark, shotUnit, stepRadius, type Annotations, type Item, type Point, type Rect } from './marks';
 import { itemView, type Margins } from './margins';
+import { keepInside } from './magnifier';
 
-// Moving a label alone leaves its target fixed. A group, duplicate or paste carries the line with it.
+// Moving an inset or label alone leaves its source fixed. A group, duplicate or paste carries both.
 function bounds(item: Item, unit: number, includeTarget = true): Rect {
   const box = markBounds(item, unit);
-  if (!includeTarget || item.type !== 'label' || !item.target) return box;
-  const x = Math.min(box.x, item.target.x), y = Math.min(box.y, item.target.y);
-  return { x, y, w: Math.max(box.x + box.w, item.target.x) - x, h: Math.max(box.y + box.h, item.target.y) - y };
+  if (!includeTarget) return box;
+  const target = item.type === 'magnifier' ? item.source
+    : item.type === 'label' && item.target ? { ...item.target, w: 0, h: 0 } : null;
+  if (!target) return box;
+  const x = Math.min(box.x, target.x), y = Math.min(box.y, target.y);
+  return { x, y, w: Math.max(box.x + box.w, target.x + target.w) - x, h: Math.max(box.y + box.h, target.y + target.h) - y };
 }
 
 // Keep the same translation for every member, including both ends of each arrow. An item that
@@ -66,17 +70,32 @@ export function clippedItems(items: readonly Item[], crop: Rect, margins?: Margi
   const unit = shotUnit(crop.w);
   for (const item of items) {
     const view = itemView(item, crop, margins);
-    const { x, y, w, h } = bounds(item, unit);
-    if (x < view.x || y < view.y || x + w > view.x + view.w || y + h > view.y + view.h) {
+    if (outside(bounds(item, unit), view) || (item.type === 'magnifier' && outside(item.source, crop))) {
       clipped.set(item.type, (clipped.get(item.type) ?? 0) + 1);
     }
   }
   return clipped;
 }
 
+function outside(box: Rect, view: Rect): boolean {
+  return box.x < view.x || box.y < view.y || box.x + box.w > view.x + view.w || box.y + box.h > view.y + view.h;
+}
+
 /** Fit is explicit. Translate the group intact when possible, otherwise shrink it uniformly.
  * Step radii depend on the destination width and stay fixed when their centres move. */
-export function fitSelection(items: readonly Item[], view: Rect, unit = shotUnit(view.w)): void {
+export function fitSelection(items: readonly Item[], view: Rect, unit = shotUnit(view.w), crop = view): void {
+  fitBounds(items, view, unit);
+  // An inset can use the margin. Its source must still land on the capture.
+  for (const item of items) {
+    if (item.type !== 'magnifier') continue;
+    const source = item.source;
+    source.w = Math.min(source.w, crop.w);
+    source.h = Math.min(source.h, crop.h);
+    Object.assign(source, keepInside(source, crop));
+  }
+}
+
+function fitBounds(items: readonly Item[], view: Rect, unit: number): void {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, radius = 0;
   for (const item of items) {
     const { x, y, w, h } = bounds(item, unit);
@@ -108,6 +127,13 @@ export function fitSelection(items: readonly Item[], view: Rect, unit = shotUnit
       item.y1 = Math.round(y(item.y1));
       item.x2 = Math.round(x(item.x2));
       item.y2 = Math.round(y(item.y2));
+    } else if (item.type === 'magnifier') {
+      item.x = Math.round(x(item.x));
+      item.y = Math.round(y(item.y));
+      item.source = {
+        x: Math.round(x(item.source.x)), y: Math.round(y(item.source.y)),
+        w: Math.max(1, Math.floor(item.source.w * scale)), h: Math.max(1, Math.floor(item.source.h * scale)),
+      };
     } else {
       if (item.type === 'label' && item.target) {
         item.target = { x: Math.round(x(item.target.x)), y: Math.round(y(item.target.y)) };

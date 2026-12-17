@@ -747,16 +747,36 @@
   color: var(--text-muted);
 }
 
+.modal.editable-screenshots-magnifier,
 .modal.editable-screenshots-margins {
   width: min(94vw, 490px);
 }
 
+.editable-screenshots-magnifier .modal-content,
 .editable-screenshots-margins .modal-content {
   display: flex;
   flex-direction: column;
   gap: var(--size-4-3);
   font-size: var(--font-ui-small);
   overflow: auto;
+}
+
+.editable-screenshots-zoom {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 3em;
+  align-items: center;
+  gap: var(--size-4-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.editable-screenshots-zoom input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.editable-screenshots-zoom span {
+  text-align: end;
 }
 
 .editable-screenshots-margin-preview {
@@ -817,6 +837,7 @@
   display: none;
 }
 
+.editable-screenshots-magnifier .editable-screenshots-actions,
 .editable-screenshots-margins .editable-screenshots-actions {
   flex-wrap: wrap;
   justify-content: flex-end;

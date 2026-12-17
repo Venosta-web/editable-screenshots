@@ -91,7 +91,8 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Pixelate | Ctrl/Cmd+B |
 | Redact | Ctrl/Cmd+Shift+B |
 | Text label | Choose **More → Text label** or assign a shortcut |
-| Edit the selected text label | F2 |
+| Magnifier | Choose **More → Magnifier** or assign a shortcut |
+| Edit the selected text label or magnifier | F2 |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
@@ -104,7 +105,7 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Copy the selection | Ctrl/Cmd+C |
 | Paste marks or add an image as a Frame | Ctrl/Cmd+V |
 | Move the selection | Arrow keys (hold Shift to move further) |
-| Resize the selected mark or move an arrow tip or connecting line endpoint | Alt/Option+arrow keys |
+| Resize a mark or move a line endpoint or magnifier source | Alt/Option+arrow keys |
 | Place a mark with the current tool | Space |
 | Delete the selection | Delete or Backspace |
 | Clear a group, return to Select, or close | Esc |
@@ -149,6 +150,16 @@ Choose **More → Text label** and click on the image or in a margin. Press **Sp
 For a callout, check **Connecting line**. Drag its round endpoint to the control you want to point out. Moving the label leaves the endpoint in place. Duplicating the label or moving it with a group carries the endpoint along.
 
 With **Select** active, double-click a label or select it and press **F2** to edit it again, even after reopening the screenshot. The saved image shows the label in any image viewer. **Redaction** covers label pixels in the image, but the editing files still contain the text. Remove sensitive text from the label itself.
+
+### Enlarge a detail
+
+Choose **More → Magnifier** and drag a rectangle around a small field or control. The editor places a 2× enlargement in a canvas margin if it fits, or beside the source. Drag the enlargement to reposition it. With the enlargement selected, drag the round handle to move the source or the square handles to resize it.
+
+Double-click the enlargement or press **F2** to preview a different zoom level, border colour or connecting line. Choose **Apply** to keep the changes. You can also press **Space** with the Magnifier tool active, move the enlargement with the arrow keys and move the source with **Alt/Option+arrow keys**.
+
+Redact or pixelate the **source** to cover the detail in both places. Cropping out part of the source leaves that part of the enlargement blank. Widening the crop brings it back. Use permanent redaction for sensitive information.
+
+To reuse the layout, include **Magnifier** and any needed **Canvas margins** in an annotation preset. Each screenshot supplies its own pixels.
 
 ### Reuse a layout
 

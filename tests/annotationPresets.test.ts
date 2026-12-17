@@ -11,6 +11,8 @@ const examples = {
   pixelate: { type: 'pixelate', x: 26, y: 36, w: 22, h: 17 },
   label: { type: 'label', x: 20, y: 25, w: 60, h: 36, text: 'Größe\nändern', style: 'warning',
     background: true, monospace: false, target: { x: 92, y: 52 } },
+  magnifier: { type: 'magnifier', x: 60, y: 15, source: { x: 10, y: 12, w: 18, h: 12 },
+    zoom: 2.5, colour: '#1e88e5', line: true },
 } satisfies { [K in MarkType]: Extract<Mark, { type: K }> };
 
 const image = { width: 140, height: 100, path: 'private.png', close() {} };
