@@ -4,6 +4,7 @@ import { defaultStepStyle, isColour, isStepSize, stepRadii, type StepStyle } fro
 import { isStartingNumber, numbering } from './stepNumbering';
 import { readLabel, type TextLabel } from './textLabel';
 import { magnifierBox, readMagnifier, type Magnifier } from './magnifier';
+import { defaultDimming, readSpotlight, type Spotlight } from './spotlight';
 import { itemView, usesMargin, validMargins, withMargins, type Margins } from './margins';
 import { arrowHeadAngle, arrowHeads, defaultLineStyle, type LineStyle } from './lineStyle';
 
@@ -19,7 +20,7 @@ export type LineMark = ArrowMark | HighlightMark;
 export interface RedactionMark extends Rect { type: 'redact'; fill: string }
 export type StyledMark = StepMark | LineMark | RedactionMark;
 export interface PixelateMark extends Rect { type: 'pixelate' }
-export type Mark = StyledMark | PixelateMark | TextLabel | Magnifier;
+export type Mark = StyledMark | PixelateMark | TextLabel | Magnifier | Spotlight;
 export type MarkType = Mark['type'];
 
 // A Text area limits Recognized text to what the Screenshot shows inside it (ADR 0012). It is not a Mark: the
@@ -29,7 +30,7 @@ export interface TextArea extends Rect { type: 'text' }
 export type Item = Mark | TextArea;
 
 // Stills and sequences share the Editing format (ADR 25).
-export const editingFormatVersion = 6;
+export const editingFormatVersion = 7;
 
 export interface Annotations {
   version: 1 | 2;
@@ -40,13 +41,14 @@ export interface Annotations {
 }
 
 // A Redaction covers everything underneath it, including other marks.
-export const markOrder: MarkType[] = ['pixelate', 'magnifier', 'highlight', 'arrow', 'step', 'label', 'redact'];
+export const markOrder: MarkType[] = ['pixelate', 'spotlight', 'magnifier', 'highlight', 'arrow', 'step', 'label', 'redact'];
 
 export const markFields: Record<MarkType, string[]> = {
   step: ['x', 'y'],
   arrow: ['x1', 'y1', 'x2', 'y2'],
   highlight: ['x', 'y', 'w', 'h'],
   pixelate: ['x', 'y', 'w', 'h'],
+  spotlight: ['x', 'y', 'w', 'h'],
   magnifier: ['x', 'y'],
   label: ['x', 'y', 'w', 'h'],
   redact: ['x', 'y', 'w', 'h'],
@@ -75,7 +77,8 @@ export function formatFor(state: Annotations): Annotations['version'] {
 }
 
 export function recordVersion(state: Annotations, startingNumber?: number): number {
-  if (state.marks.some((mark) => mark.type === 'magnifier')) return editingFormatVersion;
+  if (state.marks.some((mark) => mark.type === 'spotlight')) return editingFormatVersion;
+  if (state.marks.some((mark) => mark.type === 'magnifier')) return 6;
   if (state.marks.some((mark) => mark.type === 'label')) return 5;
   if (state.margins || state.marks.some(usesMargin)) return 4;
   return startingNumber ? 3 : formatFor(state);
@@ -118,6 +121,8 @@ function isMarkType(value: unknown): value is MarkType {
   return typeof value === 'string' && Object.hasOwn(markFields, value);
 }
 
+const markReaders = { label: readLabel, magnifier: readMagnifier, spotlight: readSpotlight };
+
 // Check the raw record before the tolerant reader discards anything. Missing versions are legacy records,
 // including individual Frames under the sequence's version. Missing fields on a known mark remain repairable.
 export function supportsAnnotations(record: unknown): boolean {
@@ -130,11 +135,17 @@ export function supportsAnnotations(record: unknown): boolean {
     if (version >= 4 && startingNumber !== undefined && !isStartingNumber(startingNumber)) return false;
   }
   if (marks === undefined) return true;
+  let intensity: number | undefined;
   return Array.isArray(marks) && marks.every((mark: unknown) => {
     if (!mark || typeof mark !== 'object') return false;
     const { type, margin } = mark as Record<string, unknown>;
-    if (type === 'label') return readLabel(mark as Record<string, unknown>) !== null;
-    if (type === 'magnifier') return readMagnifier(mark as Record<string, unknown>) !== null;
+    if (type === 'label' || type === 'magnifier' || type === 'spotlight') {
+      const item = markReaders[type](mark as Record<string, unknown>);
+      if (!item) return false;
+      if (item.type !== 'spotlight') return true;
+      intensity ??= item.intensity;
+      return intensity === item.intensity;
+    }
     return isMarkType(type) && (margin === undefined || (margin === true && (type === 'step' || type === 'arrow' || type === 'highlight')));
   });
 }
@@ -163,8 +174,8 @@ export function readAnnotations(text: string, image: Size, stepFallback = defaul
     if (!isMarkType(type)) continue;
     const fields = markFields[type];
     const values = mark as Record<string, unknown>;
-    if (type === 'label' || type === 'magnifier') {
-      const item = type === 'label' ? readLabel(values) : readMagnifier(values);
+    if (type === 'label' || type === 'magnifier' || type === 'spotlight') {
+      const item = markReaders[type](values);
       if (item) state.marks.push(item);
       continue;
     }
@@ -455,9 +466,10 @@ export function placedMark(type: SimplePlacement, view: Rect, stepStyle = defaul
   const cy = Math.round(view.y + view.h / 2);
   if (type === 'step') return { type, x: cx, y: cy, ...stepStyle };
   if (type === 'arrow') return { type, x1: Math.round(cx - view.w * 0.12), y1: Math.round(cy + view.h * 0.12), x2: cx, y2: cy, ...lineStyle };
-  const w = Math.round(view.w * 0.2);
-  const h = Math.round(view.h * 0.12);
+  const w = Math.max(1, Math.round(view.w * 0.2));
+  const h = Math.max(1, Math.round(view.h * 0.12));
   const rect = { x: cx - Math.round(w / 2), y: cy - Math.round(h / 2), w, h };
+  if (type === 'spotlight') return { type, ...rect, intensity: defaultDimming };
   if (type === 'redact') return { type, ...rect, fill: '#000000' };
   return type === 'highlight' ? { type, ...rect, ...lineStyle } : { type, ...rect };
 }

@@ -58,7 +58,7 @@ describe('Editor preferences on this device', () => {
     const laptop = profile();
     const prefs = new EditorPreferences(desktop);
     expect(prefs.tools.map(toolAriaKeys)).toEqual([
-      'Escape', 'Control+R', 'Control+I', 'Control+L', 'Control+B', 'Control+Shift+B', null, null, 'Control+T', 'Control+Shift+X',
+      'Escape', 'Control+R', 'Control+I', 'Control+L', 'Control+B', 'Control+Shift+B', null, null, null, 'Control+T', 'Control+Shift+X',
     ]);
     expect(prefs.setShortcut('arrow', 'Shift+KeyK')).toBe(true);
     expect(prefs.setShortcut('step', 'KeyL')).toBe(true);

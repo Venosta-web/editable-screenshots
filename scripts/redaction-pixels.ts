@@ -371,7 +371,82 @@ async function checkMagnifiers() {
   }
 }
 
+async function checkSpotlight() {
+  const storage = new MemoryStorage();
+  const store = new ScreenshotStore(storage, renderer, () => ({
+    originalsFolder: '_originals', pixelation: 'secure', stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+  }));
+  const raw = await pattern();
+  const shot = await store.frameFromBytes(raw, 'image/png');
+  const state = emptyAnnotations();
+  state.crop = { x: 8, y: 4, w: 48, h: 32 };
+  state.margins = { left: 8, right: 8, top: 4, bottom: 4, fill: '#f0f3ff' };
+  const left = { type: 'spotlight' as const, x: 4, y: 8, w: 24, h: 12, intensity: 50 };
+  const right = { ...left, x: 20, y: 12 };
+  state.marks.push(left, right,
+    { type: 'redact', x: 24, y: 16, w: 6, h: 4, fill: '#123456' },
+    { type: 'redact', x: 44, y: 26, w: 6, h: 4, fill: '#123456' });
+  const check = (ctx: CanvasRenderingContext2D) => {
+    const pixel = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data.join(',');
+    for (const x of [10, 22, 38]) {
+      assert(pixel(x, 14) === '34,238,136,255', 'Spotlight darkened a bright area or an overlap');
+    }
+    assert(pixel(50, 32) === '17,119,68,255', 'Spotlight did not dim the background exactly once');
+    assert(pixel(4, 14) === '240,243,255,255' && pixel(62, 18) === '240,243,255,255', 'Spotlight changed the margins');
+    assert(pixel(26, 18) === '18,52,86,255' && pixel(46, 28) === '18,52,86,255', 'Spotlight changed a Redaction');
+  };
+  const decode = async (data: ArrayBuffer) => {
+    const bitmap = await createImageBitmap(new Blob([data]));
+    const ctx = surface();
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    checked++;
+    return ctx;
+  };
+  const second = await store.frameFromBytes(raw, 'image/png');
+  try {
+    const preview = surface();
+    const view = canvasOf(state, shot.image);
+    const translucent = surface();
+    translucent.fillStyle = 'rgba(255,255,255,0.5)';
+    translucent.fillRect(48, 30, 4, 4);
+    const bitmap = await createImageBitmap(translucent.canvas);
+    drawShot(preview, bitmap, { ...state, marks: [left] }, { font: 'sans-serif' }, { view });
+    bitmap.close();
+    const dimmed = preview.getImageData(50, 32, 1, 1).data;
+    assert(dimmed[3] === 128 && dimmed[0]! < 130, 'Spotlight changed the opacity of a translucent pixel');
+    assert(preview.getImageData(52, 32, 1, 1).data[3] === 0, 'Spotlight filled a transparent pixel');
+
+    drawShot(preview, shot.image, { ...state, marks: state.marks.filter((m) => m !== right) },
+      { font: 'sans-serif' }, { view, draft: right });
+    check(preview);
+    const first = { shot, state };
+    await store.saveDraft('spotlight.png', { frames: [first], interval: 1000 }, () => {});
+    check(await decode(await storage.readScreenshot('spotlight.png')));
+    const reopened = new EditSession(await store.load('spotlight.png'), (frame) => store.copyOf(frame));
+    try {
+      const { state: saved, shot: loaded } = reopened.frame;
+      drawShot(preview, loaded.image, saved, { font: 'sans-serif' }, { view });
+      check(preview);
+      saved.crop = { x: 44, y: 4, w: 12, h: 32 };
+      drawShot(preview, loaded.image, saved, { font: 'sans-serif' }, { view: canvasOf(saved, loaded.image) });
+      assert(preview.getImageData(14, 14, 1, 1).data.join(',') === '34,238,136,255', 'Hidden areas dimmed the Crop');
+    } finally {
+      reopened.dispose();
+    }
+    await store.saveDraft('spotlight-sequence.webp', { frames: [first, { shot: second, state: emptyAnnotations() }], interval: 1000 }, () => {});
+    const frames = demuxFrames(storage.bytes('spotlight-sequence.webp'));
+    check(await decode(frames[0]!.image.buffer));
+    const plain = await decode(frames[1]!.image.buffer);
+    assert(plain.getImageData(50, 32, 1, 1).data.join(',') === '34,238,136,255', 'Dimming leaked onto another Frame');
+  } finally {
+    shot.image.close();
+    second.image.close();
+  }
+}
+
 async function run() {
+  await checkSpotlight();
   await checkMagnifiers();
   await checkLabels();
   await checkMargins();

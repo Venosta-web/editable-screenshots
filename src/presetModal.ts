@@ -30,6 +30,7 @@ export class PresetModal extends Modal {
     contentEl.createDiv({ cls: 'editable-screenshots-preset-hint', text: source ? t.presetScope : t.presetPlacement });
     const options = contentEl.createDiv({ cls: 'editable-screenshots-preset-options' });
     const hint = contentEl.createDiv({ cls: 'editable-screenshots-preset-hint', text: t.presetTextDisabled });
+    const spotlight = contentEl.createDiv({ cls: 'editable-screenshots-preset-hint', text: t.spotlightWarning });
     const status = contentEl.createDiv({ attr: { role: 'status' } });
     const actions = contentEl.createDiv({ cls: 'editable-screenshots-preset-actions' });
     const remove = picker ? actions.createEl('button', { text: t.deletePreset }) : null;
@@ -44,6 +45,7 @@ export class PresetModal extends Modal {
       const key = name?.value.trim().toLowerCase();
       const duplicate = presets.some((preset) => preset.name.toLowerCase() === key);
       hint.toggle(!deleting && !!checks.get('text')?.disabled);
+      spotlight.toggle(!deleting && !!checks.get('spotlight')?.checked);
       status.setText(deleting ? t.confirmDeletePreset : duplicate ? t.presetExists : '');
       submit.disabled = !deleting && (!selected().length || key === '' || duplicate);
     };

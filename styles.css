@@ -523,6 +523,44 @@
 .editable-screenshots-stage[data-hover="ns"] canvas { cursor: ns-resize; }
 .editable-screenshots-stage[data-hover="ew"] canvas { cursor: ew-resize; }
 
+.editable-screenshots-spotlight {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-1) var(--size-4-4);
+  padding: var(--size-4-2) var(--size-4-3);
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-m);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-spotlight label {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) 3em;
+  gap: var(--size-4-2);
+  align-items: center;
+  flex: 0 1 22em;
+  min-width: 0;
+  color: var(--text-normal);
+  font-variant-numeric: tabular-nums;
+}
+
+.editable-screenshots-spotlight label span:first-child {
+  display: flex;
+  color: var(--text-accent);
+}
+
+.editable-screenshots-spotlight input {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+
+.editable-screenshots-spotlight > span {
+  flex: 1 1 22em;
+}
+
 .editable-screenshots-footer {
   display: flex;
   flex-wrap: wrap;
