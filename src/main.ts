@@ -162,7 +162,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
     for (const [id, name, initialAction] of [
       ['edit-screenshot', t.editScreenshot, undefined],
-      ['write-screenshot-caption', t.writeCaption, 'instructions'],
+      ['write-screenshot-caption', t.writeCaption, 'caption'],
+      ['write-screenshot-instructions', t.writeInstructions, 'instructions'],
       ['replace-screenshot', t.replaceScreenshot, 'replace'],
       ['add-frame-to-screenshot', t.addFrameToScreenshot, 'frame'],
     ] as const) {
@@ -401,6 +402,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction' | 'suggestStep' | 'caption'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
+      instructionFormat: this.settings.instructionFormat,
       preferences: this.preferences,
       markClipboard: this.markClipboard,
       presets: {

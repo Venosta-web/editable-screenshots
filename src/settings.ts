@@ -8,6 +8,7 @@ import type { EditorPreferences } from './editorPreferences';
 import type { ClearOriginals, ScreenshotStore } from './store/store';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { strings, type Strings } from './i18n';
+import { defaultInstructionFormat, isInstructionFormat, type InstructionFormat } from './instructions';
 import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
 import type { IndexingRun, IndexingState } from './ocr/indexingRun';
 import { tidyFolders, wholeVault } from './ocr/scope';
@@ -21,6 +22,7 @@ export type Pixelation = 'secure' | 'reversible';
 
 export interface Settings {
   annotationPresets: AnnotationPreset[];
+  instructionFormat: InstructionFormat;
   /** Name of the folder beside each edited image that keeps its Original and marks. */
   originalsFolder: string;
   editButton: boolean;
@@ -51,6 +53,7 @@ export interface Settings {
 
 export const defaultSettings: Settings = {
   annotationPresets: [],
+  instructionFormat: defaultInstructionFormat,
   // Visible by default: Obsidian Sync skips folders that start with a dot.
   originalsFolder: '_originals',
   editButton: true,
@@ -103,6 +106,7 @@ export function readSettings(data: unknown): Settings {
   const markColour = text('markColour');
   return {
     annotationPresets: readPresets(stored.annotationPresets),
+    instructionFormat: isInstructionFormat(stored.instructionFormat) ? stored.instructionFormat : defaultInstructionFormat,
     originalsFolder: typeof folder === 'string' && validFolderName(folder) ? folder : defaultSettings.originalsFolder,
     editButton: flag('editButton'),
     openOnPaste: flag('openOnPaste'),
@@ -265,7 +269,13 @@ export class SettingsTab extends PluginSettingTab {
       {
         type: 'group',
         heading: t.settingsNotes,
-        items: [{ name: t.settingEditButton, desc: t.settingEditButtonDesc, control: { type: 'toggle', key: 'editButton' } }],
+        items: [
+          { name: t.settingEditButton, desc: t.settingEditButtonDesc, control: { type: 'toggle', key: 'editButton' } },
+          {
+            name: t.defaultInstructionFormat, desc: t.defaultInstructionFormatDesc,
+            control: { type: 'dropdown', key: 'instructionFormat', options: t.instructionFormats },
+          },
+        ],
       },
       { type: 'group', heading: t.settingsImageText, items: this.imageTextSettings(t) },
       {
@@ -306,6 +316,7 @@ export class SettingsTab extends PluginSettingTab {
   }
 
   override getControlValue(key: string): unknown {
+    if (key === 'instructionFormat') return this.plugin.settings.instructionFormat;
     if (isSizeKey(key)) return this.plugin.settings[key];
     if (key === 'imageTextLanguage') return this.plugin.settings.imageTextLanguage;
     if (key === 'indexHere') return this.plugin.indexing.here();
@@ -313,6 +324,12 @@ export class SettingsTab extends PluginSettingTab {
   }
 
   override async setControlValue(key: string, value: unknown): Promise<void> {
+    if (key === 'instructionFormat') {
+      if (!isInstructionFormat(value)) return;
+      this.plugin.settings.instructionFormat = value;
+      await this.plugin.saveSettings();
+      return;
+    }
     if (isSizeKey(key)) {
       if (!isStepSize(value)) return;
       this.plugin.settings[key] = value;

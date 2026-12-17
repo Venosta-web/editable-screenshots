@@ -93,8 +93,8 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Text label | Choose **More → Text label** or assign a shortcut |
 | Magnifier | Choose **More → Magnifier** or assign a shortcut |
 | Spotlight | Choose **More → Spotlight** or assign a shortcut |
-| Open Instructions to write a caption | Ctrl/Cmd+Shift+I or **More → Instructions** |
-| Edit the selected text label, magnifier or Spotlight dimming level | F2 |
+| Write a caption or step instructions | Ctrl/Cmd+Shift+I or **More → Instructions** |
+| Describe the selected step or edit a text label, magnifier or Spotlight dimming level | F2 |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
@@ -145,13 +145,19 @@ Place a step marker in the extra space or draw an arrow from the margin to a con
 
 Margins belong to the current Frame. Resizing them keeps marks aligned with the capture. **Crop** shows the Original so you can adjust the visible area separately. **Clear margins** followed by **Apply** removes the extra space. Marks that no longer fit stay editable when you add the space back.
 
-### Write a screenshot caption
+### Write captions and step instructions
 
-Open a screenshot from a note or paste a new draft. Choose **More → Instructions** and type the caption. You can also put the cursor on an embed and run **Write screenshot caption** from the command palette. If you assigned **Ctrl/Cmd+Shift+I** to a tool, it keeps that shortcut.
+Open a screenshot from a note or paste a new draft, then choose **More → Instructions**. You can also put the cursor on an embed and run **Write screenshot instructions** or **Write screenshot caption** from the command palette. If you assigned **Ctrl/Cmd+Shift+I** to a tool, it keeps that shortcut.
 
-Check the Markdown preview, then choose **Save and insert caption**. The caption goes below this occurrence of the image and any generated **Image text** section. It follows the surrounding list or quotation. In an open editor, the cursor lands on the next line. For an image in a table or several images on one line, give the image its own line first.
+Choose **Numbered instructions**, **Checklist**, **Configuration table** or **Caption only**. A caption is optional with any of the first three formats. Set the vault default under **Settings → Editable Screenshots → In notes → Default instruction format**. Changing the format in the panel applies only to this insertion.
 
-**Save** alone skips the caption. You can close the panel with **Esc** and return to the draft while the screenshot editor stays open. After insertion the text belongs to the note. Edit it directly there. Later screenshot edits, redactions and text recognition leave it alone.
+With the panel open, place a step marker and type its description. For an existing marker, right-click it and choose **Describe step**, or select it and press **F2**. For a table, enter the setting and its expected value. Descriptions follow their markers when you reorder steps or undo a change.
+
+The Markdown preview includes visible steps with text across all Frames. The numbers match the image. If the crop hides step 5, you’ll see `- **4.** Select the adapter` and `- **6.** Apply the changes`.
+
+Choose **Save and insert instructions** or **Save and insert caption**. The text goes below this occurrence of the image and any generated **Image text** section. It follows the surrounding list or quotation. In an open editor, the cursor lands on the next line. For an image in a table or several images on one line, give the image its own line first.
+
+**Save** alone skips the text. Closing the panel with **Esc** keeps your draft until you close the screenshot editor. After insertion, edit the text directly in the note. Renumbering steps, redactions and text recognition leave it alone.
 
 ### Add a text label or callout
 
@@ -281,7 +287,7 @@ When Tesseract reads, the first time it reads a language on a device, it downloa
 
 When a screenshot or its Text recognition areas change, the plugin clears outdated generated text in notes known to embed that image, including archived notes outside the Indexed folders. It leaves a pending marker until recognition succeeds. If a note can't be cleaned up, the plugin shows a notice. Check that note for old text. Cleanup also works when recognition is off. Only notes in scope get new recognition results.
 
-The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. Indexing and removal change only generated sections. The editor can also insert captions and update embeds when you request it. Obsidian's automated review reports this listing as "Vault Enumeration".
+The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. Indexing and removal change only generated sections. The editor can also insert captions or instructions and update embeds when you request it. Obsidian's automated review reports this listing as "Vault Enumeration".
 
 ## Settings
 

@@ -2,8 +2,7 @@ import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { AnnotationLayout } from './annotationPresets';
 import type { EditorPreferences } from './editorPreferences';
 import type { Strings } from './i18n';
-import { InstructionsPanel, type CaptionDestination } from './instructionsPanel';
-import type { Caption } from './caption';
+import { InstructionsPanel, type InstructionActions } from './instructionsPanel';
 import { StepList, type StepActions } from './stepList';
 import {
   ariaShortcut, saveCode, shortcutLabel, toolAriaKeys, toolKeys, undoCode, type Tool, type ToolId,
@@ -17,8 +16,7 @@ interface ToolbarActions {
   margins: () => void;
   stepNumbering: () => void;
   showSteps: () => void;
-  caption?: CaptionDestination;
-  insertCaption: (caption: Caption) => void;
+  instructions: InstructionActions;
   steps: StepActions;
   canPasteMarks: () => boolean;
   pasteMarks: () => void;
@@ -112,7 +110,7 @@ export class EditorToolbar {
     const workspace = parent.createDiv({ cls: 'editable-screenshots-workspace' });
     this.stage = workspace.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
     this.steps = new StepList(workspace, t, actions.steps, () => this.closePanel());
-    this.instructions = new InstructionsPanel(workspace, t, actions.caption, actions.insertCaption, () => this.closePanel());
+    this.instructions = new InstructionsPanel(workspace, t, actions.instructions, () => this.closePanel());
     this.panel = workspace.createDiv({
       cls: 'editable-screenshots-tool-panel', attr: { role: 'region', 'aria-label': t.toolPanel, tabindex: '-1' },
     });
