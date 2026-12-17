@@ -13,6 +13,7 @@ import {
   type FrameRecord, type SequenceRecord,
 } from '../sequence';
 import { demuxFrames, isAnimatedImage, muxAnimated } from '../webp';
+import { isStartingNumber, numbering, stepCount } from '../stepNumbering';
 import {
   framesPaths, isInOriginalsFolder, isSequenceRecord, originalForMarks, originalPaths, originalPathsForFrames, screenshotForFrames, screenshotForOriginal,
   sequencePathFor, sequenceRecordIn, sequenceRecordName, type FramesPaths, type OriginalPaths,
@@ -69,6 +70,8 @@ export interface ScreenshotToRead {
 /** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
 export interface ScreenshotFrames<F = Shot> {
   frames: F[];
+  /** Omitted for the default start at 1. This belongs to the Screenshot, not an individual Frame. */
+  startingNumber?: number;
   /** How long each Frame shows, in milliseconds. */
   interval: number;
 }
@@ -225,7 +228,7 @@ export class ScreenshotStore {
     const loaded = await this.load(path);
     const images = new Set(loaded.frames.map((shot) => shot.image));
     try {
-      await this.save(path, { frames: loaded.frames.map((shot) => ({ shot, state: shot.state })), interval: loaded.interval });
+      await this.save(path, { ...loaded, frames: loaded.frames.map((shot) => ({ shot, state: shot.state })) });
     } finally {
       for (const shot of loaded.frames) images.add(shot.image);
       for (const image of images) image.close();
@@ -256,7 +259,35 @@ export class ScreenshotStore {
       if (record?.burned) burnedAreas = pixelationKey(state);
     }
     const stored = storedFrame({ id: null, written, bytes, type });
-    return { frames: [{ image, state, burnedAreas, source: null, stored }], interval: defaultInterval, still };
+    return { frames: [{ image, state, burnedAreas, source: null, stored }], interval: defaultInterval, still, ...numbering(record?.startingNumber) };
+  }
+
+  /** Read just the saved numbering for a suggestion. Never open, pair or repair the previous Screenshot. */
+  async nextStepNumber(path: string): Promise<number | null> {
+    const paths = this.originalPaths(path);
+    const sequence = framesPaths(paths);
+    let first: number;
+    let count: number;
+    let fingerprint: string | null;
+    if (sequence && await this.storage.exists(sequence.record)) {
+      const text = await this.storage.read(sequence.record);
+      if (!supportsEditingFormat(text)) return null;
+      const record = readSequence(text);
+      if (!record) return null;
+      first = record.startingNumber ?? 1;
+      count = record.frames.reduce((total, { state }) => total + stepCount(state), 0);
+      fingerprint = record.fingerprint;
+    } else {
+      if (!(await this.storage.exists(paths.image)) || !(await this.storage.exists(paths.marks))) return 1;
+      const text = await this.storage.read(paths.marks);
+      if (!supportsEditingFormat(text)) return null;
+      const record = readRecord(text);
+      first = record.startingNumber ?? 1;
+      count = stepCount(readAnnotations(text, { width: Infinity, height: Infinity }));
+      fingerprint = record.fingerprint;
+    }
+    if (fingerprint && await fingerprintOf(await this.storage.readScreenshot(path)) !== fingerprint) return null;
+    return isStartingNumber(first + count) ? first + count : null;
   }
 
   /** Check again after rendering, before the first write or redirecting a local embed. */
@@ -294,7 +325,7 @@ export class ScreenshotStore {
       for (const frame of frames) frame.image.close();
       throw error;
     }
-    return frames.length ? { frames, interval: saved.record.interval } : null;
+    return frames.length ? { frames, interval: saved.record.interval, ...numbering(saved.record.startingNumber) } : null;
   }
 
   // Replace the source of each affected Frame before cropping, sampling blocks, changing formats or writing
@@ -334,19 +365,19 @@ export class ScreenshotStore {
     const type = imageType(path);
     const bytes = data.type === type ? data.bytes : await this.renderer.reencode(shot.image, type);
     const source = data.id === null && data.type === type ? data : { id: null, written: false, bytes, type };
-    const saved = await this.savePlain(path, shot, source, state, edited.replacement);
+    const saved = await this.savePlain(path, shot, source, state, edited.startingNumber, edited.replacement);
     const frames = framesPaths(this.originalPaths(path));
     if (frames && await this.storage.exists(frames.record)) await this.storage.trash(frames.folder);
     return { path, frames: [saved] };
   }
 
-  private async savePlain(path: string, shot: Shot, data: Stored, state: Annotations, replacement?: StillTarget): Promise<Shot> {
-    if (state.crop || state.marks.length || state.textAreas.length) {
+  private async savePlain(path: string, shot: Shot, data: Stored, state: Annotations, startingNumber = 1, replacement?: StillTarget): Promise<Shot> {
+    if (state.crop || state.marks.length || state.textAreas.length || startingNumber !== 1) {
       // Panel.jpg and Panel.webp share Panel.json. A still with no Original does not own that record.
       if (replacement?.original === null && replacement.marks !== null) {
         throw new StoreError('marks-conflict', 'Another Original may own this marks file');
       }
-      return this.writeScreenshot(path, shot, data, state, replacement);
+      return this.writeScreenshot(path, shot, data, state, startingNumber, replacement);
     }
     // Nothing left to keep apart: the Original becomes the embedded image again.
     await this.requireEditable(path);
@@ -356,9 +387,9 @@ export class ScreenshotStore {
     return { ...shot, state, burnedAreas: null, stored: storedFrame({ ...data, id: null, written: false }) };
   }
 
-  private async renderStill(shot: Shot, data: Stored, state: Annotations) {
+  private async renderStill(shot: Shot, data: Stored, state: Annotations, startingNumber = 1) {
     const type = data.type;
-    const rendered = await this.renderer.renderShot(shot.image, state, type);
+    const rendered = await this.renderer.renderShot(shot.image, state, type, startingNumber);
     let original = data.written ? null : data.bytes;
     let burned = !pixelations(state).length || shot.burnedAreas === pixelationKey(state);
     if (this.settings().pixelation === 'secure' && !burned) {
@@ -368,9 +399,9 @@ export class ScreenshotStore {
     return { rendered, original, burned };
   }
 
-  private async writeScreenshot(path: string, shot: Shot, data: Stored, state: Annotations, replacement?: StillTarget): Promise<Shot> {
+  private async writeScreenshot(path: string, shot: Shot, data: Stored, state: Annotations, startingNumber: number, replacement?: StillTarget): Promise<Shot> {
     const paths = this.originalPaths(path);
-    const { rendered, original, burned } = await this.renderStill(shot, data, state);
+    const { rendered, original, burned } = await this.renderStill(shot, data, state, startingNumber);
     // A newer edit may have arrived through sync while the editor was open or while rendering.
     await this.requireEditable(path);
     if (replacement) await this.checkReplacement(path, replacement);
@@ -379,7 +410,7 @@ export class ScreenshotStore {
     await this.storage.modifyScreenshot(path, rendered);
     const fingerprint = await fingerprintOf(rendered);
     await this.requireEditable(path);
-    await this.storage.write(paths.marks, serializeAnnotations(state, { fingerprint, burned }));
+    await this.storage.write(paths.marks, serializeAnnotations(state, { fingerprint, burned, startingNumber }));
     this.index?.entries.set(fingerprint, paths.marks);
     const stored = storedFrame({ id: null, written: true, bytes: original ?? data.bytes, type: data.type });
     return { ...shot, state, burnedAreas: burned ? pixelationKey(state) : null, stored };
@@ -391,7 +422,7 @@ export class ScreenshotStore {
       const crop = cropOf(state, shot.image);
       return { width: crop.w, height: crop.h };
     }));
-    const firstSteps = firstStepNumbers(edited.frames.map(({ state }) => state));
+    const firstSteps = firstStepNumbers(edited.frames.map(({ state }) => state), edited.startingNumber);
     const taken = new Set(edited.frames.flatMap(({ shot }) => dataOf(shot.stored).id ?? []));
     const records: FrameRecord[] = [];
     const originals: (ArrayBuffer | null)[] = [];
@@ -444,7 +475,7 @@ export class ScreenshotStore {
     await this.storage.modifyScreenshot(target, rendered.buffer);
     const fingerprint = await fingerprintOf(rendered.buffer);
     await this.requireEditable(target);
-    await this.storage.write(frames.record, serializeSequence({ interval: edited.interval, fingerprint, frames: records }));
+    await this.storage.write(frames.record, serializeSequence({ interval: edited.interval, startingNumber: edited.startingNumber, fingerprint, frames: records }));
     this.index?.entries.set(fingerprint, frames.record);
     // Frames removed in the editor, and the Screenshot's own Original now that it is a Frame. An Original a plugin
     // version without Screenshot sequences wrote beside a restored one goes too.
@@ -479,7 +510,7 @@ export class ScreenshotStore {
         files.set(`${frames.folder}/${record.original}`, result.originals[i] ?? dataOf(edited.frames[i]!.shot.stored).bytes);
       }
       files.set(frames.record, serializeSequence({
-        interval: edited.interval, fingerprint: await fingerprintOf(rendered), frames: result.records,
+        interval: edited.interval, startingNumber: edited.startingNumber, fingerprint: await fingerprintOf(rendered), frames: result.records,
       }));
     } else {
       const { shot, state } = first;
@@ -487,11 +518,13 @@ export class ScreenshotStore {
       // The author may have deleted the first Frame in favour of one of a different type.
       const type = imageType(path);
       const bytes = data.type === type ? data.bytes : await this.renderer.reencode(shot.image, type);
-      if (state.crop || state.marks.length || state.textAreas.length) {
-        const result = await this.renderStill(shot, { id: null, written: false, bytes, type }, state);
+      if (state.crop || state.marks.length || state.textAreas.length || (edited.startingNumber ?? 1) !== 1) {
+        const result = await this.renderStill(shot, { id: null, written: false, bytes, type }, state, edited.startingNumber);
         rendered = result.rendered;
         files.set(paths.image, result.original ?? bytes);
-        files.set(paths.marks, serializeAnnotations(state, { fingerprint: await fingerprintOf(rendered), burned: result.burned }));
+        files.set(paths.marks, serializeAnnotations(state, {
+          fingerprint: await fingerprintOf(rendered), burned: result.burned, startingNumber: edited.startingNumber,
+        }));
       } else {
         rendered = bytes;
       }
@@ -789,7 +822,7 @@ export class ScreenshotStore {
       await this.burnInRecord(marks, text);
       await this.storage.writeBinary(original, bytes);
       await this.burnInRecord(marks, text);
-      await this.storage.write(marks, serializeAnnotations(state, { fingerprint: readRecord(text).fingerprint, burned: true }));
+      await this.storage.write(marks, serializeAnnotations(state, { ...readRecord(text), burned: true }));
       return true;
     } finally {
       image.close();

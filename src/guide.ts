@@ -1,7 +1,38 @@
-import type { Embeds, EmbedTarget } from './embeds';
+import { stillSelected, type Embeds, type EmbedTarget } from './embeds';
 import { headingLines } from './files';
 import { noteSource } from './imageText';
 import type { NoteEmbed } from './notes';
+import type { ScreenshotStore } from './store/store';
+
+export interface StepSuggestion {
+  previous: string | null;
+  number: number;
+}
+
+/** Resolve the current occurrence again when asked. A draft has only its insertion point. */
+export async function stepSuggestion(links: Embeds, store: Pick<ScreenshotStore, 'nextStepNumber'>, text: string,
+  at: { target: EmbedTarget; path: string } | { note: string; line: number; ch: number }): Promise<StepSuggestion | null> {
+  const { embeds, prose } = noteSource(text.split(/\r?\n/));
+  const note = 'target' in at ? at.target.note : at.note;
+  const position = 'target' in at ? stillSelected(at.target, embeds) : at;
+  if (!position || ('path' in at && 'link' in position && links.screenshotFor(position.link, note) !== at.path)) return null;
+  // Compare heading positions, since consecutive sections can have identical titles.
+  let start = 0;
+  for (const line of headingLines(prose).keys()) {
+    if (line > position.line) break;
+    start = line;
+  }
+  for (let i = embeds.length - 1; i >= 0; i--) {
+    const embed = embeds[i]!;
+    if (embed.line < start) break;
+    if (embed.line > position.line || (embed.line === position.line && embed.ch >= position.ch)) continue;
+    const previous = links.screenshotFor(embed.link, note);
+    if (!previous) continue;
+    const number = await store.nextStepNumber(previous);
+    return number === null ? null : { previous, number };
+  }
+  return { previous: null, number: 1 };
+}
 
 /** One occurrence, including the source position needed to edit just this embed. No decoded images. */
 export interface GuideItem {

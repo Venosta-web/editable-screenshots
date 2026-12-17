@@ -3,7 +3,8 @@ import { App, Menu, Modal, Notice, Setting, setIcon, setTooltip, type TFile } fr
 import { AlignmentModal } from './alignmentModal';
 import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
-import type { GuideEdit, GuideMove } from './guide';
+import type { GuideEdit, GuideMove, StepSuggestion } from './guide';
+import { StepNumberModal } from './stepNumberModal';
 import { GuideControls } from './guideReview';
 import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
@@ -57,6 +58,7 @@ export interface EditorHost {
   readonly draft: boolean;
   readonly guide?: GuideEdit;
   readonly initialAction?: 'replace' | 'frame';
+  suggestStep?: () => Promise<StepSuggestion | null>;
   readonly preferences: EditorPreferences;
   readonly markClipboard: MarkClipboard;
   load(): Promise<LoadedScreenshot>;
@@ -204,6 +206,7 @@ export class EditorView {
   private addingNoteFrames = false;
   private framePicker: FramePicker | null = null;
   private replacementPicker?: ReplacementPicker;
+  private stepNumberModal?: StepNumberModal;
   private alignment?: AlignmentModal;
   private scopePrompt: ScopeModal | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
@@ -260,6 +263,7 @@ export class EditorView {
         return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
       },
       selectAll: () => this.selectAll(),
+      stepNumbering: () => this.openStepNumbering(),
       canPasteMarks: () => this.host.markClipboard.available,
       pasteMarks: () => this.pasteMarks(),
       duplicate: () => this.duplicateSelected(),
@@ -419,6 +423,22 @@ export class EditorView {
   // The number of the current Frame's first Step marker: numbering continues across Frames.
   private firstStep(): number {
     return this.session?.firstStep() ?? 1;
+  }
+
+  private openStepNumbering(): void {
+    const session = this.session;
+    if (!session || this.stepNumberModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    this.settle();
+    this.stepNumberModal = new StepNumberModal(this.app, this.t, session.startingNumber, this.host.suggestStep, (value) => {
+      this.stepNumberModal = undefined;
+      if (!this.opened) return;
+      if (value !== undefined && value !== session.startingNumber) {
+        session.setStartingNumber(value);
+        this.changed();
+      }
+      this.stage.focus();
+    });
+    this.stepNumberModal.open();
   }
 
   private chooseTool(id: ToolId): void {
@@ -941,6 +961,8 @@ export class EditorView {
   }
 
   private addStepStyleItems(menu: Menu, current: StepStyle, label: string, apply: (change: Partial<StepStyle>) => void): void {
+    menu.addItem((item) => item.setTitle(this.t.stepNumbering).setIcon('list-ordered').onClick(() => this.openStepNumbering()));
+    menu.addSeparator();
     this.addSizeItems(menu, current.size, (size) => apply({ size }));
     this.addColourItems(menu, current, paletteEntry(current), apply, () => {
       const { t } = this;
@@ -1371,7 +1393,7 @@ export class EditorView {
       let bounds: Rect | null = fullCrop(shot.image);
       if (state.crop || state.marks.length || state.textAreas.length) {
         bounds = await new Promise<Rect | null>((resolve) => {
-          this.alignment = new AlignmentModal(this.app, this.t, session.frame, shot.image, this.host.style(), resolve);
+          this.alignment = new AlignmentModal(this.app, this.t, session.frame, shot.image, this.host.style(), resolve, session.startingNumber);
           this.alignment.open();
         });
       }
@@ -1564,6 +1586,7 @@ export class EditorView {
     this.surface.rootEl.removeEventListener('keydown', this.onKey);
     this.framePicker?.close();
     this.replacementPicker?.close();
+    this.stepNumberModal?.close();
     this.alignment?.close();
     this.unsavedPrompt?.close();
     this.scopePrompt?.close();

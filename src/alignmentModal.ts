@@ -12,7 +12,7 @@ export class AlignmentModal extends Modal {
 
   constructor(app: App, private readonly t: Strings, private readonly previous: EditedFrame,
     private readonly capture: ImageBitmap, private readonly style: MarkStyle,
-    private readonly done: (bounds: Rect | null) => void) {
+    private readonly done: (bounds: Rect | null) => void, private readonly firstStep = 1) {
     super(app);
   }
 
@@ -67,7 +67,7 @@ export class AlignmentModal extends Modal {
       const message = items.length ? t.outsideCapture(items.join(', '), missing) : '';
       if (warning.textContent !== message) warning.setText(message);
       drawShot(ctx, capture, state, style, {
-        view, showHidden: true, textAreas: true, overlay: { image: from, bounds, opacity: opacity.valueAsNumber / 100 },
+        view, firstStep: this.firstStep, showHidden: true, textAreas: true, overlay: { image: from, bounds, opacity: opacity.valueAsNumber / 100 },
       });
       if (state.crop) drawCropFrame(ctx, view, state.crop, shotUnit(capture.width), false);
     };

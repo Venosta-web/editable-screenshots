@@ -76,7 +76,7 @@ export async function saveLocalEdit(
     return path && store.isScreenshot(path) ? path : null;
   };
   try {
-    await store.saveDraft(copy, { frames, interval: edited.interval }, async () => {
+    await store.saveDraft(copy, { frames, interval: edited.interval, startingNumber: edited.startingNumber }, async () => {
       if (edited.replacement) await store.checkReplacement(source, edited.replacement);
       const changed = await notes.process(target.note, (text) => redirect(text, target, scope, source, copy, resolve));
       if (!changed) throw new EmbedChanged();

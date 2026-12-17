@@ -9,7 +9,7 @@ import { EditorPreferences } from './editorPreferences';
 import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
-import { guideItems } from './guide';
+import { guideItems, stepSuggestion } from './guide';
 import { GuideReview } from './guideReview';
 import { MarkClipboard } from './markClipboard';
 import { ObsidianNotes } from './obsidianNotes';
@@ -340,6 +340,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           guide,
           initialAction,
           load: () => this.store.load(file.path),
+          suggestStep: target ? async () => {
+            const text = this.notes.liveText(target.note) ?? await this.notes.read(target.note);
+            return stepSuggestion(this.embeds, this.store, text, { target, path: file.path });
+          } : undefined,
           save: (edited, unchanged, scope) => this.saveScreenshot(file, edited, unchanged, scope, target),
           noteImages: () => this.noteFrameImages(file, target?.note),
           replacementImages: () => this.app.vault.getFiles().filter((candidate) => candidate !== file && this.isScreenshot(candidate)),
@@ -385,7 +389,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private openEditor(source: Pick<EditorHost,
-    'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction'>): void {
+    'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction' | 'suggestStep'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       preferences: this.preferences,
@@ -455,6 +459,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const { vault, fileManager } = this.app;
     const notePath = note.path;
     const viewEditor = info.editor;
+    const insertion = { note: notePath, ...editor.getCursor('from') };
     const draft = draftScreenshot(image.blob, image.extension, this.settings.renamePasted ? note.basename : null, this.store, {
       editor,
       current: () => info.file === note && (!viewEditor || info.editor === editor) && vault.getFileByPath(notePath) === note,
@@ -470,6 +475,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     });
     this.openEditor({
       ...draft,
+      suggestStep: () => stepSuggestion(this.embeds, this.store, editor.getValue(), insertion),
       save: async (edited) => { this.pastedFiles.add(await draft.save(edited)); },
       noteImages: () => this.noteFrameImages(null, notePath),
     });

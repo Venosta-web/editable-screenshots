@@ -546,6 +546,59 @@
   height: 88px;
 }
 
+.modal.editable-screenshots-numbering {
+  width: min(94vw, 430px);
+}
+
+.editable-screenshots-numbering .modal-content,
+.editable-screenshots-step-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-numbering label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-numbering input[type="number"] {
+  width: 9em;
+  max-width: 48%;
+}
+
+.editable-screenshots-numbering [role="alert"] {
+  color: var(--text-error);
+}
+
+.editable-screenshots-numbering [role="alert"]:empty {
+  display: none;
+}
+
+.editable-screenshots-step-suggestion {
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-m);
+  padding: var(--size-4-3);
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-step-suggestion button {
+  min-height: var(--input-height);
+  height: auto;
+  padding-block: var(--size-4-1);
+  white-space: normal;
+}
+
+.editable-screenshots-numbering .editable-screenshots-actions {
+  justify-content: flex-end;
+}
+
 /* Indexed folders in the settings: one row per folder, inside the setting's description. */
 .editable-screenshots-folders {
   margin-top: var(--size-4-2);

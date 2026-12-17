@@ -116,7 +116,7 @@ export function drawStep(ctx: Canvas2D, x: number, y: number, radius: number, un
   ctx.font = `650 ${(label.length >= 2 ? 0.95 : 1.2) * radius}px ${font}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, x, y + radius * 0.06);
+  ctx.fillText(label, x, y + radius * 0.06, radius * 1.65);
   ctx.restore();
 }
 
@@ -229,10 +229,10 @@ async function encode(canvas: HTMLCanvasElement, type: string, failure: string):
 }
 
 // The flattened image the note embeds: the crop with every visible mark drawn in.
-export async function renderShot(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
+export async function renderShot(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string, firstStep = 1): Promise<ArrayBuffer> {
   const crop = cropOf(state, image);
   const { canvas, ctx } = newCanvas(crop.w, crop.h, failure);
-  drawShot(ctx, image, state, style, { view: crop });
+  drawShot(ctx, image, state, style, { view: crop, firstStep });
   return encode(canvas, type, failure);
 }
 

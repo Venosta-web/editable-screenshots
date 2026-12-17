@@ -5,6 +5,7 @@ import { appendItems, duplicateSelection, selectedItems } from './markSelection'
 import type { Annotations, Item, Rect } from './marks';
 import { RedactionReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
+import { isStartingNumber, numbering } from './stepNumbering';
 import type { EditedFrame, EditedScreenshot, LoadedScreenshot, Shot, StillTarget } from './store/store';
 
 /** A change made a little at a time, such as a drag or a run of arrow keys: undone in one step. */
@@ -19,6 +20,7 @@ interface Snapshot {
   frames: [number, Annotations][];
   /** Indexes of pasted marks and Text areas per Frame. These stay in the editor's history. */
   pasted: number[][];
+  startingNumber: number;
   interval: number;
   current: number;
 }
@@ -27,6 +29,7 @@ export class EditSession {
   private list: EditedFrame[] = [];
   private shown = 0;
   private wait: number;
+  private start: number;
   private history: string[] = [];
   /** States undone since the last change, for Redo. */
   private future: string[] = [];
@@ -50,6 +53,7 @@ export class EditSession {
     this.still = loaded.still;
     this.list = loaded.frames.map((shot) => ({ shot: this.hold(shot), state: shot.state }));
     this.wait = loaded.interval;
+    this.start = loaded.startingNumber ?? 1;
     this.initial = this.contentKey();
   }
 
@@ -202,6 +206,12 @@ export class EditSession {
     if (interval !== this.wait) this.change(() => { this.wait = interval; });
   }
 
+  get startingNumber(): number { return this.start; }
+
+  setStartingNumber(value: number): void {
+    if (isStartingNumber(value) && value !== this.start) this.change(() => { this.start = value; });
+  }
+
   /** Moves a Frame and shows it. False when it would not move. */
   moveFrame(from: number, to: number): boolean {
     if (from === to || to < 0 || to >= this.list.length || !this.list[from]) return false;
@@ -256,7 +266,7 @@ export class EditSession {
 
   /** The number of a Frame's first Step marker: numbering continues across Frames. */
   firstStep(index = this.shown): number {
-    return firstStepNumbers(this.list.map((frame) => frame.state))[index] ?? 1;
+    return firstStepNumbers(this.list.map((frame) => frame.state), this.start)[index] ?? this.start;
   }
 
   /** What saving writes: the Frames in order and the interval. */
@@ -264,7 +274,7 @@ export class EditSession {
     if (this.uncheckedFrame !== -1) throw new Error('Review transferred Redactions before saving');
     for (const { shot } of this.list) this.images.add(shot.image);
     const frames = this.list.map(({ shot, state }) => ({ shot, state: structuredClone(state) }));
-    const edited: EditedScreenshot = { frames, interval: this.wait };
+    const edited: EditedScreenshot = { frames, interval: this.wait, ...numbering(this.start) };
     if (this.list.some(({ shot }) => this.replacements.has(shot))) edited.replacement = this.still;
     return edited;
   }
@@ -297,8 +307,8 @@ export class EditSession {
     return JSON.stringify(this.content());
   }
 
-  private content(): Pick<Snapshot, 'frames' | 'interval'> {
-    return { frames: this.list.map(({ shot, state }) => [this.keys.get(shot)!, state]), interval: this.wait };
+  private content(): Pick<Snapshot, 'frames' | 'interval' | 'startingNumber'> {
+    return { frames: this.list.map(({ shot, state }) => [this.keys.get(shot)!, state]), interval: this.wait, startingNumber: this.start };
   }
 
   // For Undo: the content, and the Frame shown, so undoing a change goes back to the Frame it was made on. Undo and
@@ -309,13 +319,14 @@ export class EditSession {
   }
 
   private restore(snapshot: string): void {
-    const { frames, interval, current, pasted } = JSON.parse(snapshot) as Snapshot;
+    const { frames, interval, startingNumber, current, pasted } = JSON.parse(snapshot) as Snapshot;
     this.list = frames.map(([key, state], index) => {
       const items = [...state.marks, ...state.textAreas];
       for (const i of pasted[index]!) this.pasted.add(items[i]!);
       return { shot: this.held.get(key)!, state };
     });
     this.wait = interval;
+    this.start = startingNumber;
     this.show(current);
   }
 }
@@ -326,6 +337,6 @@ function currentOf(snapshot: string): number {
 
 // The content part of a snapshot, in the same form `contentKey` gives.
 function contentOf(snapshot: string): string {
-  const { frames, interval } = JSON.parse(snapshot) as Snapshot;
-  return JSON.stringify({ frames, interval });
+  const { frames, interval, startingNumber } = JSON.parse(snapshot) as Snapshot;
+  return JSON.stringify({ frames, interval, startingNumber });
 }
