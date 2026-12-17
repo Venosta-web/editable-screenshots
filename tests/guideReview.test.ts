@@ -478,6 +478,34 @@ describe('Selecting marks in the editor', () => {
     review.close();
   });
 
+  it('maps clicks and drags in the margins back to the Original and keeps cropped steps hidden', async () => {
+    const original = state([step(32, 80), step(180, 90)]);
+    original.crop = { x: 80, y: 40, w: 480, h: 400 };
+    original.margins = { left: 120, top: 60, right: 40, bottom: 20, fill: null };
+    const { review, editor, save } = await setup(false, undefined, [original]);
+    await key(review, 'e');
+    more(t.toolStep);
+    pointer('pointerdown', 20, 100);
+    pointer('pointerup', 20, 100);
+    more(t.toolSelect);
+    pointer('pointerdown', 20, 100);
+    pointer('pointermove', 72, 100);
+    pointer('pointerup', 72, 100);
+    more(t.stepList);
+    expect(buttons.get(t.hiddenStepLabel(1))!.disabled).toBe(true);
+    expect(buttons.get(t.stepLabel(3))!.disabled).toBe(false);
+    more(t.toolArrow);
+    pointer('pointerdown', 10, 90);
+    pointer('pointermove', 220, 110);
+    pointer('pointerup', 220, 110);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
+      ...original.marks, { type: 'step', x: 32, y: 80, ...defaultStepStyle, margin: true },
+      { type: 'arrow', x1: -30, y1: 70, x2: 180, y2: 90, ...defaultLineStyle, margin: true },
+    ]);
+    review.close();
+  });
+
   it('selects only visible marks, cancels a drag and undoes deleting the group in one step', async () => {
     const original = state(marks);
     original.crop = { x: 0, y: 0, w: 320, h: 240 };

@@ -1,7 +1,7 @@
 // A Screenshot sequence: its Frames, their order and the interval, kept in `sequence.json` in the sequence's own
 // folder beside the Originals (ADR 0014). Nothing here touches Obsidian or the DOM.
 import {
-  clampRect, editingFormatVersion, formatFor, readAnnotations, screenshotTextAreas, supportsAnnotations,
+  clampRect, recordVersion, readAnnotations, screenshotTextAreas, supportsAnnotations,
   type Annotations, type Point, type Rect, type Size,
 } from './marks';
 import { defaultStepStyle, type StepStyle } from './stepStyle';
@@ -97,12 +97,12 @@ function isFingerprint(value: unknown): value is string {
 export function serializeSequence(sequence: SequenceRecord): string {
   const start = numbering(sequence.startingNumber);
   const data = {
-    version: start.startingNumber ? editingFormatVersion : Math.max(1, ...sequence.frames.map(({ state }) => formatFor(state))),
+    version: Math.max(1, ...sequence.frames.map(({ state }) => recordVersion(state, start.startingNumber))),
     ...start,
     interval: sequence.interval,
     ...(sequence.fingerprint ? { fingerprint: sequence.fingerprint } : {}),
     frames: sequence.frames.map(({ id, original, state, burned, source }) => ({
-      id, original, crop: state.crop, marks: state.marks,
+      id, original, crop: state.crop, margins: state.margins, marks: state.marks,
       ...(state.textAreas.length ? { textAreas: state.textAreas.map(({ x, y, w, h }) => ({ x, y, w, h })) } : {}),
       ...(burned ? { burned: true } : {}),
       ...(source ? { source } : {}),

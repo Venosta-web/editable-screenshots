@@ -3,8 +3,9 @@
 // never see which. It reads and writes only through a Storage and draws only through a Renderer.
 import { baseName, imageType, isScreenshotPath, parentPath, pastedExtensions } from '../files';
 import { fingerprintOf } from '../fingerprint';
+import { marginProblem } from '../margins';
 import {
-  cropOf, emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, redactions, screenshotTextAreas, serializeAnnotations,
+  canvasOf, emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, redactions, screenshotTextAreas, serializeAnnotations,
   type Annotations, type Rect,
 } from '../marks';
 import {
@@ -133,7 +134,17 @@ type ClearOriginal = { marks: string } | { record: string; frameId: string };
 const clearOriginals = (entries: ClearOriginal[], skipped: number) => ({ count: entries.length, entries, skipped }) as unknown as ClearOriginals;
 const entriesOf = (clear: ClearOriginals) => (clear as unknown as { entries: ClearOriginal[] }).entries;
 
-export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported' | 'changed' | 'marks-conflict';
+export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported' | 'changed' | 'marks-conflict' | 'transparency' | 'canvas-size';
+
+// Check the destination, not the encoding of the individual Originals. A JPEG Frame in a
+// sequence can have transparent margins, but deleting all other Frames may change the output.
+function checkCanvases(path: string, frames: EditedFrame[]): void {
+  const type = frames.length > 1 ? 'image/webp' : imageType(path);
+  for (const { state, shot } of frames) {
+    const problem = marginProblem(state.margins, canvasOf(state, shot.image), type);
+    if (problem) throw new StoreError(problem, 'Invalid Canvas margins for the output format');
+  }
+}
 
 export class StoreError extends Error {
   override name = 'StoreError';
@@ -357,6 +368,7 @@ export class ScreenshotStore {
     const [first] = edited.frames;
     if (!first) return { path, frames: [] };
     await this.requireEditable(path);
+    checkCanvases(path, edited.frames);
     await this.redactOriginals(edited);
     if (edited.frames.length > 1) return this.saveSequence(path, edited);
     const { shot, state } = first;
@@ -372,7 +384,7 @@ export class ScreenshotStore {
   }
 
   private async savePlain(path: string, shot: Shot, data: Stored, state: Annotations, startingNumber = 1, replacement?: StillTarget): Promise<Shot> {
-    if (state.crop || state.marks.length || state.textAreas.length || startingNumber !== 1) {
+    if (state.crop || state.margins || state.marks.length || state.textAreas.length || startingNumber !== 1) {
       // Panel.jpg and Panel.webp share Panel.json. A still with no Original does not own that record.
       if (replacement?.original === null && replacement.marks !== null) {
         throw new StoreError('marks-conflict', 'Another Original may own this marks file');
@@ -419,8 +431,8 @@ export class ScreenshotStore {
   private async renderSequence(edited: ScreenshotFrames<EditedFrame>) {
     const secure = this.settings().pixelation === 'secure';
     const layout = sequenceLayout(edited.frames.map(({ shot, state }) => {
-      const crop = cropOf(state, shot.image);
-      return { width: crop.w, height: crop.h };
+      const view = canvasOf(state, shot.image);
+      return { width: view.w, height: view.h };
     }));
     const firstSteps = firstStepNumbers(edited.frames.map(({ state }) => state), edited.startingNumber);
     const taken = new Set(edited.frames.flatMap(({ shot }) => dataOf(shot.stored).id ?? []));
@@ -497,6 +509,7 @@ export class ScreenshotStore {
   async saveDraft(path: string, edited: ScreenshotFrames<EditedFrame>, insert: () => void | Promise<void>): Promise<void> {
     const first = edited.frames[0];
     if (!first) throw new Error('Empty screenshot draft');
+    checkCanvases(path, edited.frames);
     await this.redactOriginals(edited);
     const paths = this.originalPaths(path);
     const files = new Map<string, ArrayBuffer | string>();
@@ -518,7 +531,7 @@ export class ScreenshotStore {
       // The author may have deleted the first Frame in favour of one of a different type.
       const type = imageType(path);
       const bytes = data.type === type ? data.bytes : await this.renderer.reencode(shot.image, type);
-      if (state.crop || state.marks.length || state.textAreas.length || (edited.startingNumber ?? 1) !== 1) {
+      if (state.crop || state.margins || state.marks.length || state.textAreas.length || (edited.startingNumber ?? 1) !== 1) {
         const result = await this.renderStill(shot, { id: null, written: false, bytes, type }, state, edited.startingNumber);
         rendered = result.rendered;
         files.set(paths.image, result.original ?? bytes);
@@ -670,8 +683,9 @@ export class ScreenshotStore {
         continue;
       }
       const { crop } = frame.state;
-      const shown = crop ? { width: crop.w, height: crop.h } : await this.imageSize(`${folder}/${frame.original}`);
-      areas.push(frameTextAreas(frame.state, shown, canvas));
+      const image = crop ? { width: crop.w, height: crop.h } : await this.imageSize(`${folder}/${frame.original}`);
+      const shown = canvasOf(frame.state, image);
+      areas.push(frameTextAreas(frame.state, { width: shown.w, height: shown.h }, canvas));
     }
     return areas;
   }

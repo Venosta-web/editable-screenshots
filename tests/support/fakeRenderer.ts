@@ -1,6 +1,6 @@
 // A renderer without a canvas, for testing the Screenshot store. Every image it reads or makes is a tiny still WebP
 // with a tag in place of pixels, so the real WebP mux accepts its Frames and a test can read back what was drawn.
-import { cropOf, pixelations, type Annotations } from '../../src/marks';
+import { canvasOf, pixelations, type Annotations } from '../../src/marks';
 import type { FramePlacement, Renderer } from '../../src/store/ports';
 
 const ascii = (text: string) => [...text].map((character) => character.charCodeAt(0));
@@ -59,8 +59,8 @@ export class FakeRenderer implements Renderer {
 
   async renderShot(image: ImageBitmap, state: Annotations): Promise<ArrayBuffer> {
     this.check('renderShot');
-    const crop = cropOf(state, image);
-    return fakeImage(`shot(${(image as FakeBitmap).tag};${drawn(state)})`, crop.w, crop.h).buffer;
+    const view = canvasOf(state, image);
+    return fakeImage(`shot(${(image as FakeBitmap).tag};${drawn(state)})`, view.w, view.h).buffer;
   }
 
   async renderFrame(image: ImageBitmap, state: Annotations, { canvas, firstStep }: FramePlacement): Promise<ArrayBuffer> {

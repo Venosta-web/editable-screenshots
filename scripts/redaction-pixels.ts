@@ -204,7 +204,61 @@ async function moveAfterSave(extension: string, type: string) {
   }
 }
 
+// A margin can occupy the same coordinates as a hidden part of the Original.
+// Check the decoded still and both Frames, including the transparent space around a smaller Frame.
+async function checkMargins() {
+  const storage = new MemoryStorage();
+  const store = new ScreenshotStore(storage, renderer, () => ({
+    originalsFolder: '_originals', pixelation: 'secure', stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+  }));
+  const raw = await pattern();
+  const shot = await store.frameFromBytes(raw, 'image/png');
+  const state = emptyAnnotations();
+  state.crop = { x: 16, y: 8, w: 32, h: 24 };
+  state.margins = { top: 4, left: 12, right: 4, bottom: 4, fill: null };
+  state.marks.push(
+    { type: 'pixelate', x: 4, y: 8, w: 18, h: 10 },
+    { type: 'redact', x: 12, y: 20, w: 12, h: 6, fill: '#000000' },
+    { type: 'redact', x: 50, y: 10, w: 6, h: 6, fill: '#000000' },
+    { type: 'highlight', x: 6, y: 24, w: 6, h: 4, margin: true, colour: '#0000ff', size: 'large' },
+  );
+  const small = { shot, state };
+  const large = { shot: await store.frameFromBytes(raw, 'image/png'), state: emptyAnnotations() };
+  const read = async (data: ArrayBuffer, width: number, height: number) => {
+    const bitmap = await createImageBitmap(new Blob([data]));
+    assert(bitmap.width === width && bitmap.height === height, 'Unexpected margin dimensions');
+    const ctx = surface();
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    checked++;
+    return (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data].join(',');
+  };
+  try {
+    await store.saveDraft('padded.png', { frames: [small], interval: 1000 }, () => {});
+    const still = await read(await storage.readScreenshot('padded.png'), 48, 32);
+    assert(still(5, 6) === '0,0,0,0' && still(47, 8) === '0,0,0,0', 'Hidden image or pixelation leaked into a margin');
+    assert(still(10, 17) === '0,0,0,0' && still(13, 17) === '0,0,0,255', 'Redaction crossed the Crop boundary');
+    assert(still(2, 20) === '0,0,255,255', 'Missing margin highlight');
+    assert(still(30, 20) === '34,238,136,255', 'Captured target moved');
+    const original = await read(await storage.readBinary('_originals/padded.png'), 64, 40);
+    assert(original(13, 22) === '0,0,0,255' && original(51, 11) === '0,0,0,255', 'Hidden masks missed the Original');
+    state.margins.fill = '#123456';
+    await store.saveDraft('padded-sequence.webp', { frames: [small, large], interval: 1000 }, () => {});
+    const frames = demuxFrames(storage.bytes('padded-sequence.webp'));
+    const first = await read(frames[0]!.image.buffer, 64, 40);
+    const second = await read(frames[1]!.image.buffer, 64, 40);
+    assert(first(7, 4) === '0,0,0,0' && first(8, 4) === '18,52,86,255', 'Incorrect Frame offset or fill');
+    assert(first(55, 12) === '18,52,86,255' && first(56, 12) === '0,0,0,0', 'Margin leaked outside the Frame');
+    assert(first(21, 21) === '0,0,0,255' && first(38, 24) === still(30, 20), 'Frame target moved');
+    assert(second(8, 4) === '34,238,136,255', 'Margins applied to the wrong Frame');
+  } finally {
+    shot.image.close();
+    large.shot.image.close();
+  }
+}
+
 async function run() {
+  await checkMargins();
   for (const secure of [false, true]) for (const count of [1, 2]) await exercise(secure, count);
   await moveAfterSave('png', 'image/png');
   await moveAfterSave('jpg', 'image/jpeg');

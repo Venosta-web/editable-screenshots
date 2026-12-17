@@ -3,7 +3,8 @@
 // Nothing here touches Obsidian or the DOM: the editor draws, the session remembers.
 import { appendItems, duplicateSelection, selectedItems } from './markSelection';
 import type { AnnotationLayout } from './annotationPresets';
-import type { Annotations, Item, Rect } from './marks';
+import { sides, type Margins } from './margins';
+import { cropOf, shotUnit, type Annotations, type Item, type Rect } from './marks';
 import { RedactionReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
 import { isStartingNumber, numbering } from './stepNumbering';
@@ -137,7 +138,8 @@ export class EditSession {
   duplicate(items: readonly Item[], view: Rect): Item[] {
     let copies: Item[] = [];
     this.change(() => {
-      copies = duplicateSelection(this.frame.state, items, view);
+      const { state, shot } = this.frame;
+      copies = duplicateSelection(state, items, view, shotUnit(cropOf(state, shot.image).w));
       this.trackCopies(selectedItems(this.frame.state, items), copies);
     });
     return copies;
@@ -224,6 +226,17 @@ export class EditSession {
 
   setStartingNumber(value: number): void {
     if (isStartingNumber(value) && value !== this.start) this.change(() => { this.start = value; });
+  }
+
+  setMargins(margins: Margins | null): boolean {
+    const { state } = this.frame;
+    const current = state.margins;
+    if (current?.fill === margins?.fill && sides.every((side) => current?.[side] === margins?.[side])) return false;
+    this.change(() => {
+      if (margins) state.margins = { ...margins };
+      else delete state.margins;
+    });
+    return true;
   }
 
   orderSteps(change: StepChange): boolean {

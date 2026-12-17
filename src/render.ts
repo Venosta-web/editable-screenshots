@@ -1,9 +1,10 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
 import {
-  cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
+  canvasOf, cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
   type Annotations, type HandlePoint, type Item, type LineMark, type Mark, type Rect, type TextArea,
 } from './marks';
 import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
+import { usesMargin } from './margins';
 import { isColour, type StepColours } from './stepStyle';
 
 export interface MarkStyle {
@@ -144,19 +145,40 @@ function drawTextArea(ctx: Canvas2D, area: Rect, unit: number): void {
   ctx.restore();
 }
 
+function clip(ctx: Canvas2D, rect: Rect): void {
+  ctx.beginPath();
+  ctx.rect(rect.x, rect.y, rect.w, rect.h);
+  ctx.clip();
+}
+
 export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, style: MarkStyle, options: DrawOptions): void {
   const { view, showHidden = false, draft = null, selected = [], firstStep = 1, textAreas = false } = options;
   const crop = cropOf(state, image);
   const unit = shotUnit(crop.w);
   const numbers = stepNumbers(state.marks, firstStep);
-  const marks = state.marks.filter((mark) => showHidden || markVisible(mark, crop));
+  const margins = showHidden ? undefined : state.margins;
+  const marks = state.marks.filter((mark) => showHidden || markVisible(mark, crop, margins));
   const areas: TextArea[] = textAreas ? state.textAreas.filter((area) => showHidden || markVisible(area, crop)) : [];
   if (draft?.type === 'text') areas.push(draft);
   else if (draft) marks.push(draft);
   ctx.save();
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.translate(-view.x, -view.y);
+  // The added space can overlap hidden pixels in Original coordinates. Never draw those pixels
+  // into it, or put a solid background behind transparent pixels inside the Crop.
+  if (margins) {
+    if (margins.fill) {
+      ctx.fillStyle = margins.fill;
+      ctx.beginPath();
+      ctx.rect(view.x, view.y, view.w, view.h);
+      ctx.rect(crop.x, crop.y, crop.w, crop.h);
+      ctx.fill('evenodd');
+    }
+    ctx.save();
+    clip(ctx, crop);
+  }
   ctx.drawImage(image, 0, 0);
+  if (margins) ctx.restore();
   if (options.overlay) {
     const { image: previous, bounds, opacity } = options.overlay;
     ctx.save();
@@ -165,10 +187,24 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
     ctx.restore();
   }
   for (const type of markOrder) {
-    for (const mark of marks) if (mark.type === type) drawMark(ctx, image, mark, unit, numbers.get(mark), style);
+    for (const mark of marks) {
+      if (mark.type !== type) continue;
+      const confined = margins && !usesMargin(mark);
+      if (confined) {
+        ctx.save();
+        clip(ctx, crop);
+      }
+      drawMark(ctx, image, mark, unit, numbers.get(mark), style);
+      if (confined) ctx.restore();
+    }
   }
   // Above every mark: a Text area may cover marks, and must stay visible over pixelation.
+  if (margins && areas.length) {
+    ctx.save();
+    clip(ctx, crop);
+  }
   for (const area of areas) drawTextArea(ctx, area, unit);
+  if (margins && areas.length) ctx.restore();
   const visible = selected.length ? new Set<Item>([...marks, ...areas]) : null;
   for (const item of selected) {
     if (!visible?.has(item)) continue;
@@ -230,9 +266,9 @@ async function encode(canvas: HTMLCanvasElement, type: string, failure: string):
 
 // The flattened image the note embeds: the crop with every visible mark drawn in.
 export async function renderShot(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string, firstStep = 1): Promise<ArrayBuffer> {
-  const crop = cropOf(state, image);
-  const { canvas, ctx } = newCanvas(crop.w, crop.h, failure);
-  drawShot(ctx, image, state, style, { view: crop, firstStep });
+  const view = canvasOf(state, image);
+  const { canvas, ctx } = newCanvas(view.w, view.h, failure);
+  drawShot(ctx, image, state, style, { view, firstStep });
   return encode(canvas, type, failure);
 }
 
@@ -242,13 +278,11 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
  */
 export async function renderFrame(image: ImageBitmap, state: Annotations, style: MarkStyle, frame: FramePlacement, failure: string): Promise<ArrayBuffer> {
   const { canvas, ctx } = newCanvas(frame.canvas.width, frame.canvas.height, failure);
-  const crop = cropOf(state, image);
+  const view = canvasOf(state, image);
   ctx.translate(frame.offset.x, frame.offset.y);
-  // The canvas is larger than the crop, so it no longer cuts off the image and marks around it.
-  ctx.beginPath();
-  ctx.rect(0, 0, crop.w, crop.h);
-  ctx.clip();
-  drawShot(ctx, image, state, style, { view: crop, firstStep: frame.firstStep });
+  // Clip to this Frame's extended Canvas inside the common sequence canvas.
+  clip(ctx, { x: 0, y: 0, w: view.w, h: view.h });
+  drawShot(ctx, image, state, style, { view, firstStep: frame.firstStep });
   return encode(canvas, 'image/webp', failure);
 }
 
