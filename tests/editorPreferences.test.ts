@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EditorPreferences } from '../src/editorPreferences';
+import { stringsFor } from '../src/i18n';
+import { shortcutId, toolAriaKeys, toolKeys, tools } from '../src/keys';
 import { defaultLineStyleOf, readSettings } from '../src/settings';
 
 vi.mock('obsidian', () => ({
@@ -18,6 +20,55 @@ function profile() {
 }
 
 describe('Editor preferences on this device', () => {
+  it('keeps remapped tool keys on one profile across reopening and toolbar resets', () => {
+    const desktop = profile();
+    const laptop = profile();
+    const prefs = new EditorPreferences(desktop);
+    expect(prefs.tools.map(toolAriaKeys)).toEqual([
+      'Escape', 'Control+R', 'Control+I', 'Control+L', 'Control+B', 'Control+Shift+B', 'Control+T', 'Control+Shift+X',
+    ]);
+    expect(prefs.setShortcut('arrow', 'Shift+KeyK')).toBe(true);
+    expect(prefs.setShortcut('step', 'KeyL')).toBe(true);
+    prefs.resetToolbar();
+    const reopened = new EditorPreferences(desktop);
+    const arrow = reopened.tools.find((tool) => tool.id === 'arrow')!;
+    expect(toolKeys(stringsFor('de'), arrow)).toBe('Strg+Umschalt+K');
+    expect(toolAriaKeys(arrow)).toBe('Control+Shift+K');
+    expect(reopened.tools.find((tool) => tool.id === 'step')?.code).toBe('KeyL');
+    expect(new EditorPreferences(laptop).tools).toEqual(tools);
+    reopened.togglePin('pixelate');
+    reopened.resetShortcuts();
+    expect(new EditorPreferences(desktop).pinned).toContain('pixelate');
+    expect(new EditorPreferences(desktop).tools).toEqual(tools);
+  });
+
+  it('reserves fixed keys and detects conflicts even with hidden tools, while allowing explicit swaps', () => {
+    const device = profile();
+    const prefs = new EditorPreferences(device);
+    for (const key of ['KeyS', 'KeyZ', 'KeyY', 'Shift+KeyZ', 'KeyC', 'KeyV', 'KeyX', 'KeyT', 'Enter', 'KeyB', 'Shift+KeyB']) {
+      expect(prefs.setShortcut('arrow', key)).toBe(false);
+    }
+    expect(prefs.setShortcut('select', 'KeyG')).toBe(false);
+    expect(device.saveLocalStorage).not.toHaveBeenCalled();
+    expect(prefs.setShortcut('step', '')).toBe(true);
+    expect(new EditorPreferences(device).tools.find((tool) => tool.id === 'step')?.code).toBeUndefined();
+    expect(prefs.setShortcut('highlight', 'KeyI')).toBe(true);
+    expect(prefs.setShortcut('step', 'KeyR')).toBe(true);
+    expect(prefs.setShortcut('step', 'KeyI')).toBe(false);
+    expect(prefs.setShortcut('arrow', 'Shift+Digit2')).toBe(true);
+    const restored = new EditorPreferences(device).tools;
+    expect(restored.slice(1, 4).map(shortcutId)).toEqual(['KeyI', 'KeyR', 'Shift+Digit2']);
+    expect(toolAriaKeys(restored[3]!)).toBe('Control+Shift+2');
+  });
+
+  it('loads older layouts and rejects ambiguous or reserved saved bindings without changing pins', () => {
+    for (const shortcuts of [undefined, { step: 'KeyL' }, { arrow: 'KeyS' }, { arrow: 'KeyK', step: 'KeyK' }]) {
+      const prefs = new EditorPreferences({ ...profile(), loadLocalStorage: () => ({ pinned: ['step'], shortcuts }) });
+      expect(prefs.pinned).toEqual(['step']);
+      expect(prefs.tools).toEqual(tools);
+    }
+  });
+
   it('keeps the pin order, labels, recent tools and panel separate for two profiles sharing a vault', () => {
     const vault = { arrowSize: 'large', arrowColour: '#123456', pixelation: 'reversible',
       indexedFolders: ['Guides'], imageText: true, textAreasOnly: true };
@@ -48,7 +99,7 @@ describe('Editor preferences on this device', () => {
     expect(new EditorPreferences(laptop).pinned).not.toContain('crop');
     for (const device of [desktop, laptop]) {
       const local = device.saveLocalStorage.mock.calls.at(-1)![1] as object;
-      expect(Object.keys(local).sort()).toEqual(['labels', 'panelOpen', 'pinned', 'recent']);
+      expect(Object.keys(local).sort()).toEqual(['labels', 'panelOpen', 'pinned', 'recent', 'shortcuts']);
       const settings = readSettings({ ...vault, ...local });
       expect(settings).toEqual(readSettings(vault));
       expect(settings).toMatchObject(vault);

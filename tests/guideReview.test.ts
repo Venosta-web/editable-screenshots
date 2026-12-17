@@ -32,6 +32,8 @@ class Control extends EventTarget {
   src?: string;
   inert = false;
   disabled = false;
+  tagName = '';
+  isContentEditable = false;
   createEl(tag: string, options?: { attr?: { src?: string; 'aria-label'?: string } }) {
     const child = new Control();
     const label = options?.attr?.['aria-label'];
@@ -54,7 +56,7 @@ class Control extends EventTarget {
   getContext() { return null; }
   getBoundingClientRect() { return { left: 0, bottom: 32 }; }
   contains() { return false; }
-  matches() { return false; }
+  matches(selector: string) { return selector.split(', ').includes(this.tagName.toLowerCase()); }
   setAttribute() {}
   setCssProps() {}
   setCssStyles() {}
@@ -101,6 +103,7 @@ vi.mock('obsidian', () => ({
     setButtonText(label: string) { this.label = label; return this; }
     onClick(handler: () => void) { choices.set(this.label, handler); return this; }
     setCta() { return this; }
+    setDisabled(disabled: boolean) { this.buttonEl.disabled = disabled; return this; }
     setDestructive() { return this; }
     addButton(build: (button: unknown) => void) { build(this); return this; }
   },
@@ -109,14 +112,23 @@ vi.mock('obsidian', () => ({
 const t = stringsFor('en');
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 async function key(view: Modal, key: string, extra = {}, target?: Control) {
-  const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...extra });
+  const event = Object.assign(new Event('keydown', { cancelable: true }), { key, shiftKey: false, ...extra });
   if (target) Object.defineProperty(event, 'target', { value: target });
   view.modalEl.dispatchEvent(event);
   await tick();
   return event.defaultPrevented;
 }
 
-async function setup(textAreas = false) {
+async function pasteImage(view: Modal, target: Control) {
+  const event = new Event('paste', { cancelable: true });
+  Object.defineProperty(event, 'target', { value: target });
+  Object.assign(event, { clipboardData: { files: [new Blob(['frame'], { type: 'image/png' })] } });
+  view.modalEl.dispatchEvent(event);
+  await tick();
+  return event.defaultPrevented;
+}
+
+async function setup(textAreas = false, initialAction?: EditorHost['initialAction'], sequence = false) {
   vi.stubGlobal('window', { setTimeout: (callback: () => void) => callback() });
   const paths = Array.from({ length: 20 }, (_, i) => i % 4 === 0 ? 'repeat.png' : `image-${i}.png`);
   const note = 'Guide.md';
@@ -132,15 +144,17 @@ async function setup(textAreas = false) {
   const preferences = new EditorPreferences({ loadLocalStorage: () => null, saveLocalStorage() {} });
   let editor: ScreenshotEditor;
   let shot: Shot;
+  const frameFromBytes = vi.fn<EditorHost['frameFromBytes']>(async () => ({ ...shot, state: emptyAnnotations() }));
   const edit = vi.fn((file: TFile, guide: GuideEdit) => {
     shot = { image: { width: 40, height: 30, close: release }, state: emptyAnnotations() } as unknown as Shot;
     editor = new ScreenshotEditor(app, {
-      preferences,
+      preferences, initialAction,
       guide, name: file.name, draft: false, save, load: async () => ({
-        frames: [shot], interval: 1000, still: { path: file.path, fingerprint: 'source', original: null, marks: null },
+        frames: [shot], interval: 1000,
+        still: sequence ? undefined : { path: file.path, fingerprint: 'source', original: null, marks: null },
       }),
       noteImages: async () => [], replacementImages: () => [], noteFrame: async () => shot,
-      frameFromBytes: async () => shot, copyFrame: (frame) => ({ ...frame }),
+      frameFromBytes, copyFrame: (frame) => ({ ...frame }),
       setStepStyle: async () => {}, setLineStyle: async () => {},
       stepStyle: () => defaultStepStyle, lineStyle: () => defaultLineStyle, style: () => ({ font: 'sans-serif' }),
       pixelation: () => 'secure', textAreas: () => textAreas, textAreasOnly: () => false, onClosed() {},
@@ -153,7 +167,7 @@ async function setup(textAreas = false) {
   review.open();
   await tick();
   return {
-    paths, notes, note, review, edit, closed, save, release, preferences, editor: () => editor,
+    paths, notes, note, review, edit, closed, save, release, preferences, frameFromBytes, editor: () => editor,
     change: () => shot.state.marks.push({ type: 'step', x: 10, y: 10, ...defaultStepStyle }),
   };
 }
@@ -168,6 +182,77 @@ afterEach(() => {
 });
 
 describe('Keyboard guide review', () => {
+  it.each(['replace', 'frame'] as const)('opens the requested %s picker after loading without changing the image', async (action) => {
+    const { review, editor, save } = await setup(false, action);
+    await key(review, 'e');
+    expect(pickReplacement).toHaveBeenCalledTimes(action === 'replace' ? 1 : 0);
+    expect(choices.has(t.fromClipboard)).toBe(action === 'frame');
+    editor().close();
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    review.close();
+  });
+
+  it('refuses replacement if loading reveals a sequence missing from the file index', async () => {
+    const { review, save, release } = await setup(false, 'replace', true);
+    await key(review, 'e');
+    expect(pickReplacement).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    review.close();
+  });
+
+  it('uses the reassigned shortcut on the canvas and respects the recognition setting', async () => {
+    const { review, editor, preferences } = await setup();
+    preferences.setShortcut('arrow', 'Shift+KeyK');
+    preferences.setShortcut('text', 'KeyJ');
+    await key(review, 'e');
+    expect(await key(editor(), 'l', { ctrlKey: true, code: 'KeyL' }, stage)).toBe(false);
+    expect(await key(editor(), 'j', { ctrlKey: true, code: 'KeyJ' }, stage)).toBe(false);
+    expect(await key(editor(), 'k', { ctrlKey: true, code: 'KeyK' }, stage)).toBe(false);
+    expect(await key(editor(), 'K', { ctrlKey: true, shiftKey: true, code: 'KeyK' }, stage)).toBe(true);
+    expect(stage.dataset).toMatchObject({ tool: 'arrow' });
+    expect(preferences.recent).toEqual(['arrow']);
+    editor().close();
+    await tick();
+    review.close();
+  });
+
+  it.each(['INPUT', 'TEXTAREA', 'SELECT', 'contenteditable'])('keeps keys and paste in %s until focus returns to the canvas', async (kind) => {
+    const { review, edit, save, editor, frameFromBytes, preferences } = await setup();
+    const field = new Control();
+    field.tagName = kind;
+    field.isContentEditable = kind === 'contenteditable';
+    expect(await key(review, 'e', {}, field)).toBe(false);
+    expect(edit).not.toHaveBeenCalled();
+    await key(review, 'e');
+    await key(editor(), 'i', { ctrlKey: true, code: 'KeyI' }, stage);
+    await key(editor(), ' ', {}, stage);
+    const remove = buttons.get(t.deleteMark)!;
+    expect(remove.disabled).toBe(false);
+    for (const value of ['s', 'PageDown', 'Enter', 'Delete', 'Backspace', ' ']) {
+      expect(await key(editor(), value, {}, field)).toBe(false);
+    }
+    for (const code of ['KeyZ', 'KeyY', 'KeyL', 'KeyS', 'Enter']) {
+      expect(await key(editor(), code === 'Enter' ? code : code.slice(-1), { ctrlKey: true, code }, field)).toBe(false);
+    }
+    expect(await pasteImage(editor(), field)).toBe(false);
+    expect(frameFromBytes).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(preferences.recent).toEqual(['step']);
+    expect(remove.disabled).toBe(false);
+    expect(await key(editor(), 'Delete', {}, stage)).toBe(true);
+    expect(remove.disabled).toBe(true);
+    expect(await key(editor(), 'z', { ctrlKey: true, code: 'KeyZ' }, stage)).toBe(true);
+    expect(await pasteImage(editor(), stage)).toBe(true);
+    expect(frameFromBytes).toHaveBeenCalledOnce();
+    expect(await key(editor(), 'Enter', {}, stage)).toBe(true);
+    const frames = save.mock.calls[0]![0].frames;
+    expect(frames).toHaveLength(2);
+    expect(frames[0]!.state.marks).toHaveLength(1);
+    review.close();
+  });
+
   it.each([['en', false], ['de', true]] as const)('offers all available tools in More during review (%s)', async (locale, ocr) => {
     language = locale;
     const labels = stringsFor(locale);

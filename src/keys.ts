@@ -1,5 +1,4 @@
-// Shortcuts inside the editor. They only apply while the editor is open, so they never clash with
-// Obsidian's own hotkeys. Ctrl on Windows and Linux, Cmd on macOS.
+// Editor-local shortcuts use Ctrl on Windows and Linux, Cmd on macOS.
 import { Platform } from 'obsidian';
 import type { Strings } from './i18n';
 
@@ -34,6 +33,47 @@ export const redoCode = 'KeyY';
 export const saveCode = 'KeyS';
 export const deleteKeys = ['Delete', 'Backspace'];
 
+// Physical key codes keep the existing Ctrl/Cmd bindings independent of the interface language.
+// Leave Save, Undo, both Redo shortcuts and standard clipboard operations available.
+const reserved = new Set([saveCode, undoCode, 'Shift+' + undoCode, redoCode, 'KeyA', 'KeyC', 'KeyV', 'KeyX', 'Shift+KeyV']);
+export const shortcutChoices = new Map<string, { code: string; shift: boolean }>();
+for (const shift of [false, true]) {
+  for (const key of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+    const code = /[0-9]/.test(key) ? 'Digit' + key : 'Key' + key;
+    const id = shortcutId({ code, shift });
+    if (!reserved.has(id)) shortcutChoices.set(id, { code, shift });
+  }
+}
+
+export function shortcutId({ code, shift }: Pick<Tool, 'code' | 'shift'>): string {
+  return code ? (shift ? 'Shift+' : '') + code : '';
+}
+
+export type ToolShortcuts = Partial<Record<ToolId, string>>;
+
+/** Missing entries inherit the default. An empty string explicitly frees the shortcut. */
+export function toolsWithShortcuts(overrides: ToolShortcuts): Tool[] | null {
+  const used = new Set<string>();
+  const configured: Tool[] = [];
+  for (const tool of tools) {
+    const value = tool.id === 'select' ? undefined : overrides[tool.id];
+    const key = value ?? shortcutId(tool);
+    if (key && used.has(key)) return null;
+    used.add(key);
+    const shortcut = shortcutChoices.get(key);
+    if (value !== undefined && key && !shortcut) return null;
+    configured.push(value === undefined ? tool : { ...tool, code: shortcut?.code, shift: shortcut?.shift });
+  }
+  return configured;
+}
+
+/** Text entry and native input controls own their keys and paste, including during guide review. */
+export function isInputTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  return Boolean(element?.isContentEditable
+    || element?.matches?.('input, textarea, select, [role="textbox"], [role="searchbox"], [role="combobox"]'));
+}
+
 // Opens the style menu of the selected mark or focused tool from the keyboard.
 export function isMenuKey(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
@@ -64,14 +104,17 @@ export function modLabel(t: Strings): string {
   return Platform.isMacOS ? '⌘' : t.keyCtrl;
 }
 
+function keyName(code: string): string {
+  return code.replace(/^(?:Key|Digit)([A-Z0-9])$/, '$1');
+}
+
 export function shortcutLabel(t: Strings, code: string, shift = false): string {
-  const key = code.replace(/^Key([A-Z])$/, '$1');
-  return [modLabel(t), ...(shift ? [t.keyShift] : []), key].join('+');
+  return [modLabel(t), ...(shift ? [t.keyShift] : []), keyName(code)].join('+');
 }
 
 // The same shortcut in the form `aria-keyshortcuts` expects, for screen readers.
 export function ariaShortcut(code: string, shift = false): string {
-  return [Platform.isMacOS ? 'Meta' : 'Control', ...(shift ? ['Shift'] : []), code.replace(/^Key([A-Z])$/, '$1')].join('+');
+  return [Platform.isMacOS ? 'Meta' : 'Control', ...(shift ? ['Shift'] : []), keyName(code)].join('+');
 }
 
 export function toolAriaKeys(tool: Tool): string | null {

@@ -9,7 +9,7 @@ import { EditorPreferences } from './editorPreferences';
 import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
-import { guideItems, type GuideEdit } from './guide';
+import { guideItems } from './guide';
 import { GuideReview } from './guideReview';
 import { ObsidianNotes } from './obsidianNotes';
 import { framePickerNotes, listOnce } from './noteImages';
@@ -21,7 +21,7 @@ import { IndexingRun } from './ocr/indexingRun';
 import { obsidianIndexingUi } from './ocr/ui';
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
-import { isSequenceRecord, originalForMarks, screenshotForFrames, screenshotForOriginal } from './store/layout';
+import { framesPaths, isSequenceRecord, originalForMarks, originalPaths, screenshotForFrames, screenshotForOriginal } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { OriginalPairing, type Clock } from './store/pairing';
 import { ScreenshotStore, StoreError, type EditedScreenshot, type RestoreSource } from './store/store';
@@ -72,6 +72,7 @@ class OutsideEditModal extends Modal {
 
 export default class EditableScreenshots extends Plugin implements SettingsHost {
   override settings!: Settings;
+  preferences!: EditorPreferences;
   private editor: ScreenshotEditor | null = null;
   private guide: GuideReview | null = null;
   // One per open window, popouts included: its keys are every window the plugin watches.
@@ -97,6 +98,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   override async onload(): Promise<void> {
     const data: unknown = await this.loadData();
     this.settings = readSettings(data);
+    this.preferences = new EditorPreferences(this.app);
     this.storage = new ObsidianStorage(this.app);
     this.store = new ScreenshotStore(this.storage, new CanvasRenderer(() => this.style()), () => ({
       originalsFolder: this.settings.originalsFolder,
@@ -155,20 +157,30 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.registerEvent(this.app.metadataCache.on('resolved', () => this.editor?.refreshUsage()));
     this.registerEvent(this.app.metadataCache.on('changed', (file) => this.imageText.noteChanged(file.path)));
 
-    this.addCommand({
-      id: 'edit-screenshot',
-      name: t.editScreenshot,
-      editorCheckCallback: (checking, editor, info) => {
-        const cursor = editor.getCursor();
-        if (!info.file || !editor.getLine(cursor.line).includes('![')) return false;
-        const shot = this.embeds.atCursor(info.file.path, editor.getValue(), cursor);
-        if (!shot) return false;
-        if (checking) return true;
-        const file = this.app.vault.getFileByPath(shot.path);
-        if (file) this.editScreenshot(file, shot.target);
-        return true;
-      },
-    });
+    for (const [id, name, initialAction] of [
+      ['edit-screenshot', t.editScreenshot, undefined],
+      ['replace-screenshot', t.replaceScreenshot, 'replace'],
+      ['add-frame-to-screenshot', t.addFrameToScreenshot, 'frame'],
+    ] as const) {
+      this.addCommand({
+        id, name,
+        editorCheckCallback: (checking, editor, info) => {
+          if (!info.file || this.editor || this.guide || this.preparing) return false;
+          const cursor = editor.getCursor();
+          if (!editor.getLine(cursor.line).includes('![')) return false;
+          const shot = this.embeds.atCursor(info.file.path, editor.getValue(), cursor);
+          if (!shot) return false;
+          const file = this.app.vault.getFileByPath(shot.path);
+          if (!file) return false;
+          if (initialAction === 'replace') {
+            const frames = framesPaths(originalPaths(shot.path, this.settings.originalsFolder));
+            if (frames && this.app.vault.getFileByPath(frames.record)) return false;
+          }
+          if (!checking) this.editScreenshot(file, shot.target, { initialAction });
+          return true;
+        },
+      });
+    }
 
     this.addCommand({
       id: 'review-screenshots-in-note',
@@ -181,7 +193,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
             name: note.basename,
             read: async () => guideItems(this.embeds, note.path, this.notes.liveText(note.path) ?? await this.notes.read(note.path)),
             isSequence: (path) => this.store.isSequence(path),
-            edit: (file, guide) => this.editScreenshot(file, guide.item.target, guide),
+            edit: (file, guide) => this.editScreenshot(file, guide.item.target, { guide }),
             closed: () => { this.guide = null; },
           });
           this.guide.open();
@@ -315,7 +327,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     if (this.app.vault.getFileByPath(path)) void this.imageText.screenshotChanged(path);
   }
 
-  editScreenshot(file: TFile, target?: EmbedTarget, guide?: GuideEdit): void {
+  editScreenshot(file: TFile, target?: EmbedTarget, { guide, initialAction }: Pick<EditorHost, 'guide' | 'initialAction'> = {}): void {
     if (this.editor || this.preparing || (this.guide && !guide)) return;
     this.preparing = true;
     this.prepare(file)
@@ -324,6 +336,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           name: file.name,
           draft: false,
           guide,
+          initialAction,
           load: () => this.store.load(file.path),
           save: (edited, unchanged, scope) => this.saveScreenshot(file, edited, unchanged, scope, target),
           noteImages: () => this.noteFrameImages(file, target?.note),
@@ -369,10 +382,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return new Promise((resolve) => new OutsideEditModal(this.app, strings(), file.name, restoreFrom, resolve).open());
   }
 
-  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide'>): void {
+  private openEditor(source: Pick<EditorHost,
+    'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
-      preferences: new EditorPreferences(this.app),
+      preferences: this.preferences,
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),
       frameFromBytes: (bytes, type) => this.store.frameFromBytes(bytes, type),
       copyFrame: (shot) => this.store.copyOf(shot),

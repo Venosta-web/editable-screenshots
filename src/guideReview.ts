@@ -2,7 +2,7 @@ import { Modal, Notice, type App, type TFile } from 'obsidian';
 import { stillSelected } from './embeds';
 import type { GuideEdit, GuideItem, GuideMove } from './guide';
 import type { Strings } from './i18n';
-import { ariaShortcut, hasOtherModifier, isMod, modLabel } from './keys';
+import { ariaShortcut, hasOtherModifier, isInputTarget, isMod, modLabel } from './keys';
 
 type Action = 'previous' | 'next' | 'skip' | 'edit' | 'replace' | 'saveNext';
 
@@ -41,9 +41,7 @@ export class GuideControls {
   }
 
   handle(event: KeyboardEvent): boolean {
-    if (event.isComposing || event.defaultPrevented) return false;
-    const target = event.target as HTMLElement | null;
-    if (target?.isContentEditable || target?.matches('input:not([type="checkbox"]), textarea, select')) return false;
+    if (event.isComposing || event.defaultPrevented || isInputTarget(event.target)) return false;
     const key = isMod(event) && !event.altKey && !event.shiftKey && event.key === 'Enter' ? ariaShortcut('Enter')
       : hasOtherModifier(event) ? '' : event.key.length === 1 ? event.key.toUpperCase() : event.key;
     const button = this.buttons.get(key);

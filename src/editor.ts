@@ -9,7 +9,7 @@ import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { MarkColoursModal } from './markColours';
 import {
-  arrowSteps, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode, tools, undoCode, type ToolId,
+  arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode, tools, undoCode, type ToolId,
 } from './keys';
 import {
   clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible, moveMark,
@@ -53,6 +53,7 @@ export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
   readonly guide?: GuideEdit;
+  readonly initialAction?: 'replace' | 'frame';
   readonly preferences: EditorPreferences;
   load(): Promise<LoadedScreenshot>;
   save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
@@ -299,18 +300,26 @@ export class EditorView {
       return;
     }
     this.session = new EditSession(shots, (shot) => this.host.copyFrame(shot));
+    // A hidden Originals folder may keep the sequence record out of the command palette's file index.
+    if (this.host.initialAction === 'replace' && !this.session.canReplace) {
+      new Notice(this.t.replaceStillOnly);
+      this.dismiss();
+      return;
+    }
     this.ctx = this.canvas.getContext('2d');
     this.showFrame(0);
     const ready = this.host.preferences.drawingTool(this.host.textAreas());
     this.setTool(this.state?.marks.length ? 'select' : ready);
     this.updateControls();
     this.stage.focus();
-    if (this.host.guide?.replace && this.session.canReplace) this.replaceButton.click();
+    if ((this.host.guide?.replace || this.host.initialAction === 'replace') && this.session.canReplace) this.replaceButton.click();
+    else if (this.host.initialAction === 'frame') this.chooseFrameSource();
   }
 
   // The Text area tool only while Image text recognition is on.
   private tools(): typeof tools {
-    return this.host.textAreas() ? tools : tools.filter(({ id }) => id !== 'text');
+    const configured = this.host.preferences.tools;
+    return this.host.textAreas() ? configured : configured.filter(({ id }) => id !== 'text');
   }
 
   // The Text areas the editor shows and lets the user pick: none while recognition is off, though they are kept.
@@ -493,19 +502,19 @@ export class EditorView {
   }
 
   private onKey = (event: KeyboardEvent): void => {
-    if (event.isComposing || !this.state) return;
-    // Let the panel scroll with Page Up/Down and keep its controls out of guide navigation.
-    if (this.toolbar.inPanel(event.target as Node) && !isMod(event)) return;
-    if (this.guideControls?.handle(event)) return;
-    // Keys typed into the interval belong to it; Enter applies the value.
-    if (event.target === this.intervalInput) {
-      if (event.key === 'Enter') {
+    if (event.defaultPrevented || event.isComposing || !this.state) return;
+    if (isInputTarget(event.target)) {
+      // Enter commits the Frame interval without saving the Screenshot.
+      if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
         this.intervalInput.blur();
         this.stage.focus();
         event.preventDefault();
       }
       return;
     }
+    // Let the panel scroll with Page Up/Down and keep its controls out of guide navigation.
+    if (this.toolbar.inPanel(event.target as Node) && !isMod(event)) return;
+    if (this.guideControls?.handle(event)) return;
     if (isMod(event) && !event.altKey) {
       const tool = this.tools().find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
       if (tool) this.chooseTool(tool.id);
@@ -1104,11 +1113,9 @@ export class EditorView {
     if (this.session.deleteFrame(index)) this.showFrame(this.session.current);
   }
 
-  // Pasting an image anywhere in the editor adds it as the Frame after the current one.
+  // Outside input fields a pasted image adds a Frame after the current one.
   private onPaste = (event: ClipboardEvent): void => {
-    if (!this.state || this.saving || this.addingNoteFrames) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.tagName === 'INPUT') return;
+    if (!this.state || this.saving || this.addingNoteFrames || isInputTarget(event.target)) return;
     const image = takePastedImage(event, 'frame');
     if (image) void this.addFrame(image.blob);
   };
@@ -1327,7 +1334,7 @@ export class EditorView {
   // Obsidian calls this for Escape instead of close(): Escape first ends a drag, then leaves the tool, and only then
   // closes. The ✕, a click beside the dialog and Cancel go straight to close().
   onEscapeKey(event: KeyboardEvent): void {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing) return;
     event.preventDefault();
     if (this.toolbar.inPanel(event.target as Node)) this.toolbar.closePanel();
     else if (this.state && this.drag) this.onPointerCancel();
