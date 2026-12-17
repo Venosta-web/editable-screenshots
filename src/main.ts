@@ -11,6 +11,7 @@ import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
 import { guideItems } from './guide';
 import { GuideReview } from './guideReview';
+import { MarkClipboard } from './markClipboard';
 import { ObsidianNotes } from './obsidianNotes';
 import { framePickerNotes, listOnce } from './noteImages';
 import { baseName, pastedImageName, screenshotBaseName } from './files';
@@ -73,6 +74,7 @@ class OutsideEditModal extends Modal {
 export default class EditableScreenshots extends Plugin implements SettingsHost {
   override settings!: Settings;
   preferences!: EditorPreferences;
+  private readonly markClipboard = new MarkClipboard();
   private editor: ScreenshotEditor | null = null;
   private guide: GuideReview | null = null;
   // One per open window, popouts included: its keys are every window the plugin watches.
@@ -387,6 +389,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       preferences: this.preferences,
+      markClipboard: this.markClipboard,
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),
       frameFromBytes: (bytes, type) => this.store.frameFromBytes(bytes, type),
       copyFrame: (shot) => this.store.copyOf(shot),

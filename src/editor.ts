@@ -8,7 +8,8 @@ import { GuideControls } from './guideReview';
 import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { MarkColoursModal } from './markColours';
-import { duplicateSelection, moveSelection } from './markSelection';
+import type { MarkClipboard } from './markClipboard';
+import { clippedItems, fitSelection, moveSelection } from './markSelection';
 import {
   arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode,
   selectAllCode, shortcutLabel, tools, undoCode, type ToolId,
@@ -57,6 +58,7 @@ export interface EditorHost {
   readonly guide?: GuideEdit;
   readonly initialAction?: 'replace' | 'frame';
   readonly preferences: EditorPreferences;
+  readonly markClipboard: MarkClipboard;
   load(): Promise<LoadedScreenshot>;
   save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
@@ -220,6 +222,12 @@ export class EditorView {
   private filmstrip!: HTMLDivElement;
   private replaceButton!: HTMLButtonElement;
   private preview!: HTMLDivElement;
+  private previewText!: HTMLSpanElement;
+  private reviewLabel!: HTMLSpanElement;
+  private clipping!: HTMLDivElement;
+  private clippedText!: HTMLSpanElement;
+  private fitButton!: HTMLButtonElement;
+  private selectPasted!: HTMLButtonElement;
   private review!: HTMLLabelElement;
   private reviewed!: HTMLInputElement;
   private intervalSetting!: HTMLLabelElement;
@@ -252,6 +260,8 @@ export class EditorView {
         return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
       },
       selectAll: () => this.selectAll(),
+      canPasteMarks: () => this.host.markClipboard.available,
+      pasteMarks: () => this.pasteMarks(),
       duplicate: () => this.duplicateSelected(),
       remove: () => { this.deleteSelected(); this.stage.focus(); },
       resetCrop: () => { this.applyCrop(fullCrop(this.image)); this.stage.focus(); },
@@ -262,6 +272,21 @@ export class EditorView {
     });
     this.stage = this.toolbar.stage;
     this.canvas = this.stage.createEl('canvas', { attr: { role: 'img', 'aria-label': t.imageLabel(this.host.name) } });
+    this.clipping = contentEl.createDiv({ cls: 'editable-screenshots-clipping' });
+    const warning = this.clipping.createDiv({ cls: 'editable-screenshots-warning' });
+    setIcon(warning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
+    this.clippedText = warning.createSpan({ attr: { role: 'status' } });
+    this.fitButton = this.clipping.createEl('button', { text: t.fitSelection, attr: { type: 'button' } });
+    this.fitButton.addEventListener('click', () => this.fitSelected());
+    this.selectPasted = this.clipping.createEl('button', { text: t.selectPasted, attr: { type: 'button' } });
+    this.selectPasted.addEventListener('click', () => {
+      if (!this.session || this.drag) return;
+      this.selection = this.session.pastedItems;
+      this.setTool('select');
+      this.stage.focus();
+    });
+    this.clipping.hide();
+    this.createReview(contentEl);
     this.createFilmstrip(contentEl);
     this.noTextAreaWarning = contentEl.createDiv({ cls: 'editable-screenshots-warning editable-screenshots-editor-warning' });
     setIcon(this.noTextAreaWarning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
@@ -270,6 +295,7 @@ export class EditorView {
     const footer = contentEl.createDiv({ cls: 'editable-screenshots-footer' });
     this.status = footer.createDiv({ cls: 'editable-screenshots-status', attr: { 'aria-live': 'polite' } });
     if (this.host.usage) this.usage = new Usage(footer, t, this.host.usage);
+    rootEl.addEventListener('copy', this.onCopy);
     rootEl.addEventListener('paste', this.onPaste);
     rootEl.addEventListener('keydown', this.onKey);
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -434,8 +460,14 @@ export class EditorView {
     this.toolbar.undo.disabled = !this.session?.canUndo && !this.nudging;
     this.toolbar.redo.disabled = !this.session?.canRedo || Boolean(this.nudging);
     this.replaceButton.toggle(Boolean(this.session?.canReplace));
-    this.preview.toggle(Boolean(this.session?.preview));
-    const confirmed = this.session?.preview?.confirmed(this.session.frame.state);
+    const review = this.session?.preview;
+    this.preview.toggle(Boolean(review));
+    if (review) {
+      const replacing = this.session!.replacing;
+      this.previewText.toggle(replacing);
+      this.reviewLabel.setText(replacing ? this.t.reviewRedactions : this.t.pastedRedactions);
+    }
+    const confirmed = review?.confirmed(this.session!.frame.state);
     this.review.toggle(confirmed != null);
     this.reviewed.checked = confirmed === true;
     this.toolbar.save.disabled = !this.state || this.saving || this.addingNoteFrames || this.readingImage;
@@ -510,10 +542,20 @@ export class EditorView {
   }
 
   private duplicateSelected(): void {
-    const state = this.state;
-    if (!state || this.drag || !this.selection.length) return;
-    this.commit(() => { this.selection = duplicateSelection(state, this.selection, this.view()); });
+    if (!this.session || this.drag || !this.selection.length) return;
+    this.settle();
+    this.selection = this.session.duplicate(this.selection, this.view());
+    this.changed();
     this.setTool('select');
+    this.stage.focus();
+  }
+
+  private fitSelected(): void {
+    if (!this.session || this.drag || !this.selection.length) return;
+    this.settle();
+    const gesture = this.session.begin();
+    fitSelection(this.selection, this.view());
+    if (gesture.end()) this.changed();
     this.stage.focus();
   }
 
@@ -742,10 +784,12 @@ export class EditorView {
       if (drag.gesture.end()) {
         this.changed();
         if (drag.burned) this.status.setText(this.t.burnedAreaStays);
-      } else if (drag.kind === 'move' && !drag.moved && this.selection.length > 1) {
-        // A click picks one member. A drag on that same member moves the whole selection.
-        this.selection = [drag.mark];
-        this.showHint();
+      } else {
+        if (drag.kind === 'move' && !drag.moved && this.selection.length > 1) {
+          // A click picks one member. A drag on that same member moves the whole selection.
+          this.selection = [drag.mark];
+          this.showHint();
+        }
         this.render();
       }
       return;
@@ -818,6 +862,7 @@ export class EditorView {
       this.addMarkStyle(menu, this.single);
       menu.addSeparator();
     }
+    menu.addItem((item) => item.setTitle(t.copyMarks).setIcon('copy').onClick(() => void this.copyFromMenu()));
     menu.addItem((item) => item.setTitle(t.duplicateMarks).setIcon('copy-plus').onClick(() => this.duplicateSelected()));
     menu.addItem((item) => item.setTitle(t.deleteMark).setIcon('trash-2').setWarning(true).onClick(() => this.deleteSelected()));
     return menu;
@@ -1027,6 +1072,18 @@ export class EditorView {
     if (hidden) new Notice(this.t.hiddenMarks(hidden));
   }
 
+  private createReview(parent: HTMLElement): void {
+    this.preview = parent.createDiv({ cls: 'editable-screenshots-replacement' });
+    this.previewText = this.preview.createSpan({ text: this.t.replacementPreview, attr: { role: 'status' } });
+    this.review = this.preview.createEl('label');
+    this.reviewed = this.review.createEl('input', { attr: { type: 'checkbox' } });
+    this.reviewLabel = this.review.createSpan();
+    this.reviewed.addEventListener('change', () => {
+      this.session?.preview?.confirm(this.session.frame.state, this.reviewed.checked);
+      this.showHint();
+    });
+  }
+
   // Beneath the image: a thumbnail per Frame, the button that adds one, and how long each Frame shows.
   private createFilmstrip(parent: HTMLElement): void {
     const { t } = this;
@@ -1045,15 +1102,6 @@ export class EditorView {
       this.replacementPicker = new ReplacementPicker(this.app, t, this.host.replacementImages,
         (source) => void this.readImage('replace', source));
       this.replacementPicker.show(this.replaceButton);
-    });
-    this.preview = parent.createDiv({ cls: 'editable-screenshots-replacement' });
-    this.preview.createSpan({ text: t.replacementPreview, attr: { role: 'status' } });
-    this.review = this.preview.createEl('label');
-    this.reviewed = this.review.createEl('input', { attr: { type: 'checkbox' } });
-    this.review.createSpan({ text: t.reviewRedactions });
-    this.reviewed.addEventListener('change', () => {
-      this.session?.preview?.confirm(this.session.frame.state, this.reviewed.checked);
-      this.showHint();
     });
     this.intervalSetting = row.createEl('label', { cls: 'editable-screenshots-interval' });
     this.intervalSetting.createSpan({ text: t.intervalLabel });
@@ -1184,12 +1232,55 @@ export class EditorView {
     if (this.session.deleteFrame(index)) this.showFrame(this.session.current);
   }
 
-  // Outside input fields a pasted image adds a Frame after the current one.
+  private async copyFromMenu(): Promise<void> {
+    if (!this.state || !this.selection.length || this.drag || this.saving) return;
+    this.stage.focus();
+    const count = this.selection.length;
+    try {
+      await this.host.markClipboard.copyFromMenu(this.state, this.selection, navigator.clipboard);
+      if (this.opened) this.status.setText(this.t.copiedMarks(count, shortcutLabel(this.t, 'KeyV')));
+    } catch {
+      if (this.opened) this.status.setText(this.t.copyWithKeys(shortcutLabel(this.t, 'KeyC')));
+    }
+  }
+
+  private onCopy = (event: ClipboardEvent): void => {
+    if (event.defaultPrevented || isInputTarget(event.target) || !event.clipboardData || !this.state ||
+        !this.selection.length || this.drag || this.saving) return;
+    this.host.markClipboard.copy(this.state, this.selection, event.clipboardData);
+    event.preventDefault();
+    event.stopPropagation();
+    this.status.setText(this.t.copiedMarks(this.selection.length, shortcutLabel(this.t, 'KeyV')));
+  };
+
+  // An image always adds a Frame, even if marks were copied earlier in this editor.
   private onPaste = (event: ClipboardEvent): void => {
-    if (!this.state || this.saving || this.addingNoteFrames || isInputTarget(event.target)) return;
+    if (event.defaultPrevented || !this.state || this.drag || this.saving || this.readingImage ||
+        this.addingNoteFrames || isInputTarget(event.target)) return;
     const image = takePastedImage(event, 'frame');
     if (image) void this.addFrame(image.blob);
+    else if (this.host.markClipboard.matches(event.clipboardData)) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.pasteMarks();
+    }
   };
+
+  private pasteMarks(): void {
+    if (!this.session || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    const items = this.host.markClipboard.read(this.session.frame.state.crop);
+    if (!items.length) return;
+    if (!this.host.textAreas() && items.some((item) => item.type === 'text')) {
+      this.status.setText(this.t.enableTextForPaste);
+      return;
+    }
+    this.settle();
+    this.session.paste(items);
+    this.selection = items;
+    this.setTool('select');
+    this.changed();
+    this.stage.focus();
+  }
 
   private chooseFrameSource(): void {
     if (!this.state || this.saving || this.addingNoteFrames || this.framePicker) return;
@@ -1249,7 +1340,7 @@ export class EditorView {
       if (!this.opened) return;
       const shot = await this.decodeFrame(capture.bytes, capture.type);
       if (!shot) return;
-      if (await this.placeReplacement(session, shot)) this.showReplacement(0);
+      if (await this.placeReplacement(session, shot)) this.showForReview(0);
     } catch (error) {
       if (!this.opened) return;
       if (error instanceof CurrentScreenshot) new Notice(this.t.currentScreenshot);
@@ -1267,7 +1358,7 @@ export class EditorView {
     }
   }
 
-  private showReplacement(index: number): void {
+  private showForReview(index: number): void {
     this.showFrame(index);
     this.setTool(redactionOutsideCrop(this.state!) ? 'crop' : 'select');
   }
@@ -1321,8 +1412,26 @@ export class EditorView {
     return true;
   }
 
+  private showClipping(): void {
+    // A wholly hidden paste must remain reachable after deselection, Undo or a change of Frame.
+    const view = cropOf(this.state!, this.image);
+    let clipped = clippedItems(this.selection, view);
+    const selected = clipped.size > 0;
+    if (!selected) clipped = clippedItems(this.session!.pastedItems, view);
+    this.clipping.toggle(clipped.size > 0);
+    if (clipped.size) {
+      const items = [...clipped].map(([kind, count]) => `${this.t.outsideKinds[kind]} × ${count}`);
+      const message = this.t.clippedSelection(items.join(', '));
+      if (this.clippedText.textContent !== message) this.clippedText.setText(message);
+      this.fitButton.toggle(selected);
+      this.selectPasted.toggle(!selected);
+    }
+  }
+
   private render(): void {
     if (!this.state) return;
+    // Keep the canvas still while a pointer gesture is in progress.
+    if (!this.drag) this.showClipping();
     const style = isStyledMark(this.single) ? 'selection' : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
     this.toolbar.context(style, this.selection.length > 0, this.tool === 'crop', !!this.state.crop);
     if (this.frame) return;
@@ -1354,7 +1463,7 @@ export class EditorView {
     this.settle();
     const unchecked = this.session.uncheckedFrame;
     if (unchecked !== -1) {
-      this.showReplacement(unchecked);
+      this.showForReview(unchecked);
       this.status.setText(this.t.reviewRequired);
       this.reviewed.focus();
       return;
@@ -1450,6 +1559,7 @@ export class EditorView {
 
   dispose(): void {
     this.opened = false;
+    this.surface.rootEl.removeEventListener('copy', this.onCopy);
     this.surface.rootEl.removeEventListener('paste', this.onPaste);
     this.surface.rootEl.removeEventListener('keydown', this.onKey);
     this.framePicker?.close();

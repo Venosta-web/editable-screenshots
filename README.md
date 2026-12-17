@@ -65,6 +65,12 @@ With **Select** active, **Shift-click** marks to add them to the selection or re
 
 Drag any selected mark or use the arrow keys to move the group. **Duplicate selection** makes copies in the same Frame and selects them so you can move them together. Copies keep their spacing, styles and order. Step markers get the next numbers. One **Undo** reverses a drag, a run of arrow keys, a duplication or a deletion for the whole selection. Click one member to select it alone or press **Esc** to clear a group.
 
+To reuse marks, press **Ctrl/Cmd+C** or right-click and choose **Copy selection**. Open another screenshot or switch Frames, then press **Ctrl/Cmd+V**. The editor keeps the last selection in memory for this vault and puts a temporary reference on the clipboard. If you copy an image next, pasting it adds a Frame. **More → Paste last copied marks** still retrieves the marks until you copy another selection or reload the plugin.
+
+Pasted marks keep their styles, order and pixel positions relative to the top left of each visible crop. **Undo** removes the whole paste from the destination. The source stays unchanged. If the editor lists clipped or hidden marks, use **Fit selection** to move them into view. It scales the group down only when needed. If you lost the selection, choose **Select pasted marks** first.
+
+**Check pasted redactions on each destination Frame before saving.** Confirm that the sensitive areas are covered. Changing a redaction or the crop requires a fresh check.
+
 In **Settings → Editable Screenshots → Shortcuts in the editor**, choose **Ctrl/Cmd** plus a letter or digit, optionally with **Shift**, or choose **No shortcut** to free a key. A combination already assigned to another tool shows that tool’s name. **Restore defaults** resets tool shortcuts on this device and keeps your toolbar layout. Save, Undo, Redo and clipboard shortcuts stay available.
 
 With the cursor on an embed, run **Edit screenshot**, **Replace screenshot** (stills only) or **Add a Frame to a screenshot** from the command palette. Assign hotkeys for these commands and **Review screenshots in this note** in **Settings → Hotkeys**.
@@ -87,6 +93,8 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Add the next mark to the selection | Shift+Space in Select |
 | Select all visible marks | Ctrl/Cmd+A |
 | Duplicate selection | Ctrl/Cmd+D |
+| Copy the selection | Ctrl/Cmd+C |
+| Paste marks or add an image as a Frame | Ctrl/Cmd+V |
 | Move the selection | Arrow keys (hold Shift to move further) |
 | Resize the selected mark, or move an arrow's tip | Alt/Option+arrow keys |
 | Place a mark with the current tool | Space |
@@ -102,7 +110,7 @@ Highlights and arrows also keep their own size and colour. Right-click a placed 
 
 While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
 
-With **Open editor after pasting an image** on, a single pasted screenshot stays in memory as a draft. **Save** creates the attachment even if you made no edits, inserts the embed and puts the cursor on the next line. **Discard** leaves the vault and note unchanged. Closing Obsidian before saving can lose the draft. Pasting on the editor canvas still adds a Frame.
+With **Open editor after pasting an image** on, a single pasted screenshot stays in memory as a draft. **Save** creates the attachment even if you made no edits, inserts the embed and puts the cursor on the next line. **Discard** leaves the vault and note unchanged. Closing Obsidian before saving can lose the draft. Pasting an image on the editor canvas still adds a Frame.
 
 Use **Redact** for a password, account name or other sensitive area. Drag a rectangle, then right-click it or the tool button to choose black, white or a custom opaque colour. Check each Frame before saving. Save permanently replaces covered pixels in the screenshot and its full Original, even outside the crop and with Reversible pixelation on. Moving or removing a saved rectangle leaves the old area covered. A retry after a failed save also starts from the covered image.
 

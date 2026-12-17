@@ -63,6 +63,7 @@
 }
 
 .editable-screenshots-editor .editable-screenshots-footer button,
+.editable-screenshots-clipping button,
 .editable-screenshots-editor .editable-screenshots-frames > button,
 .editable-screenshots-tool-panel > button {
   max-width: 100%;
@@ -588,6 +589,7 @@
   min-height: 1.5em;
 }
 
+.editable-screenshots-clipping,
 .editable-screenshots-replacement {
   display: flex;
   flex-wrap: wrap;
@@ -597,6 +599,11 @@
   padding: var(--size-4-2) var(--size-4-3);
   background: var(--background-secondary);
   border-radius: var(--radius-s);
+}
+
+.editable-screenshots-clipping .editable-screenshots-warning {
+  margin: 0;
+  flex: 1 1 14em;
 }
 
 .editable-screenshots-replacement label {
