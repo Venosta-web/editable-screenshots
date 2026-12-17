@@ -260,6 +260,10 @@
   max-width: 100%;
 }
 
+.editable-screenshots-extract .editable-screenshots-actions select {
+  flex-basis: 100%;
+}
+
 .editable-screenshots-extract .editable-screenshots-actions button,
 .editable-screenshots-extract-insert button {
   height: auto;

@@ -14,8 +14,7 @@ import { MarginModal } from './marginModal';
 import { MagnifierModal } from './magnifierModal';
 import { defaultDimming, maxDimming, minDimming, spotlightIntensity } from './spotlight';
 import { keepInside, newMagnifier, type Magnifier } from './magnifier';
-import { LabelModal } from './labelModal';
-import type { TextLabel } from './textLabel';
+import { LabelModal, type LabelSource } from './labelModal';
 import { marginProblem, placeInMargin, usesMargin } from './margins';
 import type { GuideEdit, GuideMove, StepSuggestion } from './guide';
 import { StepNumberModal } from './stepNumberModal';
@@ -303,8 +302,11 @@ export class EditorView {
       margins: () => this.openMargins(),
       stepNumbering: () => this.openStepNumbering(),
       showSteps: () => this.openSteps(),
-      readSelection: (area, preview, signal) =>
-        this.host.extract(selectionPixels(this.image, this.state!, this.host.style(), this.firstStep(), area, preview), signal),
+      extraction: {
+        read: (area, preview, signal) =>
+          this.host.extract(selectionPixels(this.image, this.state!, this.host.style(), this.firstStep(), area, preview), signal),
+        label: (extracted) => this.openLabel({ extracted }),
+      },
       instructions: {
         destination: this.host.caption,
         format: this.host.initialAction === 'caption' ? 'caption' : this.host.instructionFormat,
@@ -371,7 +373,7 @@ export class EditorView {
     this.canvas.addEventListener('dblclick', (event) => {
       if (!this.state || this.tool !== 'select' || this.drag) return;
       const mark = this.hit(this.point(event));
-      if (mark?.type === 'label') this.openLabel(mark);
+      if (mark?.type === 'label') this.openLabel({ previous: mark });
       if (mark?.type === 'magnifier') this.openMagnifier(mark);
       if (mark?.type === 'spotlight') this.dimming.focus();
     });
@@ -634,16 +636,21 @@ export class EditorView {
     this.magnifierModal.open();
   }
 
-  private openLabel(previous?: TextLabel, at?: Point): void {
+  private openLabel(source: LabelSource = {}): void {
     const state = this.state;
+    const { previous } = source;
     if (!state || this.labelModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
     this.settle();
     this.labelModal = new LabelModal(this.app, this.t, {
-      previous, at, crop: cropOf(state, this.image), view: canvasOf(state, this.image),
+      ...source, crop: cropOf(state, this.image), view: canvasOf(state, this.image),
       unit: this.unit(), font: this.host.style().font,
     }, (label) => {
       this.labelModal = undefined;
       if (!this.opened || this.state !== state) return;
+      if (!label && source.extracted && !source.extracted.signal.aborted) {
+        this.toolbar.extraction.focus();
+        return;
+      }
       this.stage.focus();
       if (!label) return;
       if (previous) {
@@ -926,7 +933,7 @@ export class EditorView {
     }
     if (event.key === 'F2' && !altKey && !shiftKey) {
       const mark = this.single;
-      if (mark?.type === 'label') this.openLabel(mark);
+      if (mark?.type === 'label') this.openLabel({ previous: mark });
       else if (mark?.type === 'step' && this.host.caption) this.describeStep(mark);
       else if (mark?.type === 'magnifier') this.openMagnifier(mark);
       else if (mark?.type === 'spotlight') this.dimming.focus();
@@ -1064,8 +1071,8 @@ export class EditorView {
     if (this.tool === 'label') {
       event.preventDefault();
       const hit = this.hit(point);
-      if (hit?.type === 'label') this.openLabel(hit);
-      else this.openLabel(undefined, point);
+      if (hit?.type === 'label') this.openLabel({ previous: hit });
+      else this.openLabel({ at: point });
       return;
     }
     if (this.insertion) {
@@ -1246,7 +1253,7 @@ export class EditorView {
       menu.addSeparator();
     }
     if (selected?.type === 'label') {
-      menu.addItem((item) => item.setTitle(t.editLabel).setIcon('pencil').onClick(() => this.openLabel(selected)));
+      menu.addItem((item) => item.setTitle(t.editLabel).setIcon('pencil').onClick(() => this.openLabel({ previous: selected })));
       menu.addSeparator();
     }
     if (selected?.type === 'step') {

@@ -37,6 +37,8 @@ describe('Text labels', () => {
     expect(box).toEqual({ x: -170, y: 280, w: 100, h: 40 });
     expect(labelBox({ width: 800, height: 60 }, 2, crop)).toEqual({ x: 40, y: 155, w: 400, h: 30 });
     expect(labelTarget(box, crop)).toEqual({ x: 340, y: 95 });
+    expect(labelTarget(box, crop, { x: 60, y: 70, w: 101, h: 30 })).toEqual({ x: 111, y: 85 });
+    expect(labelTarget(box, crop, box)).toEqual(labelTarget(box, crop));
     expect(lineStart(box, { x: 50, y: 300 })).toEqual({ x: -70, y: 300 });
     expect(lineStart(box, { x: -120, y: 300 })).toBeNull();
     const mark = structuredClone(label);

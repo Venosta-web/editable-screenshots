@@ -95,7 +95,7 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Spotlight | Choose **More → Spotlight** or assign a shortcut |
 | Write a caption or step instructions | Ctrl/Cmd+Shift+I or **More → Instructions** |
 | Describe the selected step or edit a text label, magnifier or Spotlight dimming level | F2 |
-| Extract text to copy or insert | Ctrl/Cmd+Shift+T or **More → Extract text** |
+| Extract text to copy, label or insert | Ctrl/Cmd+Shift+T or **More → Extract text** |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
@@ -176,19 +176,21 @@ Choose **Save and insert instructions** or **Save and insert caption**. The text
 
 **Save** alone skips the text. Closing the panel with **Esc** keeps your draft until you close the screenshot editor. After insertion, edit the text directly in the note. Renumbering steps, redactions and text recognition leave it alone.
 
-### Copy or insert text from a visible area
+### Reuse text from a visible area
 
 Choose **More → Extract text** or press **Ctrl/Cmd+Shift+T**. From a note you can also put the cursor on an image and run **Extract text from screenshot**. This works with indexing off. An existing tool assignment for this shortcut takes precedence.
 
 1. Drag around a command, error message or other text. With the image focused, **Space** reads the whole visible Frame.
 2. Compare the result with the full-resolution selection above it. Correct any errors, especially punctuation, spacing and similar-looking characters.
-3. Choose **Copy text** to copy the edited plain text, including line breaks. For a screenshot opened from a note or pasted as a draft, you can also choose **Insert as…**.
+3. Choose how to use the corrected text.
 
-Choose **Inline code** for short commands, **Code block** for multiline text with indentation, or **Markdown quote** for an excerpt. For a code block, choose a language such as Bash or PowerShell, or leave **Plain text** selected. Check the note name and Markdown preview, then choose **Save and insert text**.
+- **Copy text** copies plain text, including line breaks.
+- **Use as label** opens the [text label editor](#add-a-text-label-or-callout) with your corrections. Choose a style and select **Apply**. The label appears in a canvas margin if it fits, or beside the selection when space allows. Drag it or use the arrow keys to position it, then save the screenshot. **Cancel** in the label editor returns to the reviewed text.
+- **Insert in note as…** is available for a screenshot opened from a note or pasted as a draft. Choose **Inline code**, **Code block** or **Markdown quote**. For a code block, choose a language or leave **Plain text** selected. Check the note name and Markdown preview, then choose **Save and insert text**.
 
-The text goes below the selected image and any generated **Image text** section, inside the surrounding list or quote. You can edit it in the note. Reindexing leaves those edits alone. **Save** alone skips the text, and **Cancel** leaves the note untouched.
+Inserted text goes below the selected image and any generated **Image text** section, inside the surrounding list or quote. You can edit it in the note. Reindexing leaves those edits alone. **Save** keeps applied labels on the screenshot without inserting prose. **Cancel** leaves the note untouched.
 
-Extraction uses the current crop and visible marks, including unsaved pixelation and redactions. The selection and corrections are temporary. Drawing a new selection, switching tools or changing Frames clears them. If the file changes outside the editor, reopen it to read the updated image.
+Extraction uses the current crop and visible marks, including unsaved pixelation and redactions. The selection and corrections are temporary. Drawing a new selection, switching tools or changing Frames clears them. If the image changes while you’re turning a selection into a label, the draft closes. Reopen the screenshot after an outside edit to read the updated image.
 
 Extraction leaves saved **Text recognition areas** and indexing settings unchanged. It uses the same [local OCR engines and language data](#network-files-and-privacy) as search. If a language file is unavailable, use **Import language data file** and try again. A later redaction cannot remove text you have already copied or inserted.
 

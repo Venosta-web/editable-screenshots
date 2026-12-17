@@ -1,7 +1,7 @@
 import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { AnnotationLayout } from './annotationPresets';
 import type { EditorPreferences } from './editorPreferences';
-import { ExtractPanel, type ReadSelection } from './extractPanel';
+import { ExtractPanel, type ExtractionActions } from './extractPanel';
 import type { Strings } from './i18n';
 import { InstructionsPanel, type InstructionActions } from './instructionsPanel';
 import { StepList, type StepActions } from './stepList';
@@ -18,7 +18,7 @@ interface ToolbarActions {
   stepNumbering: () => void;
   showSteps: () => void;
   instructions: InstructionActions;
-  readSelection: ReadSelection;
+  extraction: ExtractionActions;
   steps: StepActions;
   canPasteMarks: () => boolean;
   pasteMarks: () => void;
@@ -115,7 +115,7 @@ export class EditorToolbar {
     this.stage = workspace.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
     this.steps = new StepList(workspace, t, actions.steps, () => this.closePanel());
     this.instructions = new InstructionsPanel(workspace, t, actions.instructions, () => this.closePanel());
-    this.extraction = new ExtractPanel(workspace, t, actions.readSelection, actions.instructions, () => this.closePanel());
+    this.extraction = new ExtractPanel(workspace, t, actions.extraction, actions.instructions, () => this.closePanel());
     this.panel = workspace.createDiv({
       cls: 'editable-screenshots-tool-panel', attr: { role: 'region', 'aria-label': t.toolPanel, tabindex: '-1' },
     });

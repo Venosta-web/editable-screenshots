@@ -5,7 +5,16 @@ import type { Strings } from './i18n';
 import type { Rect } from './marks';
 import { languageErrorMessage } from './ocr/indexingRun';
 
-export type ReadSelection = (area: Rect, preview: HTMLCanvasElement, signal: AbortSignal) => Promise<string>;
+export interface ReviewedSelection {
+  area: Rect;
+  text: string;
+  signal: AbortSignal;
+}
+
+export interface ExtractionActions {
+  read(area: Rect, preview: HTMLCanvasElement, signal: AbortSignal): Promise<string>;
+  label(selection: ReviewedSelection): void;
+}
 
 /** A temporary selection and the author's corrections live only while Extract text is open. */
 export class ExtractPanel {
@@ -15,6 +24,7 @@ export class ExtractPanel {
   private readonly status: HTMLElement;
   private readonly retry: HTMLButtonElement;
   private readonly copy: HTMLButtonElement;
+  private readonly useLabel: HTMLButtonElement;
   private readonly format: HTMLSelectElement;
   private readonly details: HTMLElement;
   private readonly languageLabel: HTMLElement;
@@ -28,7 +38,7 @@ export class ExtractPanel {
   private stale = false;
   area?: Rect;
 
-  constructor(parent: HTMLElement, private readonly t: Strings, private readonly read: ReadSelection,
+  constructor(parent: HTMLElement, private readonly t: Strings, private readonly extraction: ExtractionActions,
     private readonly actions: InsertionActions, close: () => void) {
     this.root = parent.createDiv({
       cls: 'editable-screenshots-tool-panel editable-screenshots-extract',
@@ -56,6 +66,13 @@ export class ExtractPanel {
     this.retry.addEventListener('click', () => { if (this.area) void this.select(this.area); });
     this.copy = row.createEl('button', { text: t.extractCopy, cls: 'mod-cta' });
     this.copy.addEventListener('click', () => void this.copyText());
+    this.useLabel = row.createEl('button', { text: t.extractUseLabel });
+    this.useLabel.addEventListener('click', () => {
+      const { area, request } = this;
+      const text = this.field.value;
+      if (!area || !request || this.field.disabled || !text.trim()) return;
+      this.extraction.label({ area, text, signal: request.signal });
+    });
     this.format = row.createEl('select', { cls: 'dropdown', attr: { 'aria-label': t.extractInsertAs } });
     this.format.createEl('option', { value: 'none', text: t.extractInsertAs });
     for (const value of extractFormats) this.format.createEl('option', { value, text: t.extractFormats[value] });
@@ -90,6 +107,10 @@ export class ExtractPanel {
     this.root.toggle(open);
   }
 
+  focus(): void {
+    this.field.focus();
+  }
+
   sourceChanged(): void {
     this.stale = true;
     this.reset();
@@ -121,7 +142,7 @@ export class ExtractPanel {
     this.request = request;
     this.status.setText(this.t.extractReading);
     try {
-      const text = await this.read(area, this.preview, request.signal);
+      const text = await this.extraction.read(area, this.preview, request.signal);
       if (request.signal.aborted) return;
       this.field.value = text;
       this.field.disabled = false;
@@ -165,6 +186,7 @@ export class ExtractPanel {
     const format = extractFormats.find((value) => value === this.format.value);
     const empty = this.field.disabled || !this.field.value.trim();
     this.copy.disabled = empty;
+    this.useLabel.disabled = empty;
     this.copy.toggleClass('mod-cta', !format);
     this.format.disabled = this.field.disabled;
     this.details.toggle(!!format);
