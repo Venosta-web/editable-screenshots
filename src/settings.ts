@@ -601,6 +601,8 @@ export class SettingsTab extends PluginSettingTab {
       row(t.shortcutCycle, [t.keyTab, `${t.keyShift}+${t.keyTab}`]),
       row(t.extendSelection, [`${t.keyShift}+${t.keySpace}`]),
       row(t.selectAllMarks, [shortcutLabel(t, selectAllCode)]),
+      row(t.copyMarks, [shortcutLabel(t, 'KeyC')]),
+      row(t.pasteMarks, [shortcutLabel(t, 'KeyV')]),
       {
         name: t.duplicateMarks,
         render: (setting) => {

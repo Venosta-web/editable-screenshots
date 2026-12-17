@@ -1,8 +1,9 @@
 // The Edit session: what the Screenshot editor is changing, and its Undo history. It holds every Frame, their marks,
 // the interval and which Frame is shown, and every Shot it was given, so Undo can bring back a deleted Frame.
 // Nothing here touches Obsidian or the DOM: the editor draws, the session remembers.
-import type { Annotations, Rect } from './marks';
-import { ReplacementReview, transferAnnotations } from './replacement';
+import { appendItems, duplicateSelection, selectedItems } from './markSelection';
+import type { Annotations, Item, Rect } from './marks';
+import { RedactionReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
 import type { EditedFrame, EditedScreenshot, LoadedScreenshot, Shot, StillTarget } from './store/store';
 
@@ -16,6 +17,8 @@ export interface Gesture {
 
 interface Snapshot {
   frames: [number, Annotations][];
+  /** Indexes of pasted marks and Text areas per Frame. These stay in the editor's history. */
+  pasted: number[][];
   interval: number;
   current: number;
 }
@@ -33,7 +36,9 @@ export class EditSession {
   private readonly images = new Set<ImageBitmap>();
   private readonly keys = new WeakMap<Shot, number>();
   readonly still?: StillTarget;
-  private readonly replacements = new WeakMap<Shot, ReplacementReview>();
+  private readonly replacements = new WeakMap<Shot, RedactionReview>();
+  private readonly pasted = new WeakSet<Item>();
+  private readonly pasteReviews = new WeakMap<Shot, RedactionReview>();
   private readonly initial: string;
   private disposed = false;
 
@@ -90,17 +95,60 @@ export class EditSession {
     if (!this.canReplace) return false;
     const { state, missing } = transferAnnotations(this.frame.state, this.frame.shot.image, shot.image, bounds);
     if (missing) return false;
-    this.replacements.set(shot, new ReplacementReview(state));
+    this.replacements.set(shot, new RedactionReview(state));
     this.change(() => { this.list[0] = { shot: this.hold(shot), state }; });
     return true;
   }
 
-  get preview(): ReplacementReview | undefined {
-    return this.replacements.get(this.frame.shot);
+  get pastedItems(): Item[] {
+    const { marks, textAreas } = this.frame.state;
+    return [...marks, ...textAreas].filter((item) => this.pasted.has(item));
+  }
+
+  /** The clipboard has already made fresh copies in this Frame's coordinates. */
+  paste(items: Item[]): void {
+    if (!items.length) return;
+    this.change(() => {
+      appendItems(this.frame.state, items);
+      for (const item of items) this.pasted.add(item);
+      // Even a new paste at exactly the same coordinates needs its own visual check.
+      if (items.some((item) => item.type === 'redact')) this.pasteReviews.delete(this.frame.shot);
+    });
+  }
+
+  duplicate(items: readonly Item[], view: Rect): Item[] {
+    let copies: Item[] = [];
+    this.change(() => {
+      copies = duplicateSelection(this.frame.state, items, view);
+      this.trackCopies(selectedItems(this.frame.state, items), copies);
+    });
+    return copies;
+  }
+
+  private trackCopies(originals: readonly Item[], copies: readonly Item[]): void {
+    for (const [i, item] of originals.entries()) if (this.pasted.has(item)) this.pasted.add(copies[i]!);
+  }
+
+  get replacing(): boolean {
+    return this.replacements.has(this.frame.shot);
+  }
+
+  private reviewFor({ shot, state }: EditedFrame): RedactionReview | undefined {
+    if (!state.marks.some((mark) => mark.type === 'redact' && this.pasted.has(mark))) return this.replacements.get(shot);
+    let review = this.pasteReviews.get(shot);
+    if (!review) {
+      review = new RedactionReview(state);
+      this.pasteReviews.set(shot, review);
+    }
+    return review;
+  }
+
+  get preview(): RedactionReview | undefined {
+    return this.reviewFor(this.frame);
   }
 
   get uncheckedFrame(): number {
-    return this.list.findIndex(({ shot, state }) => this.replacements.get(shot)?.confirmed(state) === false);
+    return this.list.findIndex((frame) => this.reviewFor(frame)?.confirmed(frame.state) === false);
   }
 
   /** Makes a Frame the one being edited. Not a change: Undo history and unsaved changes span every Frame. */
@@ -171,7 +219,9 @@ export class EditSession {
     if (!frame) return;
     const shot = this.hold(this.copyFrame(frame.shot));
     const state = structuredClone(frame.state);
-    if (this.replacements.has(frame.shot)) this.replacements.set(shot, new ReplacementReview(state));
+    if (this.replacements.has(frame.shot)) this.replacements.set(shot, new RedactionReview(state));
+    this.trackCopies(frame.state.marks, state.marks);
+    this.trackCopies(frame.state.textAreas, state.textAreas);
     this.change(() => this.list.splice(index + 1, 0, { shot, state }));
     this.show(index + 1);
   }
@@ -247,19 +297,24 @@ export class EditSession {
     return JSON.stringify(this.content());
   }
 
-  private content(): Omit<Snapshot, 'current'> {
+  private content(): Pick<Snapshot, 'frames' | 'interval'> {
     return { frames: this.list.map(({ shot, state }) => [this.keys.get(shot)!, state]), interval: this.wait };
   }
 
   // For Undo: the content, and the Frame shown, so undoing a change goes back to the Frame it was made on. Undo and
   // Redo keep the Frame of the step they cross, so Redo too shows the Frame the change was made on.
   private snapshot(current = this.shown): string {
-    return JSON.stringify({ ...this.content(), current });
+    const pasted = this.list.map(({ state }) => [...state.marks, ...state.textAreas].flatMap((item, i) => this.pasted.has(item) ? [i] : []));
+    return JSON.stringify({ ...this.content(), current, pasted });
   }
 
   private restore(snapshot: string): void {
-    const { frames, interval, current } = JSON.parse(snapshot) as Snapshot;
-    this.list = frames.map(([key, state]) => ({ shot: this.held.get(key)!, state }));
+    const { frames, interval, current, pasted } = JSON.parse(snapshot) as Snapshot;
+    this.list = frames.map(([key, state], index) => {
+      const items = [...state.marks, ...state.textAreas];
+      for (const i of pasted[index]!) this.pasted.add(items[i]!);
+      return { shot: this.held.get(key)!, state };
+    });
     this.wait = interval;
     this.show(current);
   }

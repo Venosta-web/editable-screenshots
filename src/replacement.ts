@@ -109,7 +109,7 @@ export function redactionOutsideCrop(state: Annotations): boolean {
 }
 
 /** A visual check applies only to this capture, its current Crop and the positions of its Redactions. */
-export class ReplacementReview {
+export class RedactionReview {
   private checked: string | null = null;
   private readonly required: boolean;
 

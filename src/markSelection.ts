@@ -1,5 +1,5 @@
 // A selection holds references to the current Frame's items. It never becomes part of the editing format.
-import { markBounds, moveMark, shotUnit, type Annotations, type Item, type Point, type Rect } from './marks';
+import { markBounds, moveMark, shotUnit, stepRadius, type Annotations, type Item, type Point, type Rect } from './marks';
 
 // Keep the same translation for every member, including both ends of each arrow. An item that
 // already crosses the crop can move back in without forcing the rest of the group to jump.
@@ -30,16 +30,83 @@ export function moveSelection(items: readonly Item[], view: Rect, dx: number, dy
   return delta;
 }
 
-/** Append in the original order, independent of click order. Step numbers follow that order. */
-export function duplicateSelection(state: Annotations, items: readonly Item[], view: Rect): Item[] {
+/** Source order is independent of click order. Step numbers follow that order. */
+export function selectedItems(state: Annotations, items: readonly Item[]): Item[] {
   const selected = new Set(items);
-  const marks = structuredClone(state.marks.filter((mark) => selected.has(mark)));
-  const areas = structuredClone(state.textAreas.filter((area) => selected.has(area)));
-  const copies = [...marks, ...areas];
+  return [...state.marks, ...state.textAreas].filter((item) => selected.has(item));
+}
+
+export function appendItems(state: Annotations, items: readonly Item[]): void {
+  for (const item of items) {
+    if (item.type === 'text') state.textAreas.push(item);
+    else state.marks.push(item);
+  }
+}
+
+export function duplicateSelection(state: Annotations, items: readonly Item[], view: Rect): Item[] {
+  const copies = structuredClone(selectedItems(state, items));
   const distance = Math.round(16 * shotUnit(view.w));
   const delta = translation(copies, view, distance, distance, true);
   for (const copy of copies) moveMark(copy, delta.x, delta.y);
-  state.marks.push(...marks);
-  state.textAreas.push(...areas);
+  appendItems(state, copies);
   return copies;
+}
+
+/** Include fully hidden items and the radius of a step, even when its centre is visible. */
+export function clippedItems(items: readonly Item[], view: Rect): Map<Item['type'], number> {
+  const clipped = new Map<Item['type'], number>();
+  const unit = shotUnit(view.w);
+  for (const item of items) {
+    const { x, y, w, h } = markBounds(item, unit);
+    if (x < view.x || y < view.y || x + w > view.x + view.w || y + h > view.y + view.h) {
+      clipped.set(item.type, (clipped.get(item.type) ?? 0) + 1);
+    }
+  }
+  return clipped;
+}
+
+/** Fit is explicit. Translate the group intact when possible, otherwise shrink it uniformly.
+ * Step radii depend on the destination width and stay fixed when their centres move. */
+export function fitSelection(items: readonly Item[], view: Rect): void {
+  const unit = shotUnit(view.w);
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, radius = 0;
+  for (const item of items) {
+    const { x, y, w, h } = markBounds(item, unit);
+    left = Math.min(left, x);
+    top = Math.min(top, y);
+    right = Math.max(right, x + w);
+    bottom = Math.max(bottom, y + h);
+    if (item.type === 'step') radius = Math.max(radius, Math.ceil(stepRadius(item, unit)));
+  }
+  const width = right - left, height = bottom - top;
+  if (width <= view.w && height <= view.h) {
+    const dx = Math.max(view.x - left, Math.min(0, view.x + view.w - right));
+    const dy = Math.max(view.y - top, Math.min(0, view.y + view.h - bottom));
+    for (const item of items) moveMark(item, dx, dy);
+    return;
+  }
+  // Keep the outside edges of fixed-size markers inside the crop when scaling about the centre.
+  const ratio = (space: number, span: number) => span <= space ? 1 :
+    space > 2 * radius ? (space - 2 * radius) / (span - 2 * radius) : space / span;
+  const scale = Math.min(ratio(view.w, width), ratio(view.h, height));
+  const x = (px: number) => view.x + view.w / 2 + (px - (left + right) / 2) * scale;
+  const y = (py: number) => view.y + view.h / 2 + (py - (top + bottom) / 2) * scale;
+  for (const item of items) {
+    if (item.type === 'step') {
+      item.x = Math.round(x(item.x));
+      item.y = Math.round(y(item.y));
+    } else if (item.type === 'arrow') {
+      item.x1 = Math.round(x(item.x1));
+      item.y1 = Math.round(y(item.y1));
+      item.x2 = Math.round(x(item.x2));
+      item.y2 = Math.round(y(item.y2));
+    } else {
+      // Round outwards so a thin Redaction still covers at least one pixel.
+      const startX = Math.floor(x(item.x)), startY = Math.floor(y(item.y));
+      item.w = Math.ceil(x(item.x + item.w)) - startX;
+      item.h = Math.ceil(y(item.y + item.h)) - startY;
+      item.x = startX;
+      item.y = startY;
+    }
+  }
 }

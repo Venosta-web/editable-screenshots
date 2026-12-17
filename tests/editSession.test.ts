@@ -37,6 +37,76 @@ async function sessionOf(store: Store, ...shots: (string | Shot)[]): Promise<Edi
 }
 
 describe('the Edit session', () => {
+  const mask = () => ({ type: 'redact' as const, x: 7, y: 6, w: 5, h: 4, fill: '#123456' });
+
+  it('undoes pasted marks together in the destination and restores review on redo, including after reordering', async () => {
+    const store = setup();
+    const source = marked(mask(), step());
+    const destination = marked(highlight());
+    const session = await sessionOf(store, await frame(store, 'source', structuredClone(source)),
+      await frame(store, 'destination', structuredClone(destination)), 'last');
+    session.show(1);
+    session.paste(structuredClone(source.marks));
+    session.show(2);
+    expect(session.uncheckedFrame).toBe(1);
+    expect(() => session.edited()).toThrow(/Redactions/);
+    expect(session.undo()).toBe(true);
+    expect(session.current).toBe(1);
+    expect(session.dirty).toBe(false);
+    expect(session.canUndo).toBe(false);
+    expect(session.edited().frames.map(({ state }) => state)).toEqual([source, destination, emptyAnnotations()]);
+    expect(session.redo()).toBe(true);
+    expect(session.pastedItems).toEqual(source.marks);
+    expect(session.uncheckedFrame).toBe(1);
+    session.moveFrame(1, 2);
+    expect(session.uncheckedFrame).toBe(2);
+    session.preview!.confirm(session.frame.state, true);
+    expect(session.edited().replacement).toBeUndefined();
+    expect(session.edited().frames[2]!.state).toEqual(marked(highlight(), mask(), step()));
+    session.change(() => { moveMark(session.frame.state.marks[1]!, 3, 5); });
+    expect(session.uncheckedFrame).toBe(2);
+    expect(session.frames[0]!.state).toEqual(source);
+    session.undo();
+    expect(session.uncheckedFrame).toBe(-1);
+    session.change(() => { session.frame.state.crop = { x: 0, y: 0, w: 10, h: 20 }; });
+    expect(() => session.edited()).toThrow(/Redactions/);
+    session.dispose();
+  });
+
+  it('keeps pasted masks distinct from existing masks even when identical, duplicated or removed', async () => {
+    const store = setup();
+    const session = await sessionOf(store, await frame(store, 'still', marked(mask())));
+    const original = session.frame.state.marks[0]!;
+    session.paste([step()]);
+    expect(session.preview).toBeUndefined();
+    const pasted = mask();
+    session.paste([pasted]);
+    session.duplicate([pasted, original], { x: 0, y: 0, w: 100, h: 100 });
+    session.change(() => { session.frame.state.marks.splice(2, 1); });
+    expect(session.uncheckedFrame).toBe(0);
+    session.change(() => { session.frame.state.marks.pop(); });
+    expect(session.uncheckedFrame).toBe(-1);
+    session.undo();
+    expect(() => session.edited()).toThrow(/Redactions/);
+    session.preview!.confirm(session.frame.state, true);
+    session.duplicateFrame(0);
+    expect(session.uncheckedFrame).toBe(1);
+    session.deleteFrame(1);
+    expect(session.uncheckedFrame).toBe(-1);
+    session.dispose();
+  });
+
+  it('requires a new check on a fresh paste at previously confirmed positions', async () => {
+    const session = await sessionOf(setup(), 'still');
+    session.paste([mask()]);
+    session.preview!.confirm(session.frame.state, true);
+    session.undo();
+    expect(session.preview).toBeUndefined();
+    session.paste([mask()]);
+    expect(() => session.edited()).toThrow(/Redactions/);
+    session.dispose();
+  });
+
   it('brings a deleted Frame back on Undo, with its image and marks', async () => {
     const store = setup();
     const session = await sessionOf(store, 'one', await frame(store, 'two', marked(highlight())), 'three');

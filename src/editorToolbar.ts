@@ -10,6 +10,8 @@ interface ToolbarActions {
   setupTool(id: ToolId, button: HTMLButtonElement): void;
   style(): Menu | null;
   selectAll: () => void;
+  canPasteMarks: () => boolean;
+  pasteMarks: () => void;
   duplicate: () => void;
   remove: () => void;
   resetCrop: () => void;
@@ -133,6 +135,9 @@ export class EditorToolbar {
     }
     menu.addSeparator();
     menu.addItem((item) => item.setTitle(t.selectAllMarks).setIcon('square-dashed').onClick(actions.selectAll));
+    if (actions.canPasteMarks()) {
+      menu.addItem((item) => item.setTitle(t.pasteLastMarks).setIcon('clipboard-paste').onClick(actions.pasteMarks));
+    }
     menu.addSeparator();
     const current = this.available.find(({ id }) => id === active);
     if (current) {

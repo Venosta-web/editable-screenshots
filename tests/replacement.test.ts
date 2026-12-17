@@ -441,6 +441,20 @@ describe('Replace from clipboard', () => {
     expect(storage.snapshot()).toEqual(before);
   });
 
+  it('requires review for a mask pasted onto a replacement without losing the replacement target', async () => {
+    const { paste, session } = await setup('plain');
+    await paste();
+    expect(session.uncheckedFrame).toBe(-1);
+    session.paste([{ type: 'redact', x: 2, y: 2, w: 3, h: 4, fill: '#000000' }]);
+    expect(() => session.edited()).toThrow(/Redactions/);
+    session.preview!.confirm(session.frame.state, true);
+    expect(session.edited().replacement).toEqual(session.still);
+    session.undo();
+    expect(session.preview!.confirmed(session.frame.state)).toBeNull();
+    expect(session.edited().replacement).toEqual(session.still);
+    session.dispose();
+  });
+
   it('checks a Replacement even when another Frame was added or the new capture duplicated', async () => {
     const { storage, session, store, paste } = await setup('redacted');
     await paste();
