@@ -1,6 +1,6 @@
 // Notes without Obsidian: each note is its text, and its embeds and links are read from that text the way Obsidian's
 // metadata cache would list them. Other files exist when added here, or when `files` says so.
-import { embedLinksAt } from '../../src/imageText';
+import { noteEmbeds } from '../../src/imageText';
 import type { NoteEmbed, NotesPort } from '../../src/notes';
 
 export class MemoryNotes implements NotesPort {
@@ -41,13 +41,7 @@ export class MemoryNotes implements NotesPort {
 
   // Reversed, to check that Embeds puts them in the note's order itself.
   embedsIn(note: string): NoteEmbed[] {
-    const embeds: NoteEmbed[] = [];
-    let offset = 0;
-    for (const line of this.text(note).split('\n')) {
-      for (const { at, link } of embedLinksAt(line)) embeds.push({ link, offset: offset + at });
-      offset += line.length + 1;
-    }
-    return embeds.reverse();
+    return noteEmbeds(this.text(note).split('\n')).reverse();
   }
 
   // Beside the note first, then from the vault's root, like a relative link in Obsidian.

@@ -142,7 +142,41 @@
 .editable-screenshots-stage[data-hover="ns"] canvas { cursor: ns-resize; }
 .editable-screenshots-stage[data-hover="ew"] canvas { cursor: ew-resize; }
 
+.editable-screenshots-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-usage,
+.editable-screenshots-usage-warning {
+  flex: 0 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-usage-warning {
+  color: var(--text-warning);
+}
+
+.editable-screenshots-usage {
+  max-height: 22vh;
+  overflow: auto;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.editable-screenshots-usage ol {
+  margin-block: var(--size-4-1) var(--size-4-3);
+}
+
+.editable-screenshots-usage [aria-current] {
+  color: var(--text-accent);
+}
+
 .editable-screenshots-status {
+  flex: 1 1 20em;
   min-height: 1.5em;
   color: var(--text-muted);
   font-size: var(--font-ui-small);

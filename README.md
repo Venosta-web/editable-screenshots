@@ -43,6 +43,8 @@ If a record uses an unfamiliar format or mark, the editor asks you to update. Ed
 - put the cursor on an embedded image and run **Edit screenshot** from the command palette, or
 - turn on **Open editor after pasting an image** and paste a screenshot (for example after Win+Shift+S or Cmd+Shift+4).
 
+**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The editor marks the embed you opened. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed. Saving still updates every embed of the shared file.
+
 | Tool | Shortcut in the editor |
 | --- | --- |
 | Highlight | Ctrl/Cmd+R |

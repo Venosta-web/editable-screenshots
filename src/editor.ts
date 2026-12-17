@@ -15,6 +15,8 @@ import {
 } from './marks';
 import { pastedExtensions } from './files';
 import { PasteDestinationChanged, takePastedImage } from './draft';
+import type { ScreenshotUsage } from './embeds';
+import { Usage } from './usage';
 import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
 import { EditSession, type Gesture } from './editSession';
@@ -48,6 +50,8 @@ export interface EditorHost {
   save(edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
   noteImages(): Promise<NoteImageGroup[]>;
+  /** A pasted draft has no file or embeds yet. */
+  usage?: () => ScreenshotUsage;
   /** A new Frame made from a Note image, with its marks still editable where its Original allows. */
   noteFrame(image: NoteImage): Promise<Shot>;
   /** A new Frame from image bytes, such as a pasted image. Throws a StoreError for an animated or unreadable one. */
@@ -158,6 +162,7 @@ export class ScreenshotEditor extends Modal {
   private stage!: HTMLDivElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
+  private usage?: Usage;
   private noTextAreaWarning!: HTMLDivElement;
   private noTextAreaText!: HTMLSpanElement;
   private unsavedBadge!: HTMLSpanElement;
@@ -224,7 +229,9 @@ export class ScreenshotEditor extends Modal {
     setIcon(this.noTextAreaWarning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
     this.noTextAreaText = this.noTextAreaWarning.createSpan();
     this.noTextAreaWarning.hide();
-    this.status = contentEl.createDiv({ cls: 'editable-screenshots-status', attr: { 'aria-live': 'polite' } });
+    const footer = contentEl.createDiv({ cls: 'editable-screenshots-footer' });
+    this.status = footer.createDiv({ cls: 'editable-screenshots-status', attr: { 'aria-live': 'polite' } });
+    if (this.host.usage) this.usage = new Usage(footer, t, this.host.usage);
     this.modalEl.addEventListener('paste', this.onPaste);
 
     this.modalEl.addEventListener('keydown', this.onKey);
@@ -237,6 +244,10 @@ export class ScreenshotEditor extends Modal {
     this.status.setText(t.loading);
     this.updateControls();
     void this.start();
+  }
+
+  refreshUsage(): void {
+    this.usage?.refresh();
   }
 
   private async start(): Promise<void> {

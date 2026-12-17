@@ -120,17 +120,98 @@ describe('Embeds', () => {
     const embeds = embedsOf(notes);
     const line = 'See ![[one.png|200]] and ![shot](two%20space.png) or ![[doc.pdf]].';
 
-    expect(embeds.screenshotAt('note.md', line, line.indexOf('two'))).toBe('two space.png');
-    expect(embeds.screenshotAt('note.md', line, line.indexOf('one'))).toBe('one.png');
-    expect(embeds.screenshotAt('note.md', line, 0)).toBe('one.png');
-    expect(embeds.screenshotAt('note.md', line, line.indexOf('doc'))).toBe('one.png');
-    expect(embeds.screenshotAt('note.md', 'Just text, `![[one.png]]` in code.', 5)).toBeNull();
-    expect(embeds.screenshotAt('note.md', '![[doc.pdf]]', 3)).toBeNull();
+    const at = (text: string, ch: number) => embeds.atCursor('note.md', text, { line: 0, ch })?.path ?? null;
+    expect(at(line, line.indexOf('two'))).toBe('two space.png');
+    expect(at(line, line.indexOf('one'))).toBe('one.png');
+    expect(at(line, 0)).toBe('one.png');
+    expect(at(line, line.indexOf('doc'))).toBe('one.png');
+    expect(at('Just text, `![[one.png]]` in code.', 5)).toBeNull();
+    expect(at('![[doc.pdf]]', 3)).toBeNull();
   });
 
   it('lists an animated image as a Screenshot: whether it can be a Frame is for the picker', () => {
     const notes = new MemoryNotes().file('moving.webp', 'moving.gif').note('note.md', '![[moving.webp]] ![[moving.gif]]');
 
     expect(embedsOf(notes).screenshotsIn('note.md')).toEqual(['moving.webp']);
+  });
+});
+
+describe('Screenshot usage', () => {
+  const shot = 'Network settings.png';
+  const guide = 'Guides/Setup.md';
+  const wiki = '![[Network settings.png|240]]';
+  const markdown = '![Settings|120](Network%20settings.png)';
+
+  it.each([wiki, markdown])('counts each %s separately, even on one line', (link) => {
+    const frame = '_originals/demo.frames/frame-1.png';
+    const notes = new MemoryNotes().file(shot, frame, 'demo.webp')
+      .note('Reference.md', link)
+      .note(guide, ['# Install', link + ' and ' + link, '[[Network settings.png]]', '[link](Network%20settings.png)'].join('\n'))
+      .note('Examples.md', ['`' + link + '`', '~~~markdown', link, '~~~', '```', link, '```'].join('\n'))
+      .note('Sequence.md', '![[demo.webp]] ![[' + frame + ']]')
+      .note('board.canvas', link);
+    const embeds = embedsOf(notes);
+    const usage = embeds.usage(shot);
+    expect(usage).toMatchObject({ total: 3, selected: null, ambiguous: false });
+    expect(usage.notes.map(({ note, occurrences }) => [note, occurrences.length])).toEqual([[guide, 2], ['Reference.md', 1]]);
+    expect(usage.notes[0]?.occurrences).toMatchObject([
+      { line: 1, ch: 0, original: link }, { line: 1, ch: link.length + 5, original: link },
+    ]);
+    expect(embeds.screenshotsIn(guide)).toEqual([shot]);
+    expect(embeds.usage(frame).total).toBe(0);
+    expect(notes.reads).toEqual([]);
+  });
+
+  it('uses the live cursor at the boundary between two embeds before the cache catches up', () => {
+    const embeds = embedsOf(new MemoryNotes().file(shot).note(guide, ''));
+    const text = 'Intro\n' + wiki + markdown;
+    const match = embeds.atCursor(guide, text, { line: 1, ch: wiki.length });
+    expect(match?.path).toBe(shot);
+    expect(embeds.usage(shot, match?.target, text)).toMatchObject({
+      total: 2, selected: { line: 1, ch: wiki.length, original: markdown }, ambiguous: false,
+    });
+    expect(embeds.atCursor(guide, '~~~\n' + wiki + '\n~~~', { line: 1, ch: 2 })).toBeNull();
+  });
+
+  it('matches the clicked image by live preview position or by its order within a reading section', () => {
+    const text = wiki + '\n\n' + markdown + ' ' + wiki;
+    const embeds = embedsOf(new MemoryNotes().file(shot).note(guide, text));
+    for (const location of [
+      { line: 2, ch: markdown.length + 1 },
+      { lineStart: 2, lineEnd: 2, index: 1, count: 2 },
+    ]) {
+      const target = embeds.rendered(guide, text, shot, location);
+      const usage = embeds.usage(shot, target);
+      expect(usage.selected).toBe(usage.notes[0]?.occurrences[2]);
+      expect(usage.ambiguous).toBe(false);
+    }
+    const incomplete = embeds.rendered(guide, text, shot, { lineStart: 2, lineEnd: 2, index: 0, count: 1 });
+    expect(embeds.usage(shot, incomplete)).toMatchObject({ selected: null, ambiguous: true });
+    expect(embeds.usage(shot, embeds.rendered(guide, text, shot, null)).ambiguous).toBe(true);
+  });
+
+  it('keeps uniquely sized markup selected when prose and other embeds move', () => {
+    const text = wiki + ' ' + markdown;
+    const notes = new MemoryNotes().file(shot).note(guide, text);
+    const embeds = embedsOf(notes);
+    const target = embeds.rendered(guide, text, shot, { line: 0, ch: 0 });
+    notes.note(guide, 'Intro\n' + text + '\n' + wiki.replace('240', '360'));
+    expect(embeds.usage(shot, target)).toMatchObject({
+      total: 3, selected: { line: 1, ch: 0, original: wiki }, ambiguous: false,
+    });
+    notes.note(guide, text + wiki);
+    expect(embeds.usage(shot, target)).toMatchObject({ selected: null, ambiguous: true });
+  });
+
+  it('flags an ambiguous selection when an identical embed takes its place or its source changes', () => {
+    const text = wiki + ' ' + wiki;
+    const notes = new MemoryNotes().file(shot).note(guide, text);
+    const embeds = embedsOf(notes);
+    const target = embeds.rendered(guide, text, shot, { line: 0, ch: 0 });
+    expect(embeds.usage(shot, target, text + '\nMore prose').ambiguous).toBe(false);
+    for (const changed of [wiki, '', wiki + ' ' + text, text.replace('240', '360')]) {
+      notes.note(guide, changed);
+      expect(embeds.usage(shot, target)).toMatchObject({ selected: null, ambiguous: true });
+    }
   });
 });
