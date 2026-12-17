@@ -5,6 +5,9 @@ import type { AnnotationLayout, PresetLibrary } from './annotationPresets';
 import { PresetModal } from './presetModal';
 import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
+import { imageType } from './files';
+import { MarginModal } from './marginModal';
+import { marginProblem, placeInMargin, usesMargin } from './margins';
 import type { GuideEdit, GuideMove, StepSuggestion } from './guide';
 import { StepNumberModal } from './stepNumberModal';
 import { insertionNumber, type StepInsertion } from './stepOrder';
@@ -19,7 +22,7 @@ import {
   selectAllCode, shortcutLabel, tools, undoCode, type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible,
+  canvasOf, clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible,
   pixelationArea, redactions,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
@@ -211,6 +214,7 @@ export class EditorView {
   private framePicker: FramePicker | null = null;
   private replacementPicker?: ReplacementPicker;
   private stepNumberModal?: StepNumberModal;
+  private marginModal?: MarginModal;
   private insertion?: StepInsertion;
   private alignment?: AlignmentModal;
   private presetModal?: PresetModal;
@@ -269,6 +273,7 @@ export class EditorView {
         return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
       },
       selectAll: () => this.selectAll(),
+      margins: () => this.openMargins(),
       stepNumbering: () => this.openStepNumbering(),
       showSteps: () => this.openSteps(),
       steps: {
@@ -380,8 +385,11 @@ export class EditorView {
   private hit(point: Point): Item | null {
     const crop = cropOf(this.state!, this.image);
     const unit = this.unit();
-    return hitTextArea(this.textAreas().filter((area) => markVisible(area, crop)), point, unit)
-      ?? hitMark(this.state!.marks.filter((mark) => markVisible(mark, crop)), point, unit);
+    const margins = this.state!.margins;
+    const outside = margins && (point.x < crop.x || point.x > crop.x + crop.w || point.y < crop.y || point.y > crop.y + crop.h);
+    const areas = outside ? [] : this.textAreas().filter((area) => markVisible(area, crop));
+    const marks = this.state!.marks.filter((mark) => (!outside || usesMargin(mark)) && markVisible(mark, crop, margins));
+    return hitTextArea(areas, point, unit) ?? hitMark(marks, point, unit);
   }
 
   /** Every Frame in order, a plain Screenshot's single one included. */
@@ -407,7 +415,7 @@ export class EditorView {
   }
 
   private view(): Rect {
-    return this.tool === 'crop' ? fullCrop(this.image) : cropOf(this.state!, this.image);
+    return this.tool === 'crop' ? fullCrop(this.image) : canvasOf(this.state!, this.image);
   }
 
   private unit(): number {
@@ -445,7 +453,7 @@ export class EditorView {
     if (!this.state || this.drag || this.saving) return;
     const crop = cropOf(this.state, this.image);
     const step = this.single?.type === 'step' ? this.single
-      : this.state.marks.find((mark) => mark.type === 'step' && markVisible(mark, crop));
+      : this.state.marks.find((mark) => mark.type === 'step' && markVisible(mark, crop, this.state!.margins));
     this.toolbar.showSteps();
     this.selection = step ? [step] : [];
     this.setTool('select');
@@ -476,12 +484,39 @@ export class EditorView {
 
   private insertStep(mark: StepMark): void {
     if (!this.session || !this.insertion) return;
+    this.position([mark]);
     const inserted = this.session.orderSteps({ insert: mark, ...this.insertion });
     this.setTool('select');
     if (!inserted) return;
     this.selection = [mark];
     this.changed();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+  }
+
+  private get outputType(): string {
+    return this.frames.length > 1 ? 'image/webp' : imageType(this.host.name);
+  }
+
+  private openMargins(): void {
+    const session = this.session;
+    if (!session || this.marginModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    this.settle();
+    this.marginModal = new MarginModal(this.app, this.t, session.frame.state, this.image, this.host.style(),
+      this.firstStep(), this.outputType, (margins) => {
+        this.marginModal = undefined;
+        if (!this.opened) return;
+        if (margins !== undefined && session.setMargins(margins)) {
+          this.selection = [];
+          this.setTool('select');
+          this.changed();
+          const crop = cropOf(session.frame.state, this.image);
+          if (session.frame.state.marks.some((mark) => usesMargin(mark) && !markVisible(mark, crop, margins ?? undefined))) {
+            new Notice(this.t.hiddenMarginMarks);
+          }
+        }
+        this.stage.focus();
+      });
+    this.marginModal.open();
   }
 
   private openStepNumbering(): void {
@@ -578,7 +613,8 @@ export class EditorView {
     const view = this.view();
     const x = view.x + (event.clientX - rect.left) * (view.w / rect.width);
     const y = view.y + (event.clientY - rect.top) * (view.h / rect.height);
-    return { x: Math.min(Math.max(x, 0), this.image.width), y: Math.min(Math.max(y, 0), this.image.height) };
+    const bounds = this.drag?.kind === 'resize' ? this.selectionView() : view;
+    return { x: Math.min(Math.max(x, bounds.x), bounds.x + bounds.w), y: Math.min(Math.max(y, bounds.y), bounds.y + bounds.h) };
   }
 
   private commit(change: () => void): void {
@@ -624,7 +660,7 @@ export class EditorView {
     if (!this.state || this.drag) return;
     const crop = cropOf(this.state, this.image);
     // Text recognition areas are editor guides. Only include one when explicitly picked.
-    this.selection = this.state.marks.filter((mark) => markVisible(mark, crop));
+    this.selection = this.state.marks.filter((mark) => markVisible(mark, crop, this.state!.margins));
     this.setTool('select');
     this.stage.focus();
   }
@@ -632,7 +668,8 @@ export class EditorView {
   private duplicateSelected(): void {
     if (!this.session || this.drag || !this.selection.length) return;
     this.settle();
-    this.selection = this.session.duplicate(this.selection, this.view());
+    this.selection = this.session.duplicate(this.selection, this.selectionView());
+    this.position(this.selection);
     this.changed();
     this.setTool('select');
     this.stage.focus();
@@ -642,7 +679,8 @@ export class EditorView {
     if (!this.session || this.drag || !this.selection.length) return;
     this.settle();
     const gesture = this.session.begin();
-    fitSelection(this.selection, this.view());
+    fitSelection(this.selection, this.selectionView(), this.unit());
+    this.position(this.selection);
     if (gesture.end()) this.changed();
     this.stage.focus();
   }
@@ -734,7 +772,7 @@ export class EditorView {
   // one, focus leaves the image.
   private selectNext(direction: 1 | -1, extend = false): boolean {
     const crop = cropOf(this.state!, this.image);
-    const marks: Item[] = [...this.state!.marks, ...this.textAreas()].filter((mark) => markVisible(mark, crop));
+    const marks: Item[] = [...this.state!.marks, ...this.textAreas()].filter((mark) => markVisible(mark, crop, this.state!.margins));
     const last = this.selection.at(-1);
     const current = last ? marks.indexOf(last) : -1;
     const next = current === -1 ? (direction === 1 ? 0 : marks.length - 1) : current + direction;
@@ -749,6 +787,23 @@ export class EditorView {
     return true;
   }
 
+  // Pixel edits and recognition areas belong to the captured image. Only visual marks extend into margins.
+  private selectionView(): Rect {
+    return this.selection.every((item) => item.type === 'step' || isLineTool(item.type)) ? this.view() : cropOf(this.state!, this.image);
+  }
+
+  private position(items: readonly Item[]): void {
+    if (!this.state?.margins) return;
+    const crop = cropOf(this.state, this.image);
+    for (const item of items) placeInMargin(item, crop);
+  }
+
+  private moveSelected(dx: number, dy: number): Point {
+    const delta = moveSelection(this.selection, this.selectionView(), dx, dy, this.unit(), !!this.state?.margins);
+    if (delta.x || delta.y) this.position(this.selection);
+    return delta;
+  }
+
   private nudge(dx: number, dy: number, resize: boolean, far: boolean): void {
     const mark = this.single;
     if (resize && (!mark || mark.type === 'step')) return;
@@ -758,8 +813,9 @@ export class EditorView {
     if (resize && mark) {
       resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
       roundMark(mark);
+      this.position([mark]);
     } else {
-      const delta = moveSelection(this.selection, this.view(), dx * distance, dy * distance);
+      const delta = this.moveSelected(dx * distance, dy * distance);
       if (!delta.x && !delta.y) return;
     }
     this.nudging = gesture;
@@ -786,6 +842,7 @@ export class EditorView {
   }
 
   private add(item: Item): void {
+    this.position([item]);
     if (item.type === 'text') this.state!.textAreas.push(item);
     else this.state!.marks.push(item);
   }
@@ -833,7 +890,7 @@ export class EditorView {
         this.selection = [];
       } else {
         const mark: Mark = { type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() };
-        this.commit(() => this.state!.marks.push(mark));
+        this.commit(() => this.add(mark));
         this.selection = [mark];
       }
       this.showHint();
@@ -853,19 +910,23 @@ export class EditorView {
     }
     if (drag.kind === 'resize') {
       dragHandle(drag.mark, drag.handle, point, 4 * this.unit());
+      this.position([drag.mark]);
       drag.moved = true;
     } else if (drag.kind === 'crop') {
       this.cropDraft = clampRect(resizeRect(drag.from, drag.handle, point, 8 * this.unit()), this.image);
     } else if (drag.kind === 'move') {
       const dx = point.x - drag.last.x, dy = point.y - drag.last.y;
       if (Math.round(dx) || Math.round(dy)) drag.moved = true;
-      const delta = moveSelection(this.selection, this.view(), dx, dy);
+      const delta = this.moveSelected(dx, dy);
       drag.last.x += delta.x;
       drag.last.y += delta.y;
     } else {
       const shape = this.shape(drag.start, point);
       if (shape.type === 'crop') this.cropDraft = shape;
-      else this.draft = shape;
+      else {
+        this.position([shape]);
+        this.draft = shape;
+      }
     }
     this.render();
   };
@@ -1161,12 +1222,16 @@ export class EditorView {
     if (this.tool === 'arrow') {
       return { type: 'arrow', x1: Math.round(start.x), y1: Math.round(start.y), x2: Math.round(end.x), y2: Math.round(end.y), ...this.host.lineStyle('arrow') };
     }
-    const rect = clampRect(rectBetween(start, end), this.image);
-    if (this.tool === 'crop') return { type: 'crop', ...rect };
+    const bounds = rectBetween(start, end);
+    if (this.tool === 'highlight') return { type: 'highlight', ...bounds, ...this.host.lineStyle('highlight') };
+    if (this.tool === 'crop') return { type: 'crop', ...clampRect(bounds, this.image) };
+    const crop = cropOf(this.state!, this.image);
+    const rect = clampRect({ ...bounds, x: bounds.x - crop.x, y: bounds.y - crop.y }, { width: crop.w, height: crop.h });
+    rect.x += crop.x;
+    rect.y += crop.y;
     if (this.tool === 'text') return { type: 'text', ...rect };
     if (this.tool === 'pixelate') return { type: 'pixelate', ...rect };
-    if (this.tool === 'redact') return { type: 'redact', ...rect, fill: this.redactionFill };
-    return { type: 'highlight', ...rect, ...this.host.lineStyle('highlight') };
+    return { type: 'redact', ...rect, fill: this.redactionFill };
   }
 
   // A drawn crop ends the Crop tool; adjusting one by its handles keeps it, so the next edge can follow.
@@ -1179,7 +1244,7 @@ export class EditorView {
 
   private warnHiddenMarks(): void {
     const crop = cropOf(this.state!, this.image);
-    const hidden = this.state!.marks.filter((mark) => !markVisible(mark, crop)).length;
+    const hidden = this.state!.marks.filter((mark) => !markVisible(mark, crop, this.state!.margins)).length;
     if (hidden) new Notice(this.t.hiddenMarks(hidden));
   }
 
@@ -1247,7 +1312,7 @@ export class EditorView {
       thumb.toggleClass('is-current', index === this.current);
       thumb.setAttribute('aria-pressed', String(index === this.current));
       setTooltip(thumb, label, { placement: 'top' });
-      const crop = cropOf(frame.state, frame.shot.image);
+      const crop = canvasOf(frame.state, frame.shot.image);
       const scale = Math.min(thumbnailSize / crop.w, thumbnailSize / crop.h, 1);
       const canvas = thumb.createEl('canvas', { attr: { 'aria-hidden': 'true' } });
       const ratio = thumb.ownerDocument.defaultView?.devicePixelRatio ?? 1;
@@ -1555,10 +1620,10 @@ export class EditorView {
 
   private showClipping(): void {
     // A wholly hidden paste must remain reachable after deselection, Undo or a change of Frame.
-    const view = cropOf(this.state!, this.image);
-    let clipped = clippedItems(this.selection, view);
+    const crop = cropOf(this.state!, this.image);
+    let clipped = clippedItems(this.selection, crop, this.state!.margins);
     const selected = clipped.size > 0;
-    if (!selected) clipped = clippedItems(this.session!.pastedItems, view);
+    if (!selected) clipped = clippedItems(this.session!.pastedItems, crop, this.state!.margins);
     this.clipping.toggle(clipped.size > 0);
     if (clipped.size) {
       const items = [...clipped].map(([kind, count]) => `${this.t.outsideKinds[kind]} × ${count}`);
@@ -1594,6 +1659,7 @@ export class EditorView {
       this.canvas.height = view.h;
     }
     const cropping = this.tool === 'crop';
+    this.canvas.toggleClass('has-transparent-margins', !cropping && this.state.margins?.fill === null);
     drawShot(this.ctx, this.image, this.state, this.host.style(), {
       view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selection, firstStep: this.firstStep(),
       textAreas: this.host.textAreas(),
@@ -1605,6 +1671,12 @@ export class EditorView {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
     if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return;
     this.settle();
+    const invalid = this.frames.findIndex(({ state, shot }) => marginProblem(state.margins, canvasOf(state, shot.image), this.outputType));
+    if (invalid !== -1) {
+      this.showFrame(invalid);
+      this.openMargins();
+      return;
+    }
     const unchecked = this.session.uncheckedFrame;
     if (unchecked !== -1) {
       this.showForReview(unchecked);
@@ -1644,6 +1716,8 @@ export class EditorView {
         : error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
         : error instanceof StoreError && error.kind === 'changed' ? this.t.replacementChanged
         : error instanceof StoreError && error.kind === 'marks-conflict' ? this.t.replacementMarksConflict
+        : error instanceof StoreError && error.kind === 'transparency' ? this.t.jpegMargins
+        : error instanceof StoreError && error.kind === 'canvas-size' ? this.t.canvasTooLarge
         : error instanceof StoreError && error.kind === 'unsupported' ? this.t.unsupportedFormat : null;
       this.status.setText(reason ?? this.t.saveFailedStatus);
       new Notice(reason ?? this.t.saveFailed);
@@ -1711,6 +1785,7 @@ export class EditorView {
     this.framePicker?.close();
     this.replacementPicker?.close();
     this.stepNumberModal?.close();
+    this.marginModal?.close();
     this.alignment?.close();
     this.presetModal?.close();
     this.unsavedPrompt?.close();

@@ -14,7 +14,7 @@ export function insertionNumber(state: Annotations, image: Size, first: number, 
   const anchor = numbers.get(position.anchor);
   if (anchor === undefined || position.side === 'before') return anchor;
   for (const [step, number] of numbers) {
-    if (number > anchor && markVisible(step, crop)) return number;
+    if (number > anchor && markVisible(step, crop, state.margins)) return number;
   }
   return first + numbers.size;
 }
@@ -22,7 +22,7 @@ export function insertionNumber(state: Annotations, image: Size, first: number, 
 /** Refill only visible step positions. An insertion adds one new position at the end of this Frame. */
 export function orderedMarks(state: Annotations, image: Size, change: StepChange): Mark[] | null {
   const crop = cropOf(state, image);
-  const visible = (mark: Mark): mark is StepMark => mark.type === 'step' && markVisible(mark, crop);
+  const visible = (mark: Mark): mark is StepMark => mark.type === 'step' && markVisible(mark, crop, state.margins);
   const steps = state.marks.filter(visible);
   if ('move' in change) {
     const from = steps.indexOf(change.move);

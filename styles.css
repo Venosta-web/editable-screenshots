@@ -664,6 +664,87 @@
   box-shadow: 0 0 0 1px var(--background-modifier-border);
 }
 
+.modal.editable-screenshots-margins {
+  width: min(94vw, 490px);
+}
+
+.editable-screenshots-margins .modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  font-size: var(--font-ui-small);
+  overflow: auto;
+}
+
+.editable-screenshots-margin-preview {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: clamp(100px, 26vh, 220px);
+  padding: var(--size-4-3);
+  background-color: var(--background-secondary-alt);
+  border-radius: var(--radius-m);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.editable-screenshots-margin-preview canvas {
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: var(--input-shadow);
+}
+
+.editable-screenshots-margin-preview canvas,
+.editable-screenshots-stage canvas.has-transparent-margins {
+  background: repeating-conic-gradient(#ededed 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+}
+
+.editable-screenshots-margin-size {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.editable-screenshots-margin-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-margin-fields input {
+  display: block;
+  margin-top: var(--size-4-1);
+  width: 100%;
+  min-width: 0;
+}
+
+.editable-screenshots-margin-colours,
+.editable-screenshots-margin-colours label {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.editable-screenshots-margins [role="alert"] {
+  color: var(--text-error);
+}
+
+.editable-screenshots-margins [role="alert"]:empty {
+  display: none;
+}
+
+.editable-screenshots-margins .editable-screenshots-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-inline-start: 0;
+  padding: 2px;
+}
+
+.editable-screenshots-margins .editable-screenshots-actions button:first-child {
+  margin-inline-end: auto;
+}
+
 .modal.editable-screenshots-preset {
   width: min(94vw, 460px);
 }

@@ -21,11 +21,11 @@ Requires Obsidian 1.13 or later, on desktop.
 When you save an edited screenshot for the first time, the plugin keeps two files in a folder beside the image:
 
 - the **Original** with the full uncropped image, permanent redactions and any Secure pixelation
-- a JSON file with the crop, the marks and a **fingerprint** of the saved image
+- a JSON file with the crop, canvas margins, marks and a **fingerprint** of the saved image
 
 Both carry the image's name. A [Screenshot sequence](#screenshot-sequences) keeps a folder named `<image>.frames` there instead, with each Frame's Original and one `sequence.json` for all of them. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**).
 
-To restore the Original for a still, clear all marks, the crop and any Text recognition areas. Reset the starting number to 1 and save. This removes the separate editing files. Pixels covered by saved redactions or Secure pixelation stay covered.
+To restore the Original for a still, clear all marks, the crop, canvas margins and any Text recognition areas. Reset the starting number to 1 and save. This removes the separate editing files. Pixels covered by saved redactions or Secure pixelation stay covered.
 
 The fingerprint lets the plugin find the Original again when the name no longer leads to it:
 
@@ -132,6 +132,14 @@ Redaction applies to the edited image or Frame. Check other copies, authored tex
 
 PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
 
+### Add space around a screenshot
+
+Choose **More → Canvas margins**. Enter the number of pixels to add on each side of the crop. Choose a colour or check **Transparent**, then select **Apply**. The chequered preview shows where the note background will show through. PNG and WebP support transparency. JPEG needs a solid colour.
+
+Place a step marker in the extra space or draw an arrow from the margin to a control. Highlights can extend into the margins too. Redaction, pixelation and Text recognition areas work on the captured image.
+
+Margins belong to the current Frame. Resizing them keeps marks aligned with the capture. **Crop** shows the Original so you can adjust the visible area separately. **Clear margins** followed by **Apply** removes the extra space. Marks that no longer fit stay editable when you add the space back.
+
 ### Reuse a layout
 
 After saving a screenshot, choose **More → Reuse last crop** or **Reuse last redactions** on the next image. The editor remembers each separately on this device, using the active Frame when you save. Saving an image without a crop or redactions keeps the previous ones available.
@@ -184,7 +192,7 @@ A **Screenshot sequence** shows several screenshots in one place, one after anot
 
 When a PNG or JPEG screenshot gets its second Frame, saving turns it into a WebP: `Setup.png` becomes `Setup.webp`, and Obsidian updates the links to it. If **Files and links → Automatically update internal links** is off, Obsidian asks first. Deleting Frames down to one makes it an ordinary screenshot again, still a WebP.
 
-Frames of different sizes aren't scaled. The sequence is as wide and as tall as its largest Frame, and smaller Frames are centred on a transparent background, which shows the note's background.
+Frames of different sizes aren't scaled. The widest Frame sets the width and the tallest sets the height, including each Frame's canvas margins. Smaller Frames are centred on a transparent background, which shows the note's background.
 
 [Text in screenshots](#text-in-screenshots) reads every Frame and writes their text into the one Image text section, in Frame order. Text recognition areas belong to the Frame they're drawn on; a Frame without any is read whole.
 

@@ -12,6 +12,7 @@ interface ToolbarActions {
   setupTool(id: ToolId, button: HTMLButtonElement): void;
   style(): Menu | null;
   selectAll: () => void;
+  margins: () => void;
   stepNumbering: () => void;
   showSteps: () => void;
   steps: StepActions;
@@ -144,6 +145,7 @@ export class EditorToolbar {
         .onClick(() => actions.choose(tool.id)));
     }
     menu.addSeparator();
+    menu.addItem((item) => item.setTitle(t.canvasMargins).setIcon('frame').onClick(actions.margins));
     menu.addItem((item) => item.setTitle(t.stepNumbering).setIcon('list-ordered').onClick(actions.stepNumbering));
     menu.addItem((item) => item.setTitle(t.stepList).setIcon('list').onClick(actions.showSteps));
     menu.addItem((item) => item.setTitle(t.selectAllMarks).setIcon('square-dashed').onClick(actions.selectAll));

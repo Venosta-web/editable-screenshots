@@ -1,10 +1,10 @@
 // A selection holds references to the current Frame's items. It never becomes part of the editing format.
 import { markBounds, moveMark, shotUnit, stepRadius, type Annotations, type Item, type Point, type Rect } from './marks';
+import { itemView, type Margins } from './margins';
 
 // Keep the same translation for every member, including both ends of each arrow. An item that
 // already crosses the crop can move back in without forcing the rest of the group to jump.
-function translation(items: readonly Item[], view: Rect, dx: number, dy: number, duplicate = false): Point {
-  const unit = shotUnit(view.w);
+function translation(items: readonly Item[], view: Rect, dx: number, dy: number, unit: number, duplicate = false): Point {
   let left = Infinity, right = Infinity, up = Infinity, down = Infinity;
   for (const item of items) {
     const { x, y, w, h } = markBounds(item, unit);
@@ -23,9 +23,9 @@ function translation(items: readonly Item[], view: Rect, dx: number, dy: number,
 }
 
 /** Round the displacement once, never the individual coordinates or sizes. */
-export function moveSelection(items: readonly Item[], view: Rect, dx: number, dy: number): Point {
+export function moveSelection(items: readonly Item[], view: Rect, dx: number, dy: number, unit = shotUnit(view.w), constrain = false): Point {
   const x = Math.round(dx), y = Math.round(dy);
-  const delta = items.length > 1 ? translation(items, view, x, y) : { x, y };
+  const delta = items.length > 1 || constrain ? translation(items, view, x, y, unit) : { x, y };
   for (const item of items) moveMark(item, delta.x, delta.y);
   return delta;
 }
@@ -43,20 +43,21 @@ export function appendItems(state: Annotations, items: readonly Item[]): void {
   }
 }
 
-export function duplicateSelection(state: Annotations, items: readonly Item[], view: Rect): Item[] {
+export function duplicateSelection(state: Annotations, items: readonly Item[], view: Rect, unit = shotUnit(view.w)): Item[] {
   const copies = structuredClone(selectedItems(state, items));
-  const distance = Math.round(16 * shotUnit(view.w));
-  const delta = translation(copies, view, distance, distance, true);
+  const distance = Math.round(16 * unit);
+  const delta = translation(copies, view, distance, distance, unit, true);
   for (const copy of copies) moveMark(copy, delta.x, delta.y);
   appendItems(state, copies);
   return copies;
 }
 
 /** Include fully hidden items and the radius of a step, even when its centre is visible. */
-export function clippedItems(items: readonly Item[], view: Rect): Map<Item['type'], number> {
+export function clippedItems(items: readonly Item[], crop: Rect, margins?: Margins): Map<Item['type'], number> {
   const clipped = new Map<Item['type'], number>();
-  const unit = shotUnit(view.w);
+  const unit = shotUnit(crop.w);
   for (const item of items) {
+    const view = itemView(item, crop, margins);
     const { x, y, w, h } = markBounds(item, unit);
     if (x < view.x || y < view.y || x + w > view.x + view.w || y + h > view.y + view.h) {
       clipped.set(item.type, (clipped.get(item.type) ?? 0) + 1);
@@ -67,8 +68,7 @@ export function clippedItems(items: readonly Item[], view: Rect): Map<Item['type
 
 /** Fit is explicit. Translate the group intact when possible, otherwise shrink it uniformly.
  * Step radii depend on the destination width and stay fixed when their centres move. */
-export function fitSelection(items: readonly Item[], view: Rect): void {
-  const unit = shotUnit(view.w);
+export function fitSelection(items: readonly Item[], view: Rect, unit = shotUnit(view.w)): void {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, radius = 0;
   for (const item of items) {
     const { x, y, w, h } = markBounds(item, unit);

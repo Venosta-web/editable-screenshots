@@ -92,10 +92,10 @@ export class StepList {
   update(state: Annotations, crop: Rect, first: number, selection: Item | null): void {
     if (!this.visible) return;
     const steps = state.marks.filter((mark) => mark.type === 'step');
-    const selected = selection?.type === 'step' && markVisible(selection, crop) ? selection : undefined;
+    const selected = selection?.type === 'step' && markVisible(selection, crop, state.margins) ? selection : undefined;
     const previous = [...this.rows.keys()];
     const rebuild = first !== this.first || previous.length !== steps.length ||
-      steps.some((step, i) => step !== previous[i] || this.rows.get(step)!.disabled === markVisible(step, crop));
+      steps.some((step, i) => step !== previous[i] || this.rows.get(step)!.disabled === markVisible(step, crop, state.margins));
     if (rebuild) {
       // Undo and Redo replace marker objects. Keep keyboard focus in the editor when their rows disappear.
       if (this.list.contains(this.root.ownerDocument.activeElement)) this.root.focus({ preventScroll: true });
@@ -104,7 +104,7 @@ export class StepList {
       this.rows.clear();
       this.list.empty();
       this.hint.setText(steps.length ? this.t.stepListHint(altLabel(this.t)) : this.t.emptyStepList);
-      for (const [i, step] of steps.entries()) this.addRow(step, first + i, markVisible(step, crop));
+      for (const [i, step] of steps.entries()) this.addRow(step, first + i, markVisible(step, crop, state.margins));
     }
     for (const [step, button] of this.rows) {
       button.setAttribute('aria-pressed', String(step === selected));

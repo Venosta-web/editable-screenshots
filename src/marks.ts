@@ -2,6 +2,7 @@
 // Original, so moving the crop never moves a mark. Nothing here touches Obsidian or the DOM.
 import { defaultStepStyle, isColour, isStepSize, stepRadii, type StepStyle } from './stepStyle';
 import { isStartingNumber, numbering } from './stepNumbering';
+import { itemView, usesMargin, validMargins, withMargins, type Margins } from './margins';
 import { arrowHeadAngle, arrowHeads, defaultLineStyle, type LineStyle } from './lineStyle';
 
 export interface Point { x: number; y: number }
@@ -9,9 +10,9 @@ export interface Rect { x: number; y: number; w: number; h: number }
 export interface Size { width: number; height: number }
 
 // Each Step marker keeps its own Step style (ADR 0004).
-export interface StepMark extends StepStyle { type: 'step'; x: number; y: number }
-export interface ArrowMark extends LineStyle { type: 'arrow'; x1: number; y1: number; x2: number; y2: number }
-export interface HighlightMark extends Rect, LineStyle { type: 'highlight' }
+export interface StepMark extends StepStyle { type: 'step'; x: number; y: number; margin?: true }
+export interface ArrowMark extends LineStyle { type: 'arrow'; x1: number; y1: number; x2: number; y2: number; margin?: true }
+export interface HighlightMark extends Rect, LineStyle { type: 'highlight'; margin?: true }
 export type LineMark = ArrowMark | HighlightMark;
 export interface RedactionMark extends Rect { type: 'redact'; fill: string }
 export type StyledMark = StepMark | LineMark | RedactionMark;
@@ -26,11 +27,12 @@ export interface TextArea extends Rect { type: 'text' }
 export type Item = Mark | TextArea;
 
 // Stills and sequences share the Editing format (ADR 25).
-export const editingFormatVersion = 3;
+export const editingFormatVersion = 4;
 
 export interface Annotations {
   version: 1 | 2;
   crop: Rect | null;
+  margins?: Margins;
   marks: Mark[];
   textAreas: TextArea[];
 }
@@ -68,6 +70,11 @@ export function formatFor(state: Annotations): Annotations['version'] {
   return state.marks.some((mark) => mark.type === 'redact') ? 2 : 1;
 }
 
+export function recordVersion(state: Annotations, startingNumber?: number): number {
+  if (state.margins || state.marks.some(usesMargin)) return editingFormatVersion;
+  return startingNumber ? 3 : formatFor(state);
+}
+
 export function shotUnit(width: number): number {
   return Math.max(width, referenceWidth) / referenceWidth;
 }
@@ -78,6 +85,10 @@ export function fullCrop(image: Size): Rect {
 
 export function cropOf(state: Annotations, image: Size): Rect {
   return state.crop ?? fullCrop(image);
+}
+
+export function canvasOf(state: Annotations, image: Size): Rect {
+  return withMargins(cropOf(state, image), state.margins);
 }
 
 export function rectBetween(start: Point, end: Point): Rect {
@@ -105,13 +116,19 @@ function isMarkType(value: unknown): value is MarkType {
 // including individual Frames under the sequence's version. Missing fields on a known mark remain repairable.
 export function supportsAnnotations(record: unknown): boolean {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
-  const { version, marks, startingNumber } = record as { version?: unknown; marks?: unknown; startingNumber?: unknown };
+  const { version, marks, startingNumber, margins } = record as Record<string, unknown>;
+  if (margins !== undefined && !validMargins(margins)) return false;
   if (version !== undefined) {
     if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || version > editingFormatVersion) return false;
     if (version === 3 && !isStartingNumber(startingNumber)) return false;
+    if (version === 4 && startingNumber !== undefined && !isStartingNumber(startingNumber)) return false;
   }
   if (marks === undefined) return true;
-  return Array.isArray(marks) && marks.every((mark: unknown) => isMarkType((mark as { type?: unknown } | null)?.type));
+  return Array.isArray(marks) && marks.every((mark: unknown) => {
+    if (!mark || typeof mark !== 'object') return false;
+    const { type, margin } = mark as Record<string, unknown>;
+    return isMarkType(type) && (margin === undefined || (margin === true && (type === 'step' || type === 'arrow' || type === 'highlight')));
+  });
 }
 
 // Reads the JSON beside an Original, salvaging intact marks from damaged records. This is safe for editing
@@ -125,7 +142,8 @@ export function readAnnotations(text: string, image: Size, stepFallback = defaul
     return state;
   }
   if (!data || typeof data !== 'object') return state;
-  const record = data as { crop?: Record<string, unknown>; marks?: unknown; textAreas?: unknown };
+  const record = data as { crop?: Record<string, unknown>; marks?: unknown; textAreas?: unknown; margins?: unknown };
+  if (validMargins(record.margins)) state.margins = record.margins;
   const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
   const crop = record.crop;
   if (crop && markFields.highlight.every((key) => finite(crop[key]))) {
@@ -149,6 +167,7 @@ export function readAnnotations(text: string, image: Size, stepFallback = defaul
       read.size = isStepSize(values.size) ? values.size : defaultLineStyle.size;
       read.colour = isColour(values.colour) ? values.colour : legacyLineColour;
     }
+    if (values.margin === true && (read.type === 'step' || read.type === 'arrow' || read.type === 'highlight')) read.margin = true;
     state.marks.push(read);
   }
   for (const area of Array.isArray(record.textAreas) ? record.textAreas : []) {
@@ -187,7 +206,7 @@ export function serializeAnnotations(state: Annotations, record?: MarksRecord): 
   const areas = textAreas.map(({ x, y, w, h }) => ({ x, y, w, h }));
   const start = numbering(record?.startingNumber);
   const data = {
-    version: start.startingNumber ? editingFormatVersion : formatFor(state), ...start, crop, marks,
+    version: recordVersion(state, start.startingNumber), ...start, crop, margins: state.margins, marks,
     ...(areas.length ? { textAreas: areas } : {}),
     ...(record?.fingerprint ? { fingerprint: record.fingerprint } : {}),
     ...(record?.burned ? { burned: true } : {}),
@@ -214,6 +233,10 @@ export function screenshotTextAreas(state: Annotations): Rect[] | null {
     const right = Math.min(area.x + area.w, crop.x + crop.w);
     const bottom = Math.min(area.y + area.h, crop.y + crop.h);
     if (right - left >= 1 && bottom - top >= 1) areas.push({ x: left - crop.x, y: top - crop.y, w: right - left, h: bottom - top });
+  }
+  if (state.margins) for (const area of areas) {
+    area.x += state.margins.left;
+    area.y += state.margins.top;
   }
   return areas.sort((a, b) => a.y - b.y || a.x - b.x);
 }
@@ -249,7 +272,8 @@ export function pixelationKey(state: Annotations): string {
 }
 
 // A mark outside the crop is kept but not drawn, so widening the crop brings it back.
-export function markVisible(mark: Item, crop: Rect): boolean {
+export function markVisible(mark: Item, capture: Rect, margins?: Margins): boolean {
+  const crop = itemView(mark, capture, margins);
   const inside = (x: number, y: number) => x >= crop.x && x <= crop.x + crop.w && y >= crop.y && y <= crop.y + crop.h;
   if (mark.type === 'step') return inside(mark.x, mark.y);
   if (mark.type === 'arrow') return inside(mark.x2, mark.y2);
