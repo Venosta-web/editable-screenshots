@@ -6,6 +6,7 @@ import {
 import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
 import { usesMargin } from './margins';
 import { drawLabel } from './drawLabel';
+import { drawMagnifier } from './drawMagnifier';
 import { isColour, type StepColours } from './stepStyle';
 
 export interface MarkStyle {
@@ -43,7 +44,8 @@ function drawHandles(ctx: Canvas2D, handles: HandlePoint[], unit: number): void 
   }
 }
 
-function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: number, number: number | undefined, style: MarkStyle) {
+function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Exclude<Mark, { type: 'magnifier' }>,
+  unit: number, number: number | undefined, style: MarkStyle, origin?: Rect) {
   ctx.save();
   if (mark.type === 'redact') {
     // Cover every touched source pixel. Fractional edges would blend in the very pixels being removed.
@@ -60,12 +62,13 @@ function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: num
       small.width = Math.max(1, Math.ceil(w / block));
       small.height = Math.max(1, Math.ceil(h / block));
       const smallCtx = small.getContext('2d');
-      if (smallCtx) {
-        smallCtx.imageSmoothingQuality = 'high';
-        smallCtx.drawImage(image, x, y, w, h, 0, 0, small.width, small.height);
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(small, 0, 0, small.width, small.height, x, y, w, h);
-      }
+      if (!smallCtx) throw new Error('Could not draw the pixelation');
+      smallCtx.imageSmoothingQuality = 'high';
+      smallCtx.drawImage(image, x - (origin?.x ?? 0), y - (origin?.y ?? 0), w, h, 0, 0, small.width, small.height);
+      ctx.imageSmoothingEnabled = false;
+      // Transparent blocks must replace the underlying pixels instead of blending with them.
+      if (origin) ctx.clearRect(x, y, w, h);
+      ctx.drawImage(small, 0, 0, small.width, small.height, x, y, w, h);
     }
   } else if (mark.type === 'label') {
     drawLabel(ctx, mark, style.font);
@@ -154,6 +157,21 @@ function clip(ctx: Canvas2D, rect: Rect): void {
   ctx.clip();
 }
 
+// Build one native-resolution layer per paint, shared by every Magnifier. Exclude hidden pixels
+// before downsampling, then restore solid Redactions wherever a pixelation crosses one.
+function visiblePixels(image: ImageBitmap, crop: Rect, marks: Mark[], unit: number, style: MarkStyle): HTMLCanvasElement {
+  const { ctx, canvas } = newCanvas(crop.w, crop.h, 'Could not draw the visible image');
+  ctx.translate(-crop.x, -crop.y);
+  ctx.drawImage(image, 0, 0);
+  const cover = () => {
+    for (const mark of marks) if (mark.type === 'redact') drawMark(ctx, image, mark, unit, undefined, style);
+  };
+  cover();
+  for (const mark of marks) if (mark.type === 'pixelate') drawMark(ctx, canvas, mark, unit, undefined, style, crop);
+  cover();
+  return canvas;
+}
+
 export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, style: MarkStyle, options: DrawOptions): void {
   const { view, showHidden = false, draft = null, selected = [], firstStep = 1, textAreas = false } = options;
   const crop = cropOf(state, image);
@@ -164,6 +182,9 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
   const areas: TextArea[] = textAreas ? state.textAreas.filter((area) => showHidden || markVisible(area, crop)) : [];
   if (draft?.type === 'text') areas.push(draft);
   else if (draft) marks.push(draft);
+  // Crop mode exposes the Original for adjusting the Crop. Suppress the insets while doing so.
+  const pixels = (!showHidden || options.overlay) && marks.some((mark) => mark.type === 'magnifier')
+    ? visiblePixels(image, crop, marks, unit, style) : null;
   ctx.save();
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.translate(-view.x, -view.y);
@@ -180,7 +201,8 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
     ctx.save();
     clip(ctx, crop);
   }
-  ctx.drawImage(image, 0, 0);
+  if (pixels && !showHidden) ctx.drawImage(pixels, crop.x, crop.y);
+  else ctx.drawImage(image, 0, 0);
   if (margins) ctx.restore();
   if (options.overlay) {
     const { image: previous, bounds, opacity } = options.overlay;
@@ -190,6 +212,7 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
     ctx.restore();
   }
   for (const type of markOrder) {
+    if (type === 'pixelate' && pixels && !showHidden) continue;
     for (const mark of marks) {
       if (mark.type !== type) continue;
       const confined = margins && !usesMargin(mark);
@@ -197,7 +220,9 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
         ctx.save();
         clip(ctx, crop);
       }
-      drawMark(ctx, image, mark, unit, numbers.get(mark), style);
+      if (mark.type === 'magnifier') {
+        if (pixels) drawMagnifier(ctx, pixels, crop, mark, unit, selected.includes(mark));
+      } else drawMark(ctx, image, mark, unit, numbers.get(mark), style);
       if (confined) ctx.restore();
     }
   }
@@ -224,6 +249,19 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
     if (selected.length === 1) drawHandles(ctx, markHandles(item), unit);
   }
   ctx.restore();
+}
+
+/** A bounded preview shared by the margin and magnifier dialogs. */
+export function drawPreview(canvas: HTMLCanvasElement, image: ImageBitmap, state: Annotations, style: MarkStyle, firstStep: number): void {
+  const view = canvasOf(state, image);
+  const scale = Math.min(900 / view.w, 400 / view.h, 1);
+  canvas.width = Math.max(1, Math.round(view.w * scale));
+  canvas.height = Math.max(1, Math.round(view.h * scale));
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(canvas.width / view.w, canvas.height / view.h);
+    drawShot(ctx, image, state, style, { view, firstStep });
+  }
 }
 
 export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: number, handles = true): void {

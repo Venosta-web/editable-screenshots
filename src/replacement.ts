@@ -2,6 +2,7 @@
 import { isScreenshotPath, pastedExtensions } from './files';
 import { fingerprintOf } from './fingerprint';
 import { usesMargin } from './margins';
+import { magnifierBox } from './magnifier';
 import { clampRect, fullCrop, redactions, type Annotations, type Item, type Rect, type Size } from './marks';
 import type { StillTarget } from './store/store';
 import { screenshotMime } from './webp';
@@ -107,6 +108,14 @@ export function transferAnnotations(previous: Annotations, from: Size, to: Size,
       mark.x = x(mark.x);
       mark.y = y(mark.y);
       if (!mark.margin && off(mark.x, mark.y)) report(mark.type, true);
+    } else if (mark.type === 'magnifier') {
+      mark.x = x(mark.x);
+      mark.y = y(mark.y);
+      mark.source = resize(mark.source, mark.type);
+      const { w, h } = magnifierBox(mark);
+      if (!mark.margin && (off(mark.x, mark.y) || off(mark.x + w, mark.y + h))) {
+        report(mark.type, mark.x >= to.width || mark.y >= to.height || mark.x + w <= 0 || mark.y + h <= 0);
+      }
     } else {
       if (mark.type === 'label' && mark.target) {
         mark.target = { x: x(mark.target.x), y: y(mark.target.y) };

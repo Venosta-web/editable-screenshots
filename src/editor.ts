@@ -7,6 +7,8 @@ import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
 import { imageType } from './files';
 import { MarginModal } from './marginModal';
+import { MagnifierModal } from './magnifierModal';
+import { keepInside, newMagnifier, type Magnifier } from './magnifier';
 import { LabelModal } from './labelModal';
 import type { TextLabel } from './textLabel';
 import { marginProblem, placeInMargin, usesMargin } from './margins';
@@ -121,6 +123,10 @@ function isStyledMark(mark: Item | null): mark is StyledMark {
   return mark?.type === 'step' || mark?.type === 'highlight' || mark?.type === 'arrow' || mark?.type === 'redact';
 }
 
+function hasStyleOptions(mark: Item | null): boolean {
+  return mark?.type === 'label' || mark?.type === 'magnifier' || isStyledMark(mark);
+}
+
 function isStyleTool(tool: ToolId): tool is StyleTool {
   return tool === 'step' || tool === 'redact' || isLineTool(tool);
 }
@@ -218,6 +224,7 @@ export class EditorView {
   private stepNumberModal?: StepNumberModal;
   private marginModal?: MarginModal;
   private labelModal?: LabelModal;
+  private magnifierModal?: MagnifierModal;
   private insertion?: StepInsertion;
   private alignment?: AlignmentModal;
   private presetModal?: PresetModal;
@@ -272,7 +279,7 @@ export class EditorView {
         if (isStyleTool(id)) this.setUpStyleButton(id, element);
       },
       style: () => {
-        if (this.single?.type === 'label' || isStyledMark(this.single)) return this.selectionMenu();
+        if (hasStyleOptions(this.single)) return this.selectionMenu();
         return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
       },
       selectAll: () => this.selectAll(),
@@ -335,6 +342,7 @@ export class EditorView {
       if (!this.state || this.tool !== 'select' || this.drag) return;
       const mark = this.hit(this.point(event));
       if (mark?.type === 'label') this.openLabel(mark);
+      if (mark?.type === 'magnifier') this.openMagnifier(mark);
     });
     this.status.setText(t.loading);
     this.updateControls();
@@ -527,6 +535,23 @@ export class EditorView {
     this.marginModal.open();
   }
 
+  private openMagnifier(mark: Magnifier): void {
+    const state = this.state;
+    if (!state || this.magnifierModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    this.settle();
+    this.magnifierModal = new MagnifierModal(this.app, this.t, mark, state, this.image, this.host.style(), this.firstStep(), (next) => {
+      this.magnifierModal = undefined;
+      if (!this.opened || this.state !== state) return;
+      this.stage.focus();
+      if (!next || !state.marks.includes(mark)) return;
+      const gesture = this.session!.begin();
+      Object.assign(mark, next);
+      if (!next.margin) delete mark.margin;
+      if (gesture.end()) this.changed();
+    });
+    this.magnifierModal.open();
+  }
+
   private openLabel(previous?: TextLabel, at?: Point): void {
     const state = this.state;
     if (!state || this.labelModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
@@ -606,6 +631,10 @@ export class EditorView {
     else if (tool.id !== 'crop') hint += ` ${t.placeKeysHint}`;
     if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
     const frame = this.frames.length > 1 ? `${t.frameLabel(this.current + 1, this.frames.length)} · ` : '';
+    if (this.single?.type === 'magnifier') {
+      this.status.setText(frame + t.magnifierHint);
+      return;
+    }
     if (this.selection.length > 1) {
       const key = this.host.preferences.duplicateShortcut;
       this.status.setText(frame + t.selectionHint(this.selection.length, key ? shortcutLabel(t, key) : t.duplicateMarks));
@@ -649,7 +678,9 @@ export class EditorView {
     const view = this.view();
     const x = view.x + (event.clientX - rect.left) * (view.w / rect.width);
     const y = view.y + (event.clientY - rect.top) * (view.h / rect.height);
-    const bounds = this.drag?.kind === 'resize' ? this.selectionView() : view;
+    const bounds = this.drag?.kind === 'resize'
+      ? this.drag.mark.type === 'magnifier' ? cropOf(this.state!, this.image) : this.selectionView()
+      : view;
     return { x: Math.min(Math.max(x, bounds.x), bounds.x + bounds.w), y: Math.min(Math.max(y, bounds.y), bounds.y + bounds.h) };
   }
 
@@ -715,7 +746,7 @@ export class EditorView {
     if (!this.session || this.drag || !this.selection.length) return;
     this.settle();
     const gesture = this.session.begin();
-    fitSelection(this.selection, this.selectionView(), this.unit());
+    fitSelection(this.selection, this.selectionView(), this.unit(), cropOf(this.state!, this.image));
     this.position(this.selection);
     if (gesture.end()) this.changed();
     this.stage.focus();
@@ -739,7 +770,7 @@ export class EditorView {
   }
 
   private onKey = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || event.isComposing || !this.state || this.drag || this.labelModal) return;
+    if (event.defaultPrevented || event.isComposing || !this.state || this.drag || this.labelModal || this.magnifierModal) return;
     if (isInputTarget(event.target)) {
       // Enter commits the Frame interval without saving the Screenshot.
       if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
@@ -790,8 +821,11 @@ export class EditorView {
   private onStageKey(event: KeyboardEvent): boolean {
     const { ctrlKey, metaKey, altKey, shiftKey } = event;
     if (ctrlKey || metaKey) return false;
-    if (event.key === 'F2' && !altKey && !shiftKey && this.single?.type === 'label') {
-      this.openLabel(this.single);
+    if (event.key === 'F2' && !altKey && !shiftKey) {
+      const mark = this.single;
+      if (mark?.type === 'label') this.openLabel(mark);
+      else if (mark?.type === 'magnifier') this.openMagnifier(mark);
+      else return false;
       return true;
     }
     if (event.key === 'Tab' && !altKey && this.tool !== 'crop') return this.selectNext(shiftKey ? -1 : 1);
@@ -822,14 +856,15 @@ export class EditorView {
     if (!mark) return false;
     this.selection = extend ? [...this.selection, mark] : [mark];
     this.render();
-    if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length));
+    if (this.single?.type === 'magnifier') this.showHint();
+    else if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length));
     else this.showHint();
     return true;
   }
 
   // Pixel edits and recognition areas belong to the captured image. Only visual marks extend into margins.
   private selectionView(): Rect {
-    return this.selection.every((item) => item.type === 'step' || item.type === 'label' || isLineTool(item.type))
+    return this.selection.every((item) => item.type === 'step' || item.type === 'label' || item.type === 'magnifier' || isLineTool(item.type))
       ? this.view() : cropOf(this.state!, this.image);
   }
 
@@ -840,7 +875,8 @@ export class EditorView {
   }
 
   private moveSelected(dx: number, dy: number): Point {
-    const delta = moveSelection(this.selection, this.selectionView(), dx, dy, this.unit(), !!this.state?.margins);
+    const constrain = !!this.state?.margins || this.single?.type === 'magnifier';
+    const delta = moveSelection(this.selection, this.selectionView(), dx, dy, this.unit(), constrain);
     if (delta.x || delta.y) this.position(this.selection);
     return delta;
   }
@@ -854,6 +890,7 @@ export class EditorView {
     if (resize && mark) {
       resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
       roundMark(mark);
+      if (mark.type === 'magnifier') Object.assign(mark.source, keepInside(mark.source, cropOf(this.state!, this.image)));
       this.position([mark]);
     } else {
       const delta = this.moveSelected(dx * distance, dy * distance);
@@ -872,6 +909,13 @@ export class EditorView {
       this.openLabel();
       return true;
     }
+    if (this.tool === 'magnifier') {
+      const crop = cropOf(this.state!, this.image);
+      const w = Math.max(1, Math.round(crop.w / 5)), h = Math.max(1, Math.round(crop.h / 8));
+      const source = { x: crop.x + Math.round((crop.w - w) / 2), y: crop.y + Math.round((crop.h - h) / 2), w, h };
+      this.addMagnifier(newMagnifier(source, crop, this.view(), this.host.lineStyle('highlight').colour));
+      return true;
+    }
     const lineStyle = isLineTool(this.tool) ? this.host.lineStyle(this.tool) : undefined;
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), this.host.stepStyle(), lineStyle);
     if (this.insertion && mark.type === 'step') {
@@ -884,6 +928,12 @@ export class EditorView {
     this.render();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
     return true;
+  }
+
+  private addMagnifier(mark: Magnifier): void {
+    this.commit(() => this.add(mark));
+    this.selection = [mark];
+    this.setTool('select');
   }
 
   private add(item: Item): void {
@@ -963,6 +1013,9 @@ export class EditorView {
     }
     if (drag.kind === 'resize') {
       dragHandle(drag.mark, drag.handle, point, 4 * this.unit());
+      if (drag.mark.type === 'magnifier' && drag.handle === 'start') {
+        Object.assign(drag.mark.source, keepInside(drag.mark.source, cropOf(this.state!, this.image)));
+      }
       this.position([drag.mark]);
       drag.moved = true;
     } else if (drag.kind === 'crop') {
@@ -1015,15 +1068,17 @@ export class EditorView {
     this.draft = null;
     this.cropDraft = null;
     const minimum = 4 * this.unit();
-    const big = shape.type === 'arrow'
-      ? Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) >= minimum * 2
-      : shape.type !== 'step' && shape.w >= minimum && shape.h >= minimum;
+    const drawn = shape.type === 'magnifier' ? shape.source : shape;
+    const big = 'x1' in drawn
+      ? Math.hypot(drawn.x2 - drawn.x1, drawn.y2 - drawn.y1) >= minimum * 2
+      : 'w' in drawn && drawn.w >= minimum && drawn.h >= minimum;
     if (!big) {
       this.render();
       this.status.setText(shape.type === 'arrow' ? this.t.tooShort : this.t.tooSmall);
       return;
     }
     if (shape.type === 'crop') this.applyCrop(shape);
+    else if (shape.type === 'magnifier') this.addMagnifier(shape);
     else this.commit(() => this.add(shape));
   };
 
@@ -1069,6 +1124,10 @@ export class EditorView {
     const { t } = this;
     const menu = new Menu();
     const selected = this.single;
+    if (selected?.type === 'magnifier') {
+      menu.addItem((item) => item.setTitle(t.editMagnifier).setIcon('zoom-in').onClick(() => this.openMagnifier(selected)));
+      menu.addSeparator();
+    }
     if (selected?.type === 'label') {
       menu.addItem((item) => item.setTitle(t.editLabel).setIcon('pencil').onClick(() => this.openLabel(selected)));
       menu.addSeparator();
@@ -1286,6 +1345,7 @@ export class EditorView {
     const rect = clampRect({ ...bounds, x: bounds.x - crop.x, y: bounds.y - crop.y }, { width: crop.w, height: crop.h });
     rect.x += crop.x;
     rect.y += crop.y;
+    if (this.tool === 'magnifier') return newMagnifier(rect, crop, this.view(), this.host.lineStyle('highlight').colour);
     if (this.tool === 'text') return { type: 'text', ...rect };
     if (this.tool === 'pixelate') return { type: 'pixelate', ...rect };
     return { type: 'redact', ...rect, fill: this.redactionFill };
@@ -1698,7 +1758,7 @@ export class EditorView {
       this.showClipping();
       if (this.toolbar.steps.open) this.toolbar.steps.update(this.state, cropOf(this.state, this.image), this.firstStep(), this.single);
     }
-    const style = this.single?.type === 'label' || isStyledMark(this.single) ? 'selection'
+    const style = hasStyleOptions(this.single) ? 'selection'
       : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
     this.toolbar.context(style, this.selection.length > 0, this.tool === 'crop', !!this.state.crop);
     if (this.frame) return;
@@ -1845,6 +1905,7 @@ export class EditorView {
     this.stepNumberModal?.close();
     this.marginModal?.close();
     this.labelModal?.close();
+    this.magnifierModal?.close();
     this.alignment?.close();
     this.presetModal?.close();
     this.unsavedPrompt?.close();

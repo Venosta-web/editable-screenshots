@@ -24,6 +24,8 @@ let canvas: Control;
 let reviewed: Control;
 let presetName: Control;
 let labelText: Control;
+let zoom: Control;
+let border: Control;
 const presetChecks = new Map<string, Control>();
 const images: Control[] = [];
 const pickReplacement = vi.fn();
@@ -54,6 +56,8 @@ class Control extends EventTarget {
     if (tag === 'button' && label) buttons.set(label, child);
     if (tag === 'input' && options?.attr?.type === 'checkbox') reviewed = child;
     if (tag === 'input' && options?.type === 'text') presetName = child;
+    if (tag === 'input' && options?.type === 'range') zoom = child;
+    if (tag === 'input' && options?.type === 'color') border = child;
     if (tag === 'input' && options?.type === 'checkbox' && options.value) presetChecks.set(options.value, child);
     if (tag === 'textarea') {
       child.tagName = 'TEXTAREA';
@@ -61,7 +65,7 @@ class Control extends EventTarget {
     }
     if (tag === 'canvas' && options?.attr?.role === 'img') {
       if (label === stringsFor(language).labelPreview) child.getContext = () => ({ scale() {} });
-      else canvas = child;
+      else if (label !== stringsFor(language).magnifierPreview) canvas = child;
     }
     if (tag === 'img') {
       child.src = options?.attr?.src;
@@ -287,6 +291,31 @@ describe('Selecting marks in the editor', () => {
     expect(saved.marks).toMatchObject([{ type: 'label', style: 'warning', text: 'Größe prüfen\nÄnderungen übernehmen' }]);
     expect(presets()[0]!.state.marks).toEqual(saved.marks);
     expect(saved.textAreas).toEqual([]);
+    review.close();
+  });
+
+  it('draws a Magnifier, moves the source, edits its style and undoes a duplicate', async () => {
+    const { editor, review, save } = await setup();
+    await key(review, 'e');
+    more(t.toolMagnifier);
+    pointer('pointerdown', 70, 90);
+    pointer('pointermove', 150, 130);
+    pointer('pointerup', 150, 130);
+    expect(stage.dataset).toMatchObject({ tool: 'select' });
+    expect(await key(editor(), 'ArrowRight', { altKey: true }, stage)).toBe(true);
+    expect(await key(editor(), 'F2', {}, stage)).toBe(true);
+    expect(zoom.value).toBe('2');
+    zoom.value = '3';
+    border.value = '#167fab';
+    expect(await key(editor(), 'Enter', {}, zoom)).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    buttons.get(t.apply)!.click();
+    await mod(editor(), 'd');
+    await mod(editor(), 'z');
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toMatchObject([{
+      type: 'magnifier', source: { x: 71, y: 90, w: 80, h: 40 }, zoom: 3, colour: '#167fab', line: true,
+    }]);
     review.close();
   });
 

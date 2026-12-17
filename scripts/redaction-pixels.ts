@@ -3,7 +3,7 @@ import { saveLocalEdit } from '../src/editScope';
 import { EditSession } from '../src/editSession';
 import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
-import { emptyAnnotations, fullCrop, type RedactionMark } from '../src/marks';
+import { canvasOf, emptyAnnotations, fullCrop, type Mark, type RedactionMark } from '../src/marks';
 import { drawShot } from '../src/render';
 import { readReplacementFile, transferAnnotations } from '../src/replacement';
 import { defaultStepStyle } from '../src/stepStyle';
@@ -293,7 +293,86 @@ async function checkLabels() {
   }
 }
 
+async function checkMagnifiers() {
+  const raw = await pattern();
+  for (const mode of ['redact', 'secure', 'reversible', 'partial', 'hidden', 'sequence']) {
+    const storage = new MemoryStorage();
+    const store = new ScreenshotStore(storage, renderer, () => ({
+      originalsFolder: '_originals', pixelation: mode === 'reversible' ? 'reversible' : 'secure',
+      stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+    }));
+    const sequence = mode === 'sequence';
+    const path = sequence ? 'detail.webp' : 'detail.png';
+    const shot = await store.frameFromBytes(raw, 'image/png');
+    const state = emptyAnnotations();
+    state.margins = { left: 0, right: 52, top: 0, bottom: 0, fill: null };
+    const source = { x: 8, y: 10, w: 18, h: 12 };
+    state.marks.push({ type: 'magnifier', x: 70, y: 4, source, zoom: 2, colour: '#2563eb', line: false, margin: true });
+    const inset = (ctx: CanvasRenderingContext2D, offset: number, before = false) => {
+      const { data, width } = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+      const pixel = (x: number, y: number) => {
+        const index = (x - offset + y * width) * 4;
+        return data.slice(index, index + 4).join(',');
+      };
+      for (let dx = 2; dx < 34; dx++) for (let dy = 2; dy < 22; dy++) {
+        const x = source.x + Math.floor(dx / 2), y = source.y + Math.floor(dy / 2);
+        const actual = pixel(70 + dx, 4 + dy);
+        const original = (x + y) % 2 ? '238,34,119,255' : '34,238,136,255';
+        const expected = x < offset ? '226,232,240,255' : pixel(x, y);
+        assert(actual === expected, mode + ' enlarged the wrong pixel at ' + [dx, dy] + ': ' + actual + ' vs ' + expected);
+        if (before) assert(actual === original, 'The unmasked detail was missing');
+        else if (mode === 'redact' || sequence) assert(actual === '18,52,86,255', mode + ' leaked a Redaction');
+        else if (mode === 'secure' || mode === 'reversible') assert(actual !== original, mode + ' recovered the pattern');
+      }
+    };
+    const preview = ({ shot, state }: EditedFrame, before = false, draft?: Mark) => {
+      const view = canvasOf(state, shot.image);
+      const ctx = surface();
+      ctx.canvas.width = view.w;
+      drawShot(ctx, shot.image, state, { font: 'sans-serif' }, { view, draft });
+      inset(ctx, view.x, before);
+    };
+    const frames = [{ shot, state }];
+    try {
+      preview(frames[0]!, true);
+      if (mode === 'partial' || mode === 'hidden') {
+        const x = mode === 'partial' ? 18 : 28;
+        state.crop = { x, y: 0, w: 64 - x, h: 40 };
+      } else {
+        const mask: Mark = mode === 'redact' || sequence
+          ? { type: 'redact', ...source, fill: '#123456' }
+          : { type: 'pixelate', ...source };
+        preview(frames[0]!, false, mask);
+        state.marks.push(mask);
+      }
+      if (sequence) {
+        state.marks.push({ type: 'pixelate', x: 0, y: 0, w: 30, h: 30 });
+        frames.push({ shot: await store.frameFromBytes(raw, 'image/png'), state: emptyAnnotations() });
+      }
+      preview(frames[0]!);
+      await store.saveDraft(path, { frames, interval: 1000 }, () => {});
+      const bytes = sequence ? demuxFrames(storage.bytes(path))[0]!.image.buffer : await storage.readScreenshot(path);
+      const bitmap = await createImageBitmap(new Blob([bytes]));
+      const ctx = surface();
+      ctx.canvas.width = bitmap.width;
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      inset(ctx, state.crop?.x ?? 0);
+      checked++;
+      const reopened = new EditSession(await store.load(path), (frame) => store.copyOf(frame));
+      try {
+        preview(reopened.frame);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      for (const frame of frames) frame.shot.image.close();
+    }
+  }
+}
+
 async function run() {
+  await checkMagnifiers();
   await checkLabels();
   await checkMargins();
   for (const secure of [false, true]) for (const count of [1, 2]) await exercise(secure, count);
