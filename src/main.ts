@@ -3,6 +3,7 @@ import {
   type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
+import { CaptionDestinationChanged, CaptionInsertFailed, locateCaption, prepareCaption, type Caption } from './caption';
 import { draftScreenshot, takePastedImage } from './draft';
 import { ScreenshotEditor, type EditorHost, type NoteImage, type NoteImageGroup } from './editor';
 import { EditorPreferences } from './editorPreferences';
@@ -161,6 +162,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
     for (const [id, name, initialAction] of [
       ['edit-screenshot', t.editScreenshot, undefined],
+      ['write-screenshot-caption', t.writeCaption, 'instructions'],
       ['replace-screenshot', t.replaceScreenshot, 'replace'],
       ['add-frame-to-screenshot', t.addFrameToScreenshot, 'frame'],
     ] as const) {
@@ -344,7 +346,14 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
             const text = this.notes.liveText(target.note) ?? await this.notes.read(target.note);
             return stepSuggestion(this.embeds, this.store, text, { target, path: file.path });
           } : undefined,
-          save: (edited, unchanged, scope) => this.saveScreenshot(file, edited, unchanged, scope, target),
+          caption: target?.selected ? {
+            note: target.note,
+            prefix: async () => {
+              const text = this.notes.liveText(target.note) ?? await this.notes.read(target.note);
+              return locateCaption(text, target, file.path, (link) => this.notes.resolve(link, target.note)).prefix;
+            },
+          } : undefined,
+          save: (edited, unchanged, scope, caption) => this.saveScreenshot(file, edited, unchanged, scope, target, caption),
           noteImages: () => this.noteFrameImages(file, target?.note),
           replacementImages: () => this.app.vault.getFiles().filter((candidate) => candidate !== file && this.isScreenshot(candidate)),
           usage: () => this.usageFor(file, target),
@@ -389,7 +398,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private openEditor(source: Pick<EditorHost,
-    'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction' | 'suggestStep'>): void {
+    'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction' | 'suggestStep' | 'caption'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       preferences: this.preferences,
@@ -482,8 +491,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     });
     this.openEditor({
       ...draft,
+      caption: { note: notePath, prefix: draft.captionPrefix },
       suggestStep: () => stepSuggestion(this.embeds, this.store, editor.getValue(), insertion),
-      save: async (edited) => { this.pastedFiles.add(await draft.save(edited)); },
+      save: async (edited, _unchanged, _scope, caption) => { this.pastedFiles.add(await draft.save(edited, caption)); },
       noteImages: () => this.noteFrameImages(null, notePath),
     });
   }
@@ -520,19 +530,37 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private async saveScreenshot(
-    file: TFile, edited: EditedScreenshot, unchanged: boolean, scope: EditScope, target?: EmbedTarget,
+    file: TFile, edited: EditedScreenshot, unchanged: boolean, scope: EditScope, target?: EmbedTarget, caption?: Caption,
   ): Promise<void> {
-    if (unchanged) return;
+    if (caption && !target) throw new CaptionDestinationChanged();
+    const insert = caption && target ? await prepareCaption(this.notes, target, file.path, caption) : undefined;
+    if (unchanged) return insert?.(file.path);
     if (scope !== 'everywhere') {
       if (!target) throw new EmbedChanged();
-      const copy = await saveLocalEdit(this.store, this.notes, file.path, edited, target, scope);
+      const copy = await saveLocalEdit(this.store, this.notes, file.path, edited, target, scope, caption);
       this.imageText.copyEmbedded(target.note, copy);
       return;
     }
     const { path } = await this.store.save(file.path, edited);
-    // The modify event can arrive before the marks record, particularly on an area-only edit.
-    await this.imageText.screenshotChanged(path);
-    if (!edited.replacement) await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, target);
+    try {
+      await insert?.(path);
+    } catch (cause) {
+      // The shared image is already committed. Keep the editor open with the author's draft.
+      throw new CaptionInsertFailed('Image saved but caption insertion failed', { cause });
+    } finally {
+      // Clear stale OCR even if a concurrent note edit prevented caption insertion.
+      await this.imageText.screenshotChanged(path);
+    }
+    if (!edited.replacement) {
+      try {
+        await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, target);
+      } catch (error) {
+        // Retrying a completed insertion would duplicate the author's caption.
+        if (!insert) throw error;
+        console.error('Editable Screenshots: automatic rename failed', error);
+        new Notice(strings().captionRenameFailed);
+      }
+    }
   }
 
   // An image Obsidian pasted as `Pasted image …` gets its note and heading name when it is first saved.

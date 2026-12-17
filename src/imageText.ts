@@ -51,16 +51,22 @@ const fence = /^[\s>]*(`{3,}|~{3,})/;
 
 // The prefix that keeps a section inside the same blockquote, callout or list item as its embed line. Null for a
 // line a section can't follow, such as a table row.
-function containerPrefix(line: string): string | null {
-  const quote = /^(?:[ \t]*>[ \t]?)*/.exec(line)?.[0] ?? '';
-  const rest = line.slice(quote.length);
+export function containerPrefix(line: string): string | null {
+  // Lists and blockquotes can nest in either order. Continue list markers as whitespace.
+  let rest = line, prefix = '';
+  for (;;) {
+    const part = /^([ \t]*)(>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))/.exec(rest);
+    if (!part) break;
+    const marker = part[2]!;
+    prefix += part[1]! + (marker === '>' ? '>' : ' '.repeat(marker.length));
+    rest = rest.slice(part[0].length);
+  }
   if (rest.trimStart().startsWith('|')) return null;
-  const item = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)/.exec(rest);
-  const indent = item ? ' '.repeat(item[0].length) : (/^[ \t]*/.exec(rest)?.[0] ?? '');
-  return quote.replace(/[ \t]*$/, quote ? ' ' : '') + indent;
+  prefix += /^[ \t]*/.exec(rest)?.[0] ?? '';
+  return prefix.endsWith('>') ? prefix + ' ' : prefix;
 }
 
-function blankLine(prefix: string): string {
+export function blankLine(prefix: string): string {
   return prefix.includes('>') ? prefix.replace(/[ \t]*$/, '') : '';
 }
 
@@ -177,6 +183,22 @@ interface ParsedSection {
   raw: string[];
 }
 
+/** Skip complete generated blocks, including the blank lines the indexer owns. */
+export function afterImageText(lines: readonly string[], embedLine: number): number {
+  let at = embedLine + 1;
+  while (at < lines.length) {
+    const section = readSection(lines, at) ?? readSection(lines, at + 1);
+    if (!section || section.from !== at) break;
+    at = section.to;
+  }
+  return at;
+}
+
+/** These lines are reserved for indexing and would be removed with the generated text. */
+export function imageTextMarker(line: string): boolean {
+  return header.test(line) || pendingLine.test(line);
+}
+
 interface Parsed {
   /** The note's lines without any Image text section. */
   lines: string[];
@@ -186,7 +208,7 @@ interface Parsed {
 
 // Takes every Image text section out of the note. Sections inside fenced code are text, not sections.
 function parse(markdown: string): Parsed {
-  const source = markdown.split('\n');
+  const source = markdown.split(/\r?\n/);
   const lines: string[] = [];
   const sections: Parsed['sections'] = [];
   let fenced: string | null = null;
@@ -399,7 +421,7 @@ export function withImageText(
       : sectionLines(prefix, content, path);
     byLine.set(line, [...(byLine.get(line) ?? []), block]);
   }
-  return joinSections(lines, byLine, '\n');
+  return joinSections(lines, byLine, markdown.includes('\r\n') ? '\r\n' : '\n');
 }
 
 function joinSections(lines: string[], byLine: Map<number, string[][]>, newline: string): string {
@@ -420,7 +442,8 @@ function preservesNewerSection(prior: Section, prefix: string, content: ImageTex
 
 /** The note without any Image text section. */
 export function withoutImageText(markdown: string): string {
-  return parse(markdown).lines.join('\n');
+  const { lines, sections } = parse(markdown);
+  return sections.length ? lines.join(markdown.includes('\r\n') ? '\r\n' : '\n') : markdown;
 }
 
 /** How many Image text sections a note holds. */

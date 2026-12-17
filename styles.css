@@ -210,7 +210,57 @@
   margin-block: var(--size-4-3);
 }
 
-/* The step list shares the toolbar panel's space, leaving the image visible while reordering. */
+/* Instructions and the step list share the toolbar panel's space. */
+.editable-screenshots-instructions {
+  flex-basis: 21rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-caption-note {
+  display: flex;
+  gap: var(--size-4-2);
+  margin-block: var(--size-4-2);
+  color: var(--text-muted);
+}
+
+.editable-screenshots-instructions label {
+  display: block;
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-instructions textarea,
+.editable-screenshots-caption-preview {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-2);
+  padding: var(--size-4-2);
+  font: inherit;
+  font-weight: var(--font-normal, 400);
+  line-height: 1.5;
+}
+
+.editable-screenshots-instructions textarea {
+  resize: vertical;
+}
+
+.editable-screenshots-caption-preview {
+  white-space: pre-wrap;
+  font-family: var(--font-monospace);
+  background-color: var(--background-primary);
+  border-radius: var(--radius-s);
+}
+
+.editable-screenshots-caption-preview.is-empty {
+  color: var(--text-muted);
+  font-family: inherit;
+}
+
+.editable-screenshots-instructions > button {
+  width: 100%;
+  padding-block: var(--size-4-2);
+}
+
 .editable-screenshots-steps {
   flex-basis: 18rem;
   display: flex;
@@ -366,6 +416,29 @@
 
   .editable-screenshots-tool-panel {
     flex-basis: 42%;
+  }
+
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open) {
+    flex: 1 0 auto;
+  }
+
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open) .editable-screenshots-stage {
+    flex: 1 0 9rem;
+  }
+
+  .editable-screenshots-instructions {
+    flex-basis: auto;
+    padding: var(--size-4-2);
+  }
+
+  .editable-screenshots-caption-preview {
+    max-height: 8rem;
+    overflow-y: auto;
+  }
+
+  .editable-screenshots-instructions label,
+  .editable-screenshots-caption-note {
+    margin-block: var(--size-4-1);
   }
 
   .editable-screenshots-editor-bar,

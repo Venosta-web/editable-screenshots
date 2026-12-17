@@ -10,6 +10,14 @@ export interface NoteEmbed {
   ch: number;
 }
 
+/** Cursor coordinates refer to the updated note, after the entire change. */
+export interface NoteInsertion {
+  text: string;
+  cursor: { line: number; ch: number };
+}
+
+export type NoteChange = (text: string) => string | NoteInsertion;
+
 export interface NotesPort {
   /** The files whose links, embeds or not, resolve to this path, in no particular order. */
   linkingTo(path: string): string[];
@@ -23,9 +31,11 @@ export interface NotesPort {
   markdownNotes(): string[];
   /** A note's text, as last saved or cached. */
   read(note: string): Promise<string>;
+  /** Unsaved editor text, when available. */
+  liveText?(note: string): string | undefined;
   /**
-   * Changes a note's text and says whether anything changed. A note open for editing changes through its editor, so
-   * its cursor and unsaved typing stay; any other note changes atomically.
+   * Apply changes to live editor text or atomically to the file. Preserve the cursor unless an
+   * explicit insertion supplies a new position.
    */
-  process(note: string, change: (text: string) => string): Promise<boolean>;
+  process(note: string, change: NoteChange): Promise<boolean>;
 }

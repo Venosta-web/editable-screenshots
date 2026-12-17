@@ -5,6 +5,8 @@ import type { AnnotationLayout, PresetLibrary } from './annotationPresets';
 import { PresetModal } from './presetModal';
 import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
+import { CaptionDestinationChanged, CaptionInsertFailed, type Caption } from './caption';
+import type { CaptionDestination } from './instructionsPanel';
 import { imageType } from './files';
 import { MarginModal } from './marginModal';
 import { MagnifierModal } from './magnifierModal';
@@ -68,13 +70,14 @@ export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
   readonly guide?: GuideEdit;
-  readonly initialAction?: 'replace' | 'frame';
+  readonly initialAction?: 'replace' | 'frame' | 'instructions';
+  readonly caption?: CaptionDestination;
   suggestStep?: () => Promise<StepSuggestion | null>;
   readonly preferences: EditorPreferences;
   readonly markClipboard: MarkClipboard;
   readonly presets: PresetLibrary;
   load(): Promise<LoadedScreenshot>;
-  save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
+  save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope, caption?: Caption): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
   noteImages(): Promise<NoteImageGroup[]>;
   /** Other Screenshot files in the vault, without their Originals or editing records. */
@@ -291,6 +294,8 @@ export class EditorView {
       margins: () => this.openMargins(),
       stepNumbering: () => this.openStepNumbering(),
       showSteps: () => this.openSteps(),
+      caption: this.host.caption,
+      insertCaption: (caption) => void this.save(0, caption),
       steps: {
         select: (step) => this.selectStep(step),
         move: (step, target) => this.moveStep(step, target),
@@ -391,6 +396,7 @@ export class EditorView {
     this.stage.focus();
     if ((this.host.guide?.replace || this.host.initialAction === 'replace') && this.session.canReplace) this.replaceButton.click();
     else if (this.host.initialAction === 'frame') this.chooseFrameSource();
+    else if (this.host.initialAction === 'instructions') this.toolbar.toggleInstructions();
   }
 
   // The Text area tool only while Image text recognition is on.
@@ -838,7 +844,9 @@ export class EditorView {
     if (isMod(event) && !event.altKey) {
       const tool = this.tools().find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
       if (tool) this.chooseTool(tool.id);
-      else if (event.code === selectAllCode && !event.shiftKey) this.selectAll();
+      else if (event.code === 'KeyI' && event.shiftKey) {
+        if (!event.repeat) this.toolbar.toggleInstructions();
+      } else if (event.code === selectAllCode && !event.shiftKey) this.selectAll();
       else if (event.code === this.host.preferences.duplicateShortcut && !event.shiftKey) {
         if (!event.repeat) this.duplicateSelected();
       } else if (event.code === undoCode && !event.shiftKey) this.undo();
@@ -1853,7 +1861,7 @@ export class EditorView {
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
   }
 
-  private async save(move: GuideMove = 0): Promise<void> {
+  private async save(move: GuideMove = 0, caption?: Caption): Promise<void> {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
     if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return;
     this.settle();
@@ -1876,6 +1884,7 @@ export class EditorView {
     try {
       const unchanged = !this.isDirty();
       const usage = !unchanged && this.host.usage?.();
+      if (caption && usage && usage.ambiguous) throw new CaptionDestinationChanged();
       let scope: EditScope = 'everywhere';
       if (usage && (usage.ambiguous || editScopes(usage).length > 1)) {
         const redacting = this.session.frames.some(({ state }) => redactions(state).length > 0);
@@ -1893,12 +1902,14 @@ export class EditorView {
       }
       this.status.setText(this.t.saving);
       const { state, shot: { image: { width, height } } } = this.session.frame;
-      await this.host.save(this.session.edited(), unchanged, scope);
+      await this.host.save(this.session.edited(), unchanged, scope, caption);
       this.host.preferences.rememberLayout(state, { width, height });
       this.dismiss(move);
     } catch (error) {
-      console.error('Editable Screenshots: the screenshot could not be saved', error);
-      const reason = error instanceof EmbedChanged ? this.t.usageAmbiguous
+      console.error('Editable Screenshots: save did not complete', error);
+      const reason = error instanceof CaptionInsertFailed ? this.t.captionInsertFailed
+        : error instanceof CaptionDestinationChanged ? this.t.captionChanged
+        : error instanceof EmbedChanged ? this.t.usageAmbiguous
         : error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
         : error instanceof StoreError && error.kind === 'changed' ? this.t.replacementChanged
         : error instanceof StoreError && error.kind === 'marks-conflict' ? this.t.replacementMarksConflict

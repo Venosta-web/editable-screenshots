@@ -1,6 +1,7 @@
 import type { App, Modal, TFile } from 'obsidian';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenshotEditor, type EditorHost } from '../src/editor';
+import { CaptionInsertFailed } from '../src/caption';
 import type { AnnotationPreset } from '../src/annotationPresets';
 import { EditorPreferences } from '../src/editorPreferences';
 import { Embeds } from '../src/embeds';
@@ -24,6 +25,8 @@ let canvas: Control;
 let reviewed: Control;
 let presetName: Control;
 let labelText: Control;
+let caption: Control;
+let captionPreview: Control;
 let zoom: Control;
 let dimming: Control;
 let border: Control;
@@ -65,7 +68,8 @@ class Control extends EventTarget {
     if (tag === 'input' && options?.type === 'checkbox' && options.value) presetChecks.set(options.value, child);
     if (tag === 'textarea') {
       child.tagName = 'TEXTAREA';
-      labelText = child;
+      if (label === stringsFor(language).caption) caption = child;
+      else labelText = child;
     }
     if (tag === 'canvas' && options?.attr?.role === 'img') {
       if (label === stringsFor(language).labelPreview) child.getContext = () => ({ scale() {} });
@@ -80,6 +84,7 @@ class Control extends EventTarget {
   createDiv(options?: { cls?: string }) {
     const child = new Control();
     if (options?.cls === 'editable-screenshots-stage') stage = child;
+    if (options?.cls === 'editable-screenshots-caption-preview') captionPreview = child;
     if (options?.cls === 'editable-screenshots-preset-options') presetChecks.clear();
     return child;
   }
@@ -96,7 +101,7 @@ class Control extends EventTarget {
   setAttribute() {}
   setCssProps() {}
   setCssStyles() {}
-  setText() {}
+  setText(value: string) { this.value = value; }
   toggleClass() {}
   addClass() {}
   toggle() {}
@@ -208,6 +213,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
     shot = frames[0]!;
     editor = new ScreenshotEditor(app, {
       preferences, initialAction, markClipboard,
+      caption: { note, prefix: () => '>   ' },
       presets: { list: () => presets, save: async (next) => { presets = next; } },
       guide, name: file.name, draft: false, save, load: async () => ({
         frames, interval: 1000,
@@ -259,6 +265,68 @@ describe('Selecting marks in the editor', () => {
     buttons.get(t.moreTools)!.click();
     choices.get(label)!();
   }
+
+  it('previews Markdown in Instructions and inserts only on request without an image change', async () => {
+    const { editor, review, save, frameFromBytes } = await setup(false, 'instructions');
+    await key(review, 'e');
+    expect(buttons.get(t.insertCaption)!.disabled).toBe(true);
+    caption.value = 'Gateway **A**\nMünchen';
+    caption.dispatchEvent(new Event('input'));
+    expect(captionPreview.value).toBe('>   Gateway **A**\n>   München');
+    expect(await key(editor(), 'Enter', {}, caption)).toBe(false);
+    expect(await key(editor(), 'Backspace', {}, caption)).toBe(false);
+    expect(await key(editor(), 'z', { ctrlKey: true, code: 'KeyZ' }, caption)).toBe(false);
+    expect(await pasteImage(editor(), caption)).toBe(false);
+    expect(frameFromBytes).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    buttons.get(t.closeInstructions)!.click();
+    expect(await key(editor(), 'I', { ctrlKey: true, shiftKey: true, code: 'KeyI' }, stage)).toBe(true);
+    expect(caption.value).toBe('Gateway **A**\nMünchen');
+    buttons.get(t.insertCaption)!.click();
+    await tick();
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.anything(), true, 'everywhere', { prefix: '>   ', text: caption.value });
+    review.close();
+  });
+
+  it('keeps captions out of ordinary saves and cancellation, including after switching panels', async () => {
+    const { editor, review, save } = await setup();
+    await key(review, 'e');
+    more(t.instructions);
+    caption.value = 'Draft';
+    caption.dispatchEvent(new Event('input'));
+    await tick();
+    expect(buttons.get(t.insertCaption)!.disabled).toBe(false);
+    more(t.stepList);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![3]).toBeUndefined();
+    await key(review, 'e');
+    more(t.instructions);
+    expect(caption.value).toBe('');
+    caption.value = 'Discard';
+    caption.dispatchEvent(new Event('input'));
+    buttons.get(t.cancel)!.click();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    review.close();
+  });
+
+  it('keeps the caption available to copy if the note changed while the screenshot was saving', async () => {
+    const { editor, review, save, release } = await setup(false, 'instructions');
+    await key(review, 'e');
+    await key(editor(), ' ', {}, stage);
+    caption.value = 'Keep this draft';
+    caption.dispatchEvent(new Event('input'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    save.mockRejectedValueOnce(new CaptionInsertFailed());
+    buttons.get(t.insertCaption)!.click();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    expect(editor().contentEl.inert).toBe(false);
+    expect(caption.value).toBe('Keep this draft');
+    expect(release).not.toHaveBeenCalled();
+    editor().dismiss();
+    review.close();
+  });
 
   it('keeps multiline editing separate from Canvas and guide shortcuts even when OCR is off', async () => {
     const { editor, review, save, frameFromBytes, presets } = await setup();

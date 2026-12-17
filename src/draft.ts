@@ -1,5 +1,6 @@
 // A Draft screenshot has a note and an insertion point, but no file until the author chooses Save.
 import type { Editor, EditorPosition } from 'obsidian';
+import { CaptionDestinationChanged, captionLines, draftCaptionPrefix, type Caption } from './caption';
 import { parentPath, pastedExtensions, pastedImageBaseName, screenshotBaseName } from './files';
 import { defaultInterval } from './sequence';
 import type { EditedFrame, ScreenshotFrames, ScreenshotStore } from './store/store';
@@ -55,11 +56,14 @@ export function draftScreenshot(blob: Blob, extension: string, noteTitle: string
   return {
     name: `${base}.${extension}`,
     draft: true,
+    captionPrefix: () => draftCaptionPrefix(markdown, from, to),
     load: async (): Promise<ScreenshotFrames> => ({
       frames: [await store.frameFromBytes(await blob.arrayBuffer(), blob.type)], interval: defaultInterval,
     }),
-    save: async (edited: ScreenshotFrames<EditedFrame>): Promise<string> => {
+    save: async (edited: ScreenshotFrames<EditedFrame>, caption?: Caption): Promise<string> => {
       checkDestination();
+      if (caption && caption.prefix !== draftCaptionPrefix(markdown, from, to)) throw new CaptionDestinationChanged();
+      const below = caption ? captionLines(caption) : [''];
       const ext = edited.frames.length > 1 ? 'webp' : extension;
       let path = await target.availablePath(`${base}.${ext}`);
       if (!store.isScreenshot(path)) throw new Error('Cannot save a Screenshot in an Originals folder');
@@ -76,8 +80,9 @@ export function draftScreenshot(blob: Blob, extension: string, noteTitle: string
         // cursor placement one editor transaction, with no fallible work after it.
         checkDestination();
         const link = target.link(path);
-        const text = (link.startsWith('!') ? link : '!' + link) + '\n';
-        editor.transaction({ changes: [{ from, to, text }], selection: { from: { line: from.line + 1, ch: 0 } } });
+        const text = [link.startsWith('!') ? link : '!' + link, ...below].join('\n');
+        const cursor = { line: from.line + below.length, ch: caption?.prefix.length ?? 0 };
+        editor.transaction({ changes: [{ from, to, text }], selection: { from: cursor } });
       });
       return path;
     },
