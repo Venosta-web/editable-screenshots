@@ -50,7 +50,7 @@ export function fileNamePart(text: string): string {
 }
 
 // Headings by line, skipping frontmatter and fenced code, where `# ` starts a comment instead.
-function headingLines(lines: string[]): Map<number, string> {
+export function headingLines(lines: string[]): Map<number, string> {
   const headings = new Map<number, string>();
   let fence: string | null = null;
   let start = 0;

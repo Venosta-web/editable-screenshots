@@ -105,6 +105,16 @@ Check each transferred redaction on the new image and confirm the checkbox befor
 
 **Undo** brings back the previous capture and your edits. **Discard changes** leaves the vault untouched. On **Save**, choose which embeds to update. **Everywhere** keeps the filename and format of the still. Local choices use an independent copy. If the screenshot, Original or editing records have changed since you opened the editor, reopen it to review the latest version before replacing it.
 
+## Review a guide
+
+Open a note and run **Review screenshots in this note** from the command palette. The review follows document order, including repeated embeds of the same image. Each preview shows its position, the current heading and nearby instructions. Browsing and skipping leave the note and attachments unchanged.
+
+- Use **Page Up** and **Page Down** for Previous and Next. Press **S** to skip. Skipping the last screenshot finishes the review.
+- Press **E** to edit or **R** to replace a still. The instructions remain visible while you work. Shared images use the usual edit scopes.
+- Press **Ctrl/Cmd+Enter** for **Save & Next**. **Save** alone returns to the same preview. A failed save keeps the editor open for another attempt.
+
+Moving away from unsaved changes prompts you to save, discard or keep editing. **Skip** only offers discard or keep editing. Press **Esc** in the preview to end the review.
+
 ## Screenshot sequences
 
 A **Screenshot sequence** shows several screenshots in one place, one after another in a loop, for example each step of a setup. The note embeds it like any other image: it is an animated WebP, so it plays on GitHub, in exports and on devices without the plugin.

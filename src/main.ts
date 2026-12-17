@@ -8,6 +8,8 @@ import { ScreenshotEditor, type EditorHost, type NoteImage, type NoteImageGroup 
 import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
+import { guideItems, type GuideEdit } from './guide';
+import { GuideReview } from './guideReview';
 import { ObsidianNotes } from './obsidianNotes';
 import { framePickerNotes, listOnce } from './noteImages';
 import { baseName, pastedImageName, screenshotBaseName } from './files';
@@ -70,6 +72,7 @@ class OutsideEditModal extends Modal {
 export default class EditableScreenshots extends Plugin implements SettingsHost {
   override settings!: Settings;
   private editor: ScreenshotEditor | null = null;
+  private guide: GuideReview | null = null;
   // One per open window, popouts included: its keys are every window the plugin watches.
   private readonly editButtons = new Map<Document, EditButton>();
   // A Screenshot is being checked for its Original before the editor opens.
@@ -166,6 +169,26 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       },
     });
 
+    this.addCommand({
+      id: 'review-screenshots-in-note',
+      name: t.reviewGuide,
+      checkCallback: (checking) => {
+        const note = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
+        if (!note || this.guide || this.editor || this.preparing) return false;
+        if (!checking) {
+          this.guide = new GuideReview(this.app, t, {
+            name: note.basename,
+            read: async () => guideItems(this.embeds, note.path, this.notes.liveText(note.path) ?? await this.notes.read(note.path)),
+            isSequence: (path) => this.store.isSequence(path),
+            edit: (file, guide) => this.editScreenshot(file, guide.item.target, guide),
+            closed: () => { this.guide = null; },
+          });
+          this.guide.open();
+        }
+        return true;
+      },
+    });
+
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
       if (this.isScreenshot(file)) {
         const target = this.menuShot?.file === file ? this.menuShot.target : undefined;
@@ -221,6 +244,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   override onunload(): void {
+    this.guide?.close();
     this.editor?.dismiss();
     void this.imageText.destroy();
     this.pairing.dispose();
@@ -245,7 +269,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     }, { capture: true });
     this.registerDomEvent(doc, 'contextmenu', (event) => this.handleImageMenu(event));
     const button = new EditButton(doc, {
-      enabled: () => this.settings.editButton && !this.editor,
+      enabled: () => this.settings.editButton && !this.editor && !this.guide,
       screenshotFor: (embed) => this.screenshotForEmbed(embed),
       open: ({ file, target }) => this.editScreenshot(file, target?.()),
       label: () => strings().editScreenshot,
@@ -290,14 +314,15 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     if (this.app.vault.getFileByPath(path)) void this.imageText.screenshotChanged(path);
   }
 
-  editScreenshot(file: TFile, target?: EmbedTarget): void {
-    if (this.editor || this.preparing) return;
+  editScreenshot(file: TFile, target?: EmbedTarget, guide?: GuideEdit): void {
+    if (this.editor || this.preparing || (this.guide && !guide)) return;
     this.preparing = true;
     this.prepare(file)
       .then((open) => {
-        if (open) this.openEditor({
+        if (open && (!guide || this.guide)) this.openEditor({
           name: file.name,
           draft: false,
+          guide,
           load: () => this.store.load(file.path),
           save: (edited, unchanged, scope) => this.saveScreenshot(file, edited, unchanged, scope, target),
           noteImages: () => this.noteFrameImages(file, target?.note),
@@ -309,7 +334,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         console.error('Editable Screenshots: the screenshot could not be prepared', error);
         new Notice(error instanceof StoreError && error.kind === 'unsupported' ? strings().unsupportedFormat : strings().openFailed);
       })
-      .finally(() => { this.preparing = false; });
+      .finally(() => {
+        this.preparing = false;
+        if (!this.editor) guide?.done(0);
+      });
   }
 
   // Before the editor opens: pairs a Screenshot without an Original with one by Fingerprint, settles an Outside edit,
@@ -340,7 +368,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return new Promise((resolve) => new OutsideEditModal(this.app, strings(), file.name, restoreFrom, resolve).open());
   }
 
-  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages'>): void {
+  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),
@@ -401,7 +429,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     if (!note) return;
     const image = takePastedImage(event, this.settings.openOnPaste ? 'draft' : 'ordinary');
     if (!image) return;
-    if (this.editor || this.preparing) {
+    if (this.editor || this.guide || this.preparing) {
       new Notice(strings().pasteFailed);
       return;
     }
