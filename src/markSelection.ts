@@ -2,6 +2,7 @@
 import { markBounds, moveMark, shotUnit, stepRadius, type Annotations, type Item, type Point, type Rect } from './marks';
 import { itemView, type Margins } from './margins';
 import { keepInside } from './magnifier';
+import { spotlightIntensity } from './spotlight';
 
 // Moving an inset or label alone leaves its source fixed. A group, duplicate or paste carries both.
 function bounds(item: Item, unit: number, includeTarget = true): Rect {
@@ -49,7 +50,13 @@ export function selectedItems(state: Annotations, items: readonly Item[]): Item[
 }
 
 export function appendItems(state: Annotations, items: readonly Item[]): void {
+  // Pasted areas adopt the Frame's existing dimming level.
+  let intensity = spotlightIntensity(state.marks);
   for (const item of items) {
+    if (item.type === 'spotlight') {
+      intensity ??= item.intensity;
+      item.intensity = intensity;
+    }
     if (item.type === 'text') state.textAreas.push(item);
     else state.marks.push(item);
   }

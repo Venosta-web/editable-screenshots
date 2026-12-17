@@ -7,6 +7,7 @@ import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
 import { usesMargin } from './margins';
 import { drawLabel } from './drawLabel';
 import { drawMagnifier } from './drawMagnifier';
+import type { Spotlight } from './spotlight';
 import { isColour, type StepColours } from './stepStyle';
 
 export interface MarkStyle {
@@ -18,6 +19,8 @@ export interface DrawOptions {
   showHidden?: boolean;
   draft?: Item | null;
   selected?: readonly Item[];
+  /** Show the individual boundaries when drawing overlapping Spotlight areas. */
+  spotlightGuides?: boolean;
   /** The number of the first Step marker: in a Screenshot sequence, numbering continues across Frames. */
   firstStep?: number;
   /** Outline the Text areas, which only the editor shows (ADR 0012). */
@@ -157,6 +160,41 @@ function clip(ctx: Canvas2D, rect: Rect): void {
   ctx.clip();
 }
 
+function drawSpotlight(ctx: Canvas2D, areas: Spotlight[], crop: Rect, unit: number, showHidden: boolean, guides: boolean): void {
+  const first = areas[0];
+  if (!first) return;
+  if (!showHidden) {
+    ctx.save();
+    // Intersect the complements one at a time. A single even-odd path would darken overlaps.
+    for (const area of areas) {
+      ctx.beginPath();
+      ctx.rect(crop.x, crop.y, crop.w, crop.h);
+      ctx.rect(area.x, area.y, area.w, area.h);
+      ctx.clip('evenodd');
+    }
+    // Darken the capture once, preserving its alpha and leaving every margin untouched.
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = `rgba(0, 0, 0, ${first.intensity / 100})`;
+    ctx.fillRect(crop.x, crop.y, crop.w, crop.h);
+    ctx.restore();
+  }
+  if (guides || showHidden) {
+    ctx.save();
+    if (!showHidden) clip(ctx, crop);
+    ctx.lineWidth = 1.5 * unit;
+    ctx.setLineDash([5 * unit, 4 * unit]);
+    for (const area of areas) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineDashOffset = 0;
+      ctx.strokeRect(area.x, area.y, area.w, area.h);
+      ctx.strokeStyle = '#654008';
+      ctx.lineDashOffset = 4.5 * unit;
+      ctx.strokeRect(area.x, area.y, area.w, area.h);
+    }
+    ctx.restore();
+  }
+}
+
 // Build one native-resolution layer per paint, shared by every Magnifier. Exclude hidden pixels
 // before downsampling, then restore solid Redactions wherever a pixelation crosses one.
 function visiblePixels(image: ImageBitmap, crop: Rect, marks: Mark[], unit: number, style: MarkStyle): HTMLCanvasElement {
@@ -213,6 +251,11 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
   }
   for (const type of markOrder) {
     if (type === 'pixelate' && pixels && !showHidden) continue;
+    if (type === 'spotlight') {
+      const areas = marks.filter((mark): mark is Spotlight => mark.type === 'spotlight' && mark.w > 0 && mark.h > 0);
+      drawSpotlight(ctx, areas, crop, unit, showHidden, !!options.spotlightGuides);
+      continue;
+    }
     for (const mark of marks) {
       if (mark.type !== type) continue;
       const confined = margins && !usesMargin(mark);

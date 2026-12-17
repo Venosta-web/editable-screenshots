@@ -9,6 +9,7 @@ const examples = {
   highlight: { type: 'highlight', x: 15, y: 10, w: 60, h: 40, size: 'medium', colour: '#112233' },
   redact: { type: 'redact', x: 32, y: 40, w: 1, h: 5, fill: '#123456' },
   pixelate: { type: 'pixelate', x: 26, y: 36, w: 22, h: 17 },
+  spotlight: { type: 'spotlight', x: 8, y: 12, w: 100, h: 55, intensity: 65 },
   label: { type: 'label', x: 20, y: 25, w: 60, h: 36, text: 'Größe\nändern', style: 'warning',
     background: true, monospace: false, target: { x: 92, y: 52 } },
   magnifier: { type: 'magnifier', x: 60, y: 15, source: { x: 10, y: 12, w: 18, h: 12 },

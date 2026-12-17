@@ -8,6 +8,7 @@ import { EditorToolbar } from './editorToolbar';
 import { imageType } from './files';
 import { MarginModal } from './marginModal';
 import { MagnifierModal } from './magnifierModal';
+import { defaultDimming, maxDimming, minDimming, spotlightIntensity } from './spotlight';
 import { keepInside, newMagnifier, type Magnifier } from './magnifier';
 import { LabelModal } from './labelModal';
 import type { TextLabel } from './textLabel';
@@ -124,7 +125,7 @@ function isStyledMark(mark: Item | null): mark is StyledMark {
 }
 
 function hasStyleOptions(mark: Item | null): boolean {
-  return mark?.type === 'label' || mark?.type === 'magnifier' || isStyledMark(mark);
+  return mark?.type === 'label' || mark?.type === 'magnifier' || mark?.type === 'spotlight' || isStyledMark(mark);
 }
 
 function isStyleTool(tool: ToolId): tool is StyleTool {
@@ -209,8 +210,8 @@ export class EditorView {
   private guideMove: GuideMove = 0;
   private selection: Item[] = [];
   private drag: Drag | null = null;
-  /** A run of arrow keys on the same selection is undone in one step. */
-  private nudging: Gesture | null = null;
+  /** One slider drag or a run of arrow keys on the same selection is undone in one step. */
+  private adjustment: Gesture | null = null;
   private draft: Item | null = null;
   private cropDraft: Rect | null = null;
   /** The pixelation areas already burned into the Original: moving or deleting one leaves the area coarse. */
@@ -235,6 +236,10 @@ export class EditorView {
   private toolbar!: EditorToolbar;
   private styleDots = new Map<StyleTool, HTMLSpanElement>();
   private redactionFill = '#000000';
+  private initialDimming = defaultDimming;
+  private spotlightBar!: HTMLDivElement;
+  private dimming!: HTMLInputElement;
+  private dimmingValue!: HTMLSpanElement;
   private stage!: HTMLElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
@@ -306,6 +311,7 @@ export class EditorView {
     });
     this.stage = this.toolbar.stage;
     this.canvas = this.stage.createEl('canvas', { attr: { role: 'img', 'aria-label': t.imageLabel(this.host.name) } });
+    this.createSpotlightControls(contentEl);
     this.clipping = contentEl.createDiv({ cls: 'editable-screenshots-clipping' });
     const warning = this.clipping.createDiv({ cls: 'editable-screenshots-warning' });
     setIcon(warning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
@@ -343,6 +349,7 @@ export class EditorView {
       const mark = this.hit(this.point(event));
       if (mark?.type === 'label') this.openLabel(mark);
       if (mark?.type === 'magnifier') this.openMagnifier(mark);
+      if (mark?.type === 'spotlight') this.dimming.focus();
     });
     this.status.setText(t.loading);
     this.updateControls();
@@ -535,6 +542,41 @@ export class EditorView {
     this.marginModal.open();
   }
 
+  private createSpotlightControls(parent: HTMLElement): void {
+    const { t } = this;
+    this.spotlightBar = parent.createDiv({ cls: 'editable-screenshots-spotlight' });
+    const label = this.spotlightBar.createEl('label');
+    setIcon(label.createSpan({ attr: { 'aria-hidden': 'true' } }), 'sun');
+    label.createSpan({ text: t.spotlightDimming });
+    const slider = label.createEl('input', { type: 'range', attr: {
+      min: String(minDimming), max: String(maxDimming), step: '1', 'aria-label': t.spotlightDimming,
+    } });
+    this.dimming = slider;
+    this.dimmingValue = label.createSpan({ attr: { 'aria-hidden': 'true' } });
+    this.spotlightBar.createSpan({ text: t.spotlightWarning });
+    this.spotlightBar.hide();
+    slider.addEventListener('focus', () => this.settle());
+    slider.addEventListener('input', () => {
+      if (!this.state || !this.session || this.drag || this.saving) return;
+      const intensity = Number(slider.value);
+      const areas = this.state.marks.filter((mark) => mark.type === 'spotlight');
+      if (areas.length) {
+        this.adjustment ??= this.session.begin();
+        for (const area of areas) area.intensity = intensity;
+        this.updateControls();
+      } else {
+        this.initialDimming = intensity;
+      }
+      this.render();
+    });
+    slider.addEventListener('change', () => this.settle());
+    slider.addEventListener('blur', () => this.settle());
+  }
+
+  private get intensity(): number {
+    return (this.state && spotlightIntensity(this.state.marks)) ?? this.initialDimming;
+  }
+
   private openMagnifier(mark: Magnifier): void {
     const state = this.state;
     if (!state || this.magnifierModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
@@ -635,6 +677,10 @@ export class EditorView {
       this.status.setText(frame + t.magnifierHint);
       return;
     }
+    if (this.tool === 'select' && this.single?.type === 'spotlight') {
+      this.status.setText(frame + t.spotlightSelected);
+      return;
+    }
     if (this.selection.length > 1) {
       const key = this.host.preferences.duplicateShortcut;
       this.status.setText(frame + t.selectionHint(this.selection.length, key ? shortcutLabel(t, key) : t.duplicateMarks));
@@ -644,9 +690,8 @@ export class EditorView {
   }
 
   private updateControls(): void {
-    // A run of arrow keys becomes an Undo step when it ends, and ends what Redo could bring back.
-    this.toolbar.undo.disabled = !this.session?.canUndo && !this.nudging;
-    this.toolbar.redo.disabled = !this.session?.canRedo || Boolean(this.nudging);
+    this.toolbar.undo.disabled = !this.session?.canUndo && !this.adjustment;
+    this.toolbar.redo.disabled = !this.session?.canRedo || Boolean(this.adjustment);
     this.replaceButton.toggle(Boolean(this.session?.canReplace));
     const review = this.session?.preview;
     this.preview.toggle(Boolean(review));
@@ -690,12 +735,12 @@ export class EditorView {
     this.changed();
   }
 
-  // Ends a run of arrow keys: the moves made so far become one Undo step.
+  // Finish a keyboard or slider adjustment as one Undo step.
   private settle(): void {
-    const nudging = this.nudging;
-    this.nudging = null;
-    if (!nudging) return;
-    if (nudging.end()) this.updateFilmstrip();
+    const adjustment = this.adjustment;
+    this.adjustment = null;
+    if (!adjustment) return;
+    if (adjustment.end()) this.updateFilmstrip();
     this.updateControls();
   }
 
@@ -771,7 +816,14 @@ export class EditorView {
 
   private onKey = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || event.isComposing || !this.state || this.drag || this.labelModal || this.magnifierModal) return;
-    if (isInputTarget(event.target)) {
+    if (event.target === this.dimming) {
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        event.preventDefault();
+        this.stage.focus();
+        return;
+      }
+      if (!isMod(event)) return;
+    } else if (isInputTarget(event.target)) {
       // Enter commits the Frame interval without saving the Screenshot.
       if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
         this.intervalInput.blur();
@@ -825,6 +877,7 @@ export class EditorView {
       const mark = this.single;
       if (mark?.type === 'label') this.openLabel(mark);
       else if (mark?.type === 'magnifier') this.openMagnifier(mark);
+      else if (mark?.type === 'spotlight') this.dimming.focus();
       else return false;
       return true;
     }
@@ -884,7 +937,7 @@ export class EditorView {
   private nudge(dx: number, dy: number, resize: boolean, far: boolean): void {
     const mark = this.single;
     if (resize && (!mark || mark.type === 'step')) return;
-    const gesture = this.nudging ?? this.session!.begin();
+    const gesture = this.adjustment ?? this.session!.begin();
     const burned = this.hasBurnedPixelation();
     const distance = Math.round((far ? 10 : 1) * this.unit());
     if (resize && mark) {
@@ -896,7 +949,7 @@ export class EditorView {
       const delta = this.moveSelected(dx * distance, dy * distance);
       if (!delta.x && !delta.y) return;
     }
-    this.nudging = gesture;
+    this.adjustment = gesture;
     this.updateControls();
     this.render();
     if (burned) this.status.setText(this.t.burnedAreaStays);
@@ -923,6 +976,7 @@ export class EditorView {
       return true;
     }
     if (mark.type === 'redact') mark.fill = this.redactionFill;
+    if (mark.type === 'spotlight') mark.intensity = this.intensity;
     this.commit(() => this.add(mark));
     this.selection = [mark];
     this.render();
@@ -1124,6 +1178,10 @@ export class EditorView {
     const { t } = this;
     const menu = new Menu();
     const selected = this.single;
+    if (selected?.type === 'spotlight') {
+      menu.addItem((item) => item.setTitle(t.spotlightDimming).setIcon('sun').onClick(() => this.dimming.focus()));
+      menu.addSeparator();
+    }
     if (selected?.type === 'magnifier') {
       menu.addItem((item) => item.setTitle(t.editMagnifier).setIcon('zoom-in').onClick(() => this.openMagnifier(selected)));
       menu.addSeparator();
@@ -1348,6 +1406,7 @@ export class EditorView {
     if (this.tool === 'magnifier') return newMagnifier(rect, crop, this.view(), this.host.lineStyle('highlight').colour);
     if (this.tool === 'text') return { type: 'text', ...rect };
     if (this.tool === 'pixelate') return { type: 'pixelate', ...rect };
+    if (this.tool === 'spotlight') return { type: 'spotlight', ...rect, intensity: this.intensity };
     return { type: 'redact', ...rect, fill: this.redactionFill };
   }
 
@@ -1756,6 +1815,14 @@ export class EditorView {
     // Keep the canvas still while a pointer gesture is in progress.
     if (!this.drag) {
       this.showClipping();
+      const showDimming = this.tool === 'spotlight' || this.selection.some((item) => item.type === 'spotlight');
+      this.spotlightBar.toggle(showDimming);
+      if (showDimming) {
+        const intensity = this.intensity;
+        this.dimming.value = String(intensity);
+        this.dimming.setAttribute('aria-valuetext', intensity + '%');
+        this.dimmingValue.setText(intensity + '%');
+      }
       if (this.toolbar.steps.open) this.toolbar.steps.update(this.state, cropOf(this.state, this.image), this.firstStep(), this.single);
     }
     const style = hasStyleOptions(this.single) ? 'selection'
@@ -1780,6 +1847,7 @@ export class EditorView {
     this.canvas.toggleClass('has-transparent-margins', !cropping && this.state.margins?.fill === null);
     drawShot(this.ctx, this.image, this.state, this.host.style(), {
       view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selection, firstStep: this.firstStep(),
+      spotlightGuides: this.tool === 'spotlight',
       textAreas: this.host.textAreas(),
     });
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
@@ -1854,7 +1922,8 @@ export class EditorView {
   onEscapeKey(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing) return;
     event.preventDefault();
-    if (this.toolbar.inPanel(event.target as Node)) this.toolbar.closePanel();
+    if (event.target === this.dimming) this.stage.focus();
+    else if (this.toolbar.inPanel(event.target as Node)) this.toolbar.closePanel();
     else if (this.state && this.drag) this.onPointerCancel();
     else if (this.selection.length > 1) {
       this.selection = [];

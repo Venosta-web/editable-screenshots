@@ -25,6 +25,7 @@ let reviewed: Control;
 let presetName: Control;
 let labelText: Control;
 let zoom: Control;
+let dimming: Control;
 let border: Control;
 const presetChecks = new Map<string, Control>();
 const images: Control[] = [];
@@ -56,7 +57,10 @@ class Control extends EventTarget {
     if (tag === 'button' && label) buttons.set(label, child);
     if (tag === 'input' && options?.attr?.type === 'checkbox') reviewed = child;
     if (tag === 'input' && options?.type === 'text') presetName = child;
-    if (tag === 'input' && options?.type === 'range') zoom = child;
+    if (tag === 'input' && options?.type === 'range') {
+      if (label === stringsFor(language).spotlightDimming) dimming = child;
+      else zoom = child;
+    }
     if (tag === 'input' && options?.type === 'color') border = child;
     if (tag === 'input' && options?.type === 'checkbox' && options.value) presetChecks.set(options.value, child);
     if (tag === 'textarea') {
@@ -316,6 +320,62 @@ describe('Selecting marks in the editor', () => {
     expect(save.mock.calls[0]![0].frames[0]!.state.marks).toMatchObject([{
       type: 'magnifier', source: { x: 71, y: 90, w: 80, h: 40 }, zoom: 3, colour: '#167fab', line: true,
     }]);
+    review.close();
+  });
+
+  it('dims all Spotlight areas in one undo step and lets Select move or remove them individually', async () => {
+    const { editor, review, save } = await setup();
+    await key(review, 'e');
+    more(t.toolSpotlight);
+    const adjust = (level: number) => {
+      dimming.value = String(level);
+      dimming.dispatchEvent(new Event('input'));
+    };
+    expect(dimming.value).toBe('50');
+    adjust(60);
+    dimming.dispatchEvent(new Event('change'));
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    pointer('pointerdown', 60, 50);
+    pointer('pointermove', 200, 125);
+    pointer('pointerup', 200, 125);
+    pointer('pointerdown', 150, 100);
+    pointer('pointermove', 280, 180);
+    pointer('pointerup', 280, 180);
+    adjust(65);
+    adjust(70);
+    dimming.dispatchEvent(new Event('change'));
+    await key(editor(), 'z', { ctrlKey: true, code: 'KeyZ' }, dimming);
+    expect(dimming.value).toBe('60');
+    await mod(editor(), 'y');
+    expect(dimming.value).toBe('70');
+    more(t.toolSelect);
+    pointer('pointerdown', 90, 90);
+    pointer('pointermove', 105, 80);
+    pointer('pointerup', 105, 80);
+    pointer('pointerdown', 240, 150);
+    pointer('pointerup', 240, 150);
+    await key(editor(), 'Delete', {}, stage);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
+      { type: 'spotlight', x: 75, y: 40, w: 140, h: 75, intensity: 70 },
+    ]);
+    review.close();
+  });
+
+  it('places and resizes Spotlight from the keyboard and returns from Dimming without saving', async () => {
+    const { editor, review, save } = await setup();
+    await key(review, 'e');
+    more(t.toolSpotlight);
+    expect(await key(editor(), ' ', {}, stage)).toBe(true);
+    expect(await key(editor(), 'ArrowRight', { altKey: true }, stage)).toBe(true);
+    const focus = vi.spyOn(dimming, 'focus');
+    expect(await key(editor(), 'F2', {}, stage)).toBe(true);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(await key(editor(), 'ArrowRight', {}, dimming)).toBe(false);
+    expect(await key(editor(), 'Enter', {}, dimming)).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toMatchObject([{ type: 'spotlight', w: 129, intensity: 50 }]);
     review.close();
   });
 

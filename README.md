@@ -92,7 +92,8 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Redact | Ctrl/Cmd+Shift+B |
 | Text label | Choose **More → Text label** or assign a shortcut |
 | Magnifier | Choose **More → Magnifier** or assign a shortcut |
-| Edit the selected text label or magnifier | F2 |
+| Spotlight | Choose **More → Spotlight** or assign a shortcut |
+| Edit the selected text label, magnifier or Spotlight dimming level | F2 |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
@@ -160,6 +161,14 @@ Double-click the enlargement or press **F2** to preview a different zoom level, 
 Redact or pixelate the **source** to cover the detail in both places. Cropping out part of the source leaves that part of the enlargement blank. Widening the crop brings it back. Use permanent redaction for sensitive information.
 
 To reuse the layout, include **Magnifier** and any needed **Canvas margins** in an annotation preset. Each screenshot supplies its own pixels.
+
+### Spotlight one or more controls
+
+Choose **More → Spotlight** and drag around each control you want to keep bright. Overlapping areas stay bright. The **Dimming** slider adjusts the surrounding image from 10% to 85% for the whole Frame. **Dimmed content stays visible. Use Redact for sensitive information.**
+
+Press **Esc** to switch to **Select**. Drag a bright area to move it, resize it with the handles or press **Delete** to remove it. Press **F2** to adjust dimming with the arrow keys, then **Enter** to return to the image.
+
+The areas stay editable after saving. If you crop them all out, dimming stops until you bring one back into view. Include **Spotlight** in an annotation preset to reuse the areas and dimming level. A Frame that already has Spotlight areas keeps its own level.
 
 ### Reuse a layout
 
