@@ -1,7 +1,7 @@
 // The Edit session: what the Screenshot editor is changing, and its Undo history. It holds every Frame, their marks,
 // the interval and which Frame is shown, and every Shot it was given, so Undo can bring back a deleted Frame.
 // Nothing here touches Obsidian or the DOM: the editor draws, the session remembers.
-import type { Annotations } from './marks';
+import type { Annotations, Rect } from './marks';
 import { ReplacementReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
 import type { EditedFrame, EditedScreenshot, LoadedScreenshot, Shot, StillTarget } from './store/store';
@@ -86,9 +86,10 @@ export class EditSession {
   }
 
   /** Takes ownership only on success. Undo restores the previous capture and all its unsaved edits. */
-  replace(shot: Shot): boolean {
+  replace(shot: Shot, bounds?: Rect): boolean {
     if (!this.canReplace) return false;
-    const state = transferAnnotations(this.frame.state, this.frame.shot.image, shot.image);
+    const { state, missing } = transferAnnotations(this.frame.state, this.frame.shot.image, shot.image, bounds);
+    if (missing) return false;
     this.replacements.set(shot, new ReplacementReview(state));
     this.change(() => { this.list[0] = { shot: this.hold(shot), state }; });
     return true;

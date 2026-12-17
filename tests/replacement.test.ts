@@ -3,8 +3,11 @@ import { saveLocalEdit } from '../src/editScope';
 import { EditSession } from '../src/editSession';
 import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
-import { emptyAnnotations } from '../src/marks';
-import { clipboardImage, CurrentScreenshot, readReplacementFile, type ReplacementFile } from '../src/replacement';
+import { emptyAnnotations, type Rect } from '../src/marks';
+import {
+  clipboardImage, CurrentScreenshot, placementBounds, readReplacementFile, redactionOutsideCrop, suggestedPlacement, transferAnnotations,
+  type ReplacementFile,
+} from '../src/replacement';
 import { defaultStepStyle } from '../src/stepStyle';
 import { ScreenshotStore, type Shot } from '../src/store/store';
 import { muxAnimated } from '../src/webp';
@@ -49,17 +52,129 @@ async function setup(kind: 'plain' | 'marked' | 'redacted' = 'marked') {
   const embeds = new Embeds(notes, (name) => store.isScreenshot(name));
   const { target } = embeds.atCursor(note, guide, { line: 0, ch: guide.indexOf(second) })!;
   const session = new EditSession(await store.load(path), (frame) => store.copyOf(frame));
-  const paste = async (blob = new Blob([fakeImage('new')], { type: 'image/png' })) => {
+  const paste = async (blob = new Blob([fakeImage('new')], { type: 'image/png' }), bounds?: Rect) => {
     const image = await clipboardImage(clipboard(blob));
     if (!image) return false;
-    return session.replace(await store.frameFromBytes(await image.arrayBuffer(), image.type));
+    return session.replace(await store.frameFromBytes(await image.arrayBuffer(), image.type), bounds);
   };
-  const choose = async (file: ReplacementFile) => {
+  const choose = async (file: ReplacementFile, bounds?: Rect) => {
     const { bytes, type } = await readReplacementFile(file, session.still!);
-    return session.replace(await store.frameFromBytes(bytes, type));
+    return session.replace(await store.frameFromBytes(bytes, type), bounds);
   };
   return { store, storage, renderer, notes, session, target, paste, choose };
 }
+
+describe('Aligning a Replacement', () => {
+  const from = { width: 40, height: 30 };
+  const to = { width: 80, height: 90 };
+
+  it('suggests exact pixels for equal sizes and scales each axis when the aspect ratio changes', async () => {
+    const { session } = await setup();
+    const previous = session.frame.state;
+    const before = structuredClone(previous);
+    expect(suggestedPlacement(from, from)).toBe('pixels');
+    expect(suggestedPlacement(from, to)).toBe('scale');
+    const adjusted = placementBounds(from, to, 'scale', 50);
+    expect(adjusted).toEqual({ x: 0, y: 0, w: 40, h: 45 });
+    const preview = transferAnnotations(previous, from, to, { ...adjusted, x: 8, y: 10 });
+    expect(preview.state).toMatchObject({
+      crop: { x: 9, y: 11, w: 35, h: 38 },
+      marks: [{ x: 10, y: 14, w: 12, h: 13 }, { x1: 10, y1: 15, x2: 20, y2: 31 }],
+      textAreas: [{ x: 10, y: 14, w: 12, h: 13 }],
+    });
+    expect(preview.outside.size).toBe(0);
+    const pixels = placementBounds(from, to, 'pixels', 100);
+    expect(transferAnnotations(previous, from, to, pixels).state).toEqual(before);
+    expect(previous).toEqual(before);
+    expect(session.dirty).toBe(false);
+  });
+
+  it.each(['clipboard', 'file', 'vault'])('applies the same correction from %s in one undo step', async (source) => {
+    const { store, storage, session, paste, choose } = await setup();
+    const previous = structuredClone(session.frame.state);
+    const before = storage.snapshot();
+    const file = new File([fakeImage('larger', 80, 90)], 'capture.webp', { type: 'image/webp' });
+    const bounds = { ...placementBounds(from, to, 'pixels', 100), x: 7, y: 9 };
+    const placed = source === 'clipboard' ? await paste(file, bounds)
+      : await choose(source === 'file' ? file : {
+        name: file.name, vaultPath: 'images/capture.webp', arrayBuffer: () => file.arrayBuffer(),
+      }, bounds);
+    expect(placed).toBe(true);
+    expect(storage.snapshot()).toEqual(before);
+    const aligned = structuredClone(session.frame.state);
+    expect(aligned).toMatchObject({
+      crop: { x: 8, y: 10, w: 35, h: 25 },
+      marks: [{ x: 9, y: 12, w: 12, h: 8 }, { x1: 9, y1: 12, x2: 19, y2: 23 }],
+      textAreas: [{ x: 9, y: 12, w: 12, h: 8 }],
+    });
+    expect(session.undo()).toBe(true);
+    expect(session.frame.state).toEqual(previous);
+    expect(session.dirty).toBe(false);
+    expect(session.redo()).toBe(true);
+    expect(session.frame.state).toEqual(aligned);
+    await store.save(path, session.edited());
+    expect((await store.load(path)).frames[0]!.state).toEqual(aligned);
+    session.dispose();
+  });
+
+  it('clips partial areas as previewed and reports each kind, including areas beyond the Crop', () => {
+    const previous = emptyAnnotations();
+    previous.crop = { x: 0, y: 0, w: 22, h: 12 };
+    previous.marks.push({ type: 'pixelate', ...box }, { type: 'redact', ...box, fill: '#112233' });
+    previous.textAreas.push({ type: 'text', ...box }, { type: 'text', ...box, y: 18 });
+    const preview = transferAnnotations(previous, from, from, { x: -7, y: -4, w: 40, h: 30 });
+    expect(Object.fromEntries(preview.outside)).toEqual({ crop: 1, text: 2, pixelate: 1, redact: 1 });
+    expect(preview.missing).toBe(false);
+    const clipped = { x: 0, y: 0, w: 7, h: 7 };
+    expect(preview.state).toMatchObject({
+      crop: { x: 0, y: 0, w: 15, h: 8 },
+      marks: [clipped, { ...clipped, fill: '#112233' }],
+      textAreas: [clipped, { x: 0, y: 14, w: 7, h: 8 }],
+    });
+  });
+
+  it('keeps the previous edit until every area, step and arrow end has a position on the new capture', async () => {
+    const { session, store } = await setup('redacted');
+    const previous = session.frame;
+    const capture = await store.frameFromBytes(fakeImage('small', 4, 3).buffer, 'image/png');
+    const bounds = { x: -14, y: 0, w: 40, h: 30 };
+    expect(session.replace(capture, bounds)).toBe(false);
+    expect(session.frame).toBe(previous);
+    expect(session.canUndo).toBe(false);
+    previous.state.marks.push({ type: 'step', x: 9, y: 7, ...defaultStepStyle },
+      { type: 'arrow', x1: 10, y1: 2, x2: 17, y2: 2, ...defaultLineStyle });
+    const preview = transferAnnotations(previous.state, from, capture.image, bounds);
+    expect(Object.fromEntries(preview.outside)).toEqual({ step: 1, arrow: 1, redact: 1 });
+    expect(preview.missing).toBe(true);
+    expect(session.replace(capture)).toBe(true);
+    expect(session.frame.state.marks).toMatchObject([
+      { type: 'redact', x: 0, y: 0, w: 2, h: 2 }, { x: 1, y: 1 }, { x1: 1, y1: 0, x2: 2, y2: 0 },
+    ]);
+    expect(session.uncheckedFrame).toBe(0);
+    session.dispose();
+  });
+
+  it('protects the aligned mask through a failed write and a change of Crop before retry', async () => {
+    const { session, paste, storage, store } = await setup('redacted');
+    const before = storage.snapshot();
+    await paste(undefined, { x: 9, y: 0, w: 40, h: 30 });
+    expect(session.frame.state.marks[0]).toMatchObject({ ...box, x: 11 });
+    expect(redactionOutsideCrop(session.frame.state)).toBe(false);
+    expect(() => session.edited()).toThrow(/Redactions/);
+    session.preview!.confirm(session.frame.state, true);
+    storage.failOnce((operation) => operation === 'writeBinary');
+    await expect(store.save(path, session.edited())).rejects.toThrow(/writeBinary/);
+    expect(storage.snapshot()).toEqual(before);
+    session.change(() => { session.frame.state.crop = { x: 25, y: 0, w: 15, h: 30 }; });
+    expect(redactionOutsideCrop(session.frame.state)).toBe(true);
+    expect(() => session.edited()).toThrow(/Redactions/);
+    session.preview!.confirm(session.frame.state, true);
+    await store.save(path, session.edited());
+    expect(readFake(storage.bytes(original)).tag).toBe('shot(new;marks=1,pixelated=0)');
+    expect((await store.load(path)).frames[0]!.state).toEqual(session.frame.state);
+    session.dispose();
+  });
+});
 
 describe('Replace from a file or the vault', () => {
   for (const source of ['file', 'vault'] as const) {

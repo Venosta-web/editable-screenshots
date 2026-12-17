@@ -97,7 +97,11 @@ Open a saved still and choose **Replace screenshot** beside **Add Frame**. Pick 
 
 The editor previews the capture in memory and leaves the source file untouched. Cancelling the picker or choosing an unreadable image keeps the current edit. The vault picker excludes the current screenshot and Originals. The file chooser also skips files whose contents match the current screenshot or its Original.
 
-The preview carries over the current marks, crop and Text recognition areas. If the dimensions change, their positions scale with the full image. Adjust them as needed. Check each transferred redaction and confirm the checkbox before saving, even if the image size stayed the same.
+If the screenshot has marks, a crop or Text recognition areas, **Align annotations** suggests keeping their pixel positions for a same-size capture or scaling them to the new dimensions. Switch between these options, adjust the size and opacity of the previous capture, or drag it to line up the two images. With the preview focused, the arrow keys move the overlay one pixel at a time. Hold Shift to move ten.
+
+The preview flags areas outside the new capture and clips partial areas at the edges. Move or scale the overlay until each area is at least partly visible and all step markers and arrow ends are inside. **Apply alignment** removes the overlay and returns to the editor, where you can adjust individual marks. The overlay is never saved.
+
+Check each transferred redaction on the new image and confirm the checkbox before saving, even if the image size stayed the same. If a redaction extends beyond the crop, the editor opens the **Crop** tool so you can check the whole capture.
 
 **Undo** brings back the previous capture and your edits. **Discard changes** leaves the vault untouched. On **Save**, choose which embeds to update. **Everywhere** keeps the filename and format of the still. Local choices use an independent copy. If the screenshot, Original or editing records have changed since you opened the editor, reopen it to review the latest version before replacing it.
 
