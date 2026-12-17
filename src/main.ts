@@ -390,6 +390,13 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       ...source,
       preferences: this.preferences,
       markClipboard: this.markClipboard,
+      presets: {
+        list: () => this.settings.annotationPresets,
+        save: async (annotationPresets) => {
+          await this.saveData({ ...this.settings, annotationPresets });
+          this.settings.annotationPresets = annotationPresets;
+        },
+      },
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),
       frameFromBytes: (bytes, type) => this.store.frameFromBytes(bytes, type),
       copyFrame: (shot) => this.store.copyOf(shot),

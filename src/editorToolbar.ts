@@ -1,4 +1,5 @@
 import { Menu, setIcon, setTooltip } from 'obsidian';
+import type { AnnotationLayout } from './annotationPresets';
 import type { EditorPreferences } from './editorPreferences';
 import type { Strings } from './i18n';
 import {
@@ -12,6 +13,9 @@ interface ToolbarActions {
   selectAll: () => void;
   canPasteMarks: () => boolean;
   pasteMarks: () => void;
+  reuse: (layout: AnnotationLayout) => void;
+  hasPresets: () => boolean;
+  openPresets: (mode: 'save' | 'apply') => void;
   duplicate: () => void;
   remove: () => void;
   resetCrop: () => void;
@@ -138,6 +142,16 @@ export class EditorToolbar {
     if (actions.canPasteMarks()) {
       menu.addItem((item) => item.setTitle(t.pasteLastMarks).setIcon('clipboard-paste').onClick(actions.pasteMarks));
     }
+    menu.addSeparator();
+    const { lastCrop, lastRedactions } = this.prefs;
+    if (lastCrop) menu.addItem((item) => item.setTitle(t.reuseCrop).setIcon('crop').onClick(() => actions.reuse(lastCrop)));
+    if (lastRedactions) {
+      menu.addItem((item) => item.setTitle(t.reuseRedactions).setIcon('eye-off').onClick(() => actions.reuse(lastRedactions)));
+    }
+    if (actions.hasPresets()) {
+      menu.addItem((item) => item.setTitle(t.applyPreset).setIcon('layout-template').onClick(() => actions.openPresets('apply')));
+    }
+    menu.addItem((item) => item.setTitle(t.savePreset).setIcon('bookmark-plus').onClick(() => actions.openPresets('save')));
     menu.addSeparator();
     const current = this.available.find(({ id }) => id === active);
     if (current) {

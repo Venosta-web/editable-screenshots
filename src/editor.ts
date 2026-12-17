@@ -1,6 +1,8 @@
 // The Screenshot editor: a modal with tool buttons, the image and a one-line hint for the current tool.
 import { App, Menu, Modal, Notice, Setting, setIcon, setTooltip, type TFile } from 'obsidian';
 import { AlignmentModal } from './alignmentModal';
+import type { AnnotationLayout, PresetLibrary } from './annotationPresets';
+import { PresetModal } from './presetModal';
 import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
 import type { GuideEdit, GuideMove } from './guide';
@@ -59,6 +61,7 @@ export interface EditorHost {
   readonly initialAction?: 'replace' | 'frame';
   readonly preferences: EditorPreferences;
   readonly markClipboard: MarkClipboard;
+  readonly presets: PresetLibrary;
   load(): Promise<LoadedScreenshot>;
   save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
@@ -205,6 +208,7 @@ export class EditorView {
   private framePicker: FramePicker | null = null;
   private replacementPicker?: ReplacementPicker;
   private alignment?: AlignmentModal;
+  private presetModal?: PresetModal;
   private scopePrompt: ScopeModal | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
@@ -262,6 +266,9 @@ export class EditorView {
       selectAll: () => this.selectAll(),
       canPasteMarks: () => this.host.markClipboard.available,
       pasteMarks: () => this.pasteMarks(),
+      reuse: (layout) => this.reuse(layout),
+      hasPresets: () => this.host.presets.list().length > 0,
+      openPresets: (mode) => this.openPresets(mode),
       duplicate: () => this.duplicateSelected(),
       remove: () => { this.deleteSelected(); this.stage.focus(); },
       resetCrop: () => { this.applyCrop(fullCrop(this.image)); this.stage.focus(); },
@@ -1067,6 +1074,10 @@ export class EditorView {
     const whole = x === 0 && y === 0 && w === this.image.width && h === this.image.height;
     this.commit(() => { this.state!.crop = whole ? null : { x, y, w, h }; });
     if (!keepTool) this.setTool('select');
+    this.warnHiddenMarks();
+  }
+
+  private warnHiddenMarks(): void {
     const crop = cropOf(this.state!, this.image);
     const hidden = this.state!.marks.filter((mark) => !markVisible(mark, crop)).length;
     if (hidden) new Notice(this.t.hiddenMarks(hidden));
@@ -1276,6 +1287,36 @@ export class EditorView {
     }
     this.settle();
     this.session.paste(items);
+    this.selectReused(items);
+  }
+
+  private openPresets(mode: 'save' | 'apply'): void {
+    if (!this.state || this.drag || this.saving || this.readingImage || this.addingNoteFrames || this.presetModal) return;
+    this.settle();
+    const { width, height } = this.image;
+    this.presetModal = new PresetModal(this.app, this.t, this.host.presets, this.host.textAreas(),
+      mode === 'save' ? { width, height, state: this.state } : null, (layout) => {
+        this.presetModal = undefined;
+        if (!this.opened) return;
+        this.stage.focus();
+        if (layout) this.reuse(layout);
+      });
+    this.presetModal.open();
+  }
+
+  private reuse(layout: AnnotationLayout): void {
+    if (!this.session || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    this.settle();
+    const items = this.session.applyLayout(layout);
+    if (!items) {
+      new Notice(this.t.presetOutside);
+      return;
+    }
+    this.selectReused(items);
+    if (layout.state.crop) this.warnHiddenMarks();
+  }
+
+  private selectReused(items: Item[]): void {
     this.selection = items;
     this.setTool('select');
     this.changed();
@@ -1490,7 +1531,9 @@ export class EditorView {
         scope = choice;
       }
       this.status.setText(this.t.saving);
+      const { state, shot: { image: { width, height } } } = this.session.frame;
       await this.host.save(this.session.edited(), unchanged, scope);
+      this.host.preferences.rememberLayout(state, { width, height });
       this.dismiss(move);
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
@@ -1565,6 +1608,7 @@ export class EditorView {
     this.framePicker?.close();
     this.replacementPicker?.close();
     this.alignment?.close();
+    this.presetModal?.close();
     this.unsavedPrompt?.close();
     this.scopePrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);

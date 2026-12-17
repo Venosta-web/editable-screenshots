@@ -1,6 +1,8 @@
 // Workspace choices stay in Obsidian's vault-specific local storage on this device (ADR 0026).
 // An editor tab can share them with the modal without sharing a Screenshot or its Undo history.
 import { duplicateCode, shortcutId, tools, toolsWithShortcuts, type Tool, type ToolId, type ToolShortcuts } from './keys';
+import { layoutOf, readLayout, type AnnotationLayout } from './annotationPresets';
+import type { Annotations, Size } from './marks';
 
 const storageKey = 'editable-screenshots-editor';
 const defaultPins: ToolId[] = ['select', 'step', 'arrow', 'highlight', 'redact', 'crop'];
@@ -17,6 +19,8 @@ interface Layout {
   panelOpen: boolean;
   labels: boolean;
   shortcuts: ToolShortcuts;
+  lastCrop?: AnnotationLayout;
+  lastRedactions?: AnnotationLayout;
 }
 
 function toolList(value: unknown, fallback: ToolId[]): ToolId[] {
@@ -50,12 +54,20 @@ export class EditorPreferences {
       labels: saved.labels !== false,
       shortcuts: toolsWithShortcuts(shortcuts) ? shortcuts : {},
     };
+    const crop = readLayout(saved.lastCrop);
+    const masks = readLayout(saved.lastRedactions);
+    if (crop?.state.crop) this.layout.lastCrop = layoutOf(crop.state, crop, ['crop']);
+    if (masks?.state.marks.some(({ type }) => type === 'redact')) {
+      this.layout.lastRedactions = layoutOf(masks.state, masks, ['redact']);
+    }
   }
 
   get pinned(): readonly ToolId[] { return this.layout.pinned; }
   get recent(): readonly ToolId[] { return this.layout.recent; }
   get panelOpen(): boolean { return this.layout.panelOpen; }
   get labels(): boolean { return this.layout.labels; }
+  get lastCrop(): AnnotationLayout | undefined { return this.layout.lastCrop; }
+  get lastRedactions(): AnnotationLayout | undefined { return this.layout.lastRedactions; }
   get tools(): Tool[] { return toolsWithShortcuts(this.layout.shortcuts)!; }
   get duplicateShortcut(): string | null {
     return Object.values(this.layout.shortcuts).includes(duplicateCode) ? null : duplicateCode;
@@ -103,6 +115,14 @@ export class EditorPreferences {
 
   resetToolbar(): void {
     this.update({ pinned: defaultPins, labels: true });
+  }
+
+  /** Remember each component independently, only after the image has been saved. */
+  rememberLayout(state: Annotations, image: Size): void {
+    const change: Partial<Layout> = {};
+    if (state.crop) change.lastCrop = layoutOf(state, image, ['crop']);
+    if (state.marks.some(({ type }) => type === 'redact')) change.lastRedactions = layoutOf(state, image, ['redact']);
+    if (change.lastCrop || change.lastRedactions) this.update(change);
   }
 
   /** Remember deliberate tool choices. Opening or reviewing an image doesn't reorder the list. */

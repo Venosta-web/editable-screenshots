@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EditorPreferences } from '../src/editorPreferences';
+import { layoutOf } from '../src/annotationPresets';
+import { emptyAnnotations, type Annotations } from '../src/marks';
 import { stringsFor } from '../src/i18n';
 import { shortcutId, toolAriaKeys, toolKeys, tools } from '../src/keys';
 import { defaultLineStyleOf, readSettings } from '../src/settings';
@@ -20,6 +22,37 @@ function profile() {
 }
 
 describe('Editor preferences on this device', () => {
+  it('shares named presets across profiles while remembering only the last crop, masks and tools locally', () => {
+    const desktop = profile();
+    const first = new EditorPreferences(desktop);
+    const size = { width: 640, height: 480 };
+    const state: Annotations = {
+      ...emptyAnnotations(), crop: { x: 20, y: 10, w: 600, h: 450 },
+      marks: [{ type: 'redact', x: 32, y: 45, w: 150, h: 30, fill: '#123456' }],
+      textAreas: [{ type: 'text', x: 30, y: 200, w: 350, h: 100 }],
+    };
+    first.remember('redact');
+    first.rememberLayout(state, size);
+    const preset = { name: 'Console', ...layoutOf(state, size, ['redact', 'text']) };
+    const settings = readSettings({ annotationPresets: [preset], imageText: true });
+    const otherSize = { width: 120, height: 60 };
+    const other = { ...emptyAnnotations(), crop: { x: 5, y: 5, w: 100, h: 50 } };
+    first.rememberLayout(other, otherSize);
+    first.rememberLayout(emptyAnnotations(), size);
+    const reopened = new EditorPreferences(desktop);
+    expect(reopened.lastCrop).toEqual(layoutOf(other, otherSize, ['crop']));
+    expect(reopened.lastRedactions).toEqual(layoutOf(state, size, ['redact']));
+    expect(reopened.recent).toEqual(['redact']);
+    const laptop = new EditorPreferences(profile());
+    const synced = readSettings(JSON.parse(JSON.stringify(settings)));
+    expect(synced.annotationPresets).toEqual([preset]);
+    expect(synced.imageText).toBe(true);
+    expect(synced).not.toHaveProperty('lastRedactions');
+    expect(laptop.lastCrop).toBeUndefined();
+    expect(laptop.lastRedactions).toBeUndefined();
+    expect(laptop.recent).toEqual([]);
+  });
+
   it('keeps remapped tool keys on one profile across reopening and toolbar resets', () => {
     const desktop = profile();
     const laptop = profile();
