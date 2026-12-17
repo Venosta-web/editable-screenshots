@@ -1,5 +1,6 @@
 // Run through check-redaction.mjs. Only the vault is simulated. Real canvas, WebP mux and store code run here.
 import { saveLocalEdit } from '../src/editScope';
+import { EditSession } from '../src/editSession';
 import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations, type RedactionMark } from '../src/marks';
@@ -147,6 +148,26 @@ async function moveAfterSave(extension: string, type: string) {
       checked++;
       bitmap.close();
     }
+  }
+  // A fresh PNG replaces a still in its existing format. Only the current mask transfers.
+  const session = new EditSession(await store.load(path), (frame) => store.copyOf(frame));
+  try {
+    const capture = await store.frameFromBytes(await pattern(), 'image/png');
+    assert(session.replace(capture) && session.uncheckedFrame === 0, 'Missing Replacement review');
+    session.preview!.confirm(session.frame.state, true);
+    await store.save(path, session.edited());
+    for (const file of [path, '_originals/' + path]) {
+      const bitmap = await renderer.decode(await storage.readBinary(file), type);
+      const ctx = surface();
+      ctx.drawImage(bitmap, 0, 0);
+      const pixel = (x: number) => ctx.getImageData(x, 16, 1, 1).data;
+      assert(pixel(16).some((value, i) => i < 3 && value > 32), file + ' kept the previous capture');
+      assert(pixel(48)[3] === 255 && pixel(48).slice(0, 3).every((value) => value <= 3), file + ' lost a transferred mask');
+      checked++;
+      bitmap.close();
+    }
+  } finally {
+    session.dispose();
   }
 }
 

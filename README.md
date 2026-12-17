@@ -87,6 +87,14 @@ Redaction applies to the edited image or Frame. Check other copies, authored tex
 
 PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
 
+## Replace a screenshot from the clipboard
+
+Copy a new capture, open the saved still you want to update and choose **Replace from clipboard** beside **Add Frame**. The editor previews the new capture in memory. Pasting directly into the editor still adds a Frame.
+
+The preview carries over the current marks, crop and Text recognition areas. If the dimensions change, their positions scale with the full image. Adjust them as needed. Check each transferred redaction and confirm the checkbox before saving, even if the image size stayed the same.
+
+**Undo** brings back the previous capture and your edits. **Discard changes** leaves the vault untouched. On **Save**, choose which embeds to update. **Everywhere** keeps the filename and format of the still. Local choices use an independent copy. If the screenshot, Original or editing records have changed since you opened the editor, reopen it to review the latest version before replacing it.
+
 ## Screenshot sequences
 
 A **Screenshot sequence** shows several screenshots in one place, one after another in a loop, for example each step of a setup. The note embeds it like any other image: it is an animated WebP, so it plays on GitHub, in exports and on devices without the plugin.

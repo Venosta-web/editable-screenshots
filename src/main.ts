@@ -21,7 +21,7 @@ import { CanvasRenderer } from './store/canvas';
 import { isSequenceRecord, originalForMarks, screenshotForFrames, screenshotForOriginal } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { OriginalPairing, type Clock } from './store/pairing';
-import { ScreenshotStore, StoreError, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
+import { ScreenshotStore, StoreError, type EditedScreenshot, type RestoreSource } from './store/store';
 import { isAnimatedImage } from './webp';
 import {
   SettingsTab, defaultLineStyleOf, defaultStepStyleOf, readSettings, storedPixelation,
@@ -459,7 +459,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private async saveScreenshot(
-    file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, scope: EditScope, target?: EmbedTarget,
+    file: TFile, edited: EditedScreenshot, unchanged: boolean, scope: EditScope, target?: EmbedTarget,
   ): Promise<void> {
     if (unchanged) return;
     if (scope !== 'everywhere') {
@@ -471,7 +471,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const { path } = await this.store.save(file.path, edited);
     // The modify event can arrive before the marks record, particularly on an area-only edit.
     await this.imageText.screenshotChanged(path);
-    await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, target);
+    if (!edited.replacement) await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, target);
   }
 
   // An image Obsidian pasted as `Pasted image …` gets its note and heading name when it is first saved.

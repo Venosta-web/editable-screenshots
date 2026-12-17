@@ -3,7 +3,7 @@ import { stillSelected, type EmbedTarget, type ScreenshotUsage } from './embeds'
 import { baseName } from './files';
 import { embedLinksAt, noteEmbeds, splitImageText, type Resolve } from './imageText';
 import type { NoteEmbed, NotesPort } from './notes';
-import type { EditedFrame, ScreenshotFrames, ScreenshotStore } from './store/store';
+import type { EditedScreenshot, ScreenshotStore } from './store/store';
 
 export type EditScope = 'occurrence' | 'note' | 'everywhere';
 export class EmbedChanged extends Error {}
@@ -56,10 +56,11 @@ function redirect(
 }
 
 export async function saveLocalEdit(
-  store: ScreenshotStore, notes: NotesPort, source: string, edited: ScreenshotFrames<EditedFrame>,
+  store: ScreenshotStore, notes: NotesPort, source: string, edited: EditedScreenshot,
   target: EmbedTarget, scope: Exclude<EditScope, 'everywhere'>,
 ): Promise<string> {
   if (!store.isScreenshot(source) || !target.selected) throw new EmbedChanged();
+  if (edited.replacement) await store.checkReplacement(source, edited.replacement);
   const dot = source.lastIndexOf('.');
   const extension = edited.frames.length > 1 ? '.webp' : source.slice(dot);
   let copy: string;
@@ -76,6 +77,7 @@ export async function saveLocalEdit(
   };
   try {
     await store.saveDraft(copy, { frames, interval: edited.interval }, async () => {
+      if (edited.replacement) await store.checkReplacement(source, edited.replacement);
       const changed = await notes.process(target.note, (text) => redirect(text, target, scope, source, copy, resolve));
       if (!changed) throw new EmbedChanged();
     });
