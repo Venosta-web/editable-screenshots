@@ -9,14 +9,15 @@ import {
 } from './keys';
 import {
   clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible, moveMark,
-  pixelationArea,
+  pixelationArea, redactions,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
 import { pastedExtensions } from './files';
 import { PasteDestinationChanged, takePastedImage } from './draft';
 import type { ScreenshotUsage } from './embeds';
-import { Usage } from './usage';
+import { editScopes, EmbedChanged, type EditScope } from './editScope';
+import { ScopeModal, Usage } from './usage';
 import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
 import { EditSession, type Gesture } from './editSession';
@@ -47,7 +48,7 @@ export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
   load(): Promise<ScreenshotFrames>;
-  save(edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
+  save(edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, scope: EditScope): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
   noteImages(): Promise<NoteImageGroup[]>;
   /** A pasted draft has no file or embeds yet. */
@@ -153,6 +154,7 @@ export class ScreenshotEditor extends Modal {
   private saving = false;
   private addingNoteFrames = false;
   private framePicker: FramePicker | null = null;
+  private scopePrompt: ScopeModal | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
   private ctx: CanvasRenderingContext2D | null = null;
@@ -1157,13 +1159,31 @@ export class ScreenshotEditor extends Modal {
     this.saving = true;
     this.contentEl.inert = true;
     this.updateControls();
-    this.status.setText(this.t.saving);
     try {
-      await this.host.save(this.session.edited(), !this.isDirty());
+      const unchanged = !this.isDirty();
+      const usage = !unchanged && this.host.usage?.();
+      let scope: EditScope = 'everywhere';
+      if (usage && (usage.ambiguous || editScopes(usage).length > 1)) {
+        const redacting = this.session.frames.some(({ state }) => redactions(state).length > 0);
+        const choice = await new Promise<EditScope | null>((resolve) => {
+          this.scopePrompt = new ScopeModal(this.app, this.t, usage, redacting, resolve);
+          this.scopePrompt.open();
+        });
+        this.scopePrompt = null;
+        if (!this.opened) return;
+        if (!choice) {
+          this.showHint();
+          return;
+        }
+        scope = choice;
+      }
+      this.status.setText(this.t.saving);
+      await this.host.save(this.session.edited(), unchanged, scope);
       this.dismiss();
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
-      const reason = error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
+      const reason = error instanceof EmbedChanged ? this.t.usageAmbiguous
+        : error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
         : error instanceof StoreError && error.kind === 'unsupported' ? this.t.unsupportedFormat : null;
       this.status.setText(reason ?? this.t.saveFailedStatus);
       new Notice(reason ?? this.t.saveFailed);
@@ -1218,6 +1238,7 @@ export class ScreenshotEditor extends Modal {
     this.opened = false;
     this.framePicker?.close();
     this.unsavedPrompt?.close();
+    this.scopePrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
     this.session?.dispose();
     this.contentEl.empty();

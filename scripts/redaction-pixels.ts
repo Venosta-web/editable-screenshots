@@ -1,10 +1,13 @@
 // Run through check-redaction.mjs. Only the vault is simulated. Real canvas, WebP mux and store code run here.
+import { saveLocalEdit } from '../src/editScope';
+import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations, type RedactionMark } from '../src/marks';
 import { defaultStepStyle } from '../src/stepStyle';
 import { CanvasRenderer } from '../src/store/canvas';
 import { ScreenshotStore, type EditedFrame } from '../src/store/store';
 import { demuxFrames, isAnimatedImage } from '../src/webp';
+import { MemoryNotes } from '../tests/support/memoryNotes';
 import { MemoryStorage } from '../tests/support/memoryStorage';
 
 Object.assign(globalThis, { createEl: (tag: string) => document.createElement(tag) });
@@ -81,11 +84,20 @@ async function exercise(secure: boolean, count: number) {
   const writes: [string, ArrayBuffer, boolean][] = [];
   for (const key of ['createScreenshot', 'modifyScreenshot', 'writeBinary'] as const) {
     const write = storage[key].bind(storage);
-    storage[key] = async (target: string, data: ArrayBuffer, insert?: () => void) => {
+    storage[key] = async (target: string, data: ArrayBuffer, insert?: () => void | Promise<void>) => {
       writes.push([target, data.slice(0), key === 'writeBinary']);
       await write(target, data, insert!);
     };
   }
+  // A local edit must cover every write to the copy and leave the shared image alone.
+  storage.put('shared.png', new Uint8Array(raw));
+  const markdown = '![[shared.png|120]] ![[shared.png|240]]';
+  const notes = new MemoryNotes(storage.files).note('Guide.md', markdown);
+  const embeds = new Embeds(notes, (name) => store.isScreenshot(name));
+  const { target } = embeds.atCursor('Guide.md', markdown, { line: 0, ch: 1 })!;
+  await saveLocalEdit(store, notes, 'shared.png', edited, target, 'occurrence');
+  assert(writes.length === count + 1 && writes.every(([file]) => file !== 'shared.png'), 'Incorrect local writes');
+  const filesBeforeFailure = storage.files.size;
   const failure = new Error('note changed');
   try {
     await store.saveDraft(path, edited, () => { throw failure; });
@@ -93,9 +105,9 @@ async function exercise(secure: boolean, count: number) {
   } catch (error) {
     if (error !== failure) throw error;
   }
-  assert(storage.files.size === 0, 'Draft rollback left a file');
+  assert(storage.files.size === filesBeforeFailure, 'Draft rollback left a file');
   await store.saveDraft(path, edited, () => {});
-  assert(writes.length === 2 * (count + 1), 'Missing initial or retry writes');
+  assert(writes.length === 3 * (count + 1), 'Missing initial or retry writes');
   storage.put(path, new Uint8Array(raw));
   await store.restore(path);
   const loaded = await store.load(path);

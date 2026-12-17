@@ -419,8 +419,8 @@ export class ScreenshotStore {
       && !(await this.storage.exists(paths.marks)) && (!frames || !(await this.storage.exists(frames.folder)));
   }
 
-  /** A paste is new. Render before writing, create the finished attachment last, then insert its embed (ADR 0020). */
-  async saveDraft(path: string, edited: ScreenshotFrames<EditedFrame>, insert: () => void): Promise<void> {
+  /** Render a paste or local copy before writing, create the attachment last, then update the note (ADRs 0020, 0023). */
+  async saveDraft(path: string, edited: ScreenshotFrames<EditedFrame>, insert: () => void | Promise<void>): Promise<void> {
     const first = edited.frames[0];
     if (!first) throw new Error('Empty screenshot draft');
     await this.redactOriginals(edited);
@@ -478,7 +478,7 @@ export class ScreenshotStore {
       for (const folder of created.reverse()) await this.pruneFolder(folder);
       throw error;
     }
-    // A copy pasted outside Obsidian may now match this new Screenshot.
+    // A copy outside Obsidian may now match this new Screenshot.
     if (files.size) this.index = null;
   }
 

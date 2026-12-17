@@ -5,6 +5,7 @@ import {
 import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { draftScreenshot, takePastedImage } from './draft';
 import { ScreenshotEditor, type EditorHost, type NoteImage, type NoteImageGroup } from './editor';
+import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
 import { ObsidianNotes } from './obsidianNotes';
@@ -298,7 +299,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           name: file.name,
           draft: false,
           load: () => this.store.load(file.path),
-          save: (edited, unchanged) => this.saveScreenshot(file, edited, unchanged, target),
+          save: (edited, unchanged, scope) => this.saveScreenshot(file, edited, unchanged, scope, target),
           noteImages: () => this.noteFrameImages(file, target?.note),
           usage: () => this.usageFor(file, target),
         });
@@ -457,8 +458,16 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return this.embeds.usage(file.path, target, target && this.notes.liveText(target.note));
   }
 
-  private async saveScreenshot(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, target?: EmbedTarget): Promise<void> {
+  private async saveScreenshot(
+    file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, scope: EditScope, target?: EmbedTarget,
+  ): Promise<void> {
     if (unchanged) return;
+    if (scope !== 'everywhere') {
+      if (!target) throw new EmbedChanged();
+      const copy = await saveLocalEdit(this.store, this.notes, file.path, edited, target, scope);
+      this.imageText.copyEmbedded(target.note, copy);
+      return;
+    }
     const { path } = await this.store.save(file.path, edited);
     // The modify event can arrive before the marks record, particularly on an area-only edit.
     await this.imageText.screenshotChanged(path);

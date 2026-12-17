@@ -43,7 +43,15 @@ If a record uses an unfamiliar format or mark, the editor asks you to update. Ed
 - put the cursor on an embedded image and run **Edit screenshot** from the command palette, or
 - turn on **Open editor after pasting an image** and paste a screenshot (for example after Win+Shift+S or Cmd+Shift+4).
 
-**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The editor marks the embed you opened. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed. Saving still updates every embed of the shared file.
+**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The editor marks the embed you opened. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed.
+
+When you edit an embed of a shared screenshot, **Save** offers the choices that give different results.
+
+- **This occurrence** creates an editable copy for just the embed you opened.
+- **This note** creates one editable copy for all embeds of this screenshot in the current note. Each keeps its display size.
+- **Everywhere** updates the shared file. This is also what happens when you edit the file directly from the file explorer.
+
+Copies live beside the shared file and have their own Originals, marks, Frames and Text recognition areas. **Redacting a copy leaves the shared screenshot and its Original unchanged.** Other embeds can still show the sensitive information.
 
 | Tool | Shortcut in the editor |
 | --- | --- |

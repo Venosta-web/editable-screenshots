@@ -1,3 +1,5 @@
+import { Modal, Setting, type App } from 'obsidian';
+import { editScopes, type EditScope } from './editScope';
 import type { ScreenshotUsage } from './embeds';
 import type { Strings } from './i18n';
 
@@ -25,7 +27,8 @@ export class Usage {
 
   refresh(): void {
     const { t, expanded } = this;
-    const { total, notes, selected, ambiguous } = this.read();
+    const usage = this.read();
+    const { total, notes, selected, ambiguous } = usage;
     const label = expanded ? t.hideUsage : t.showUsage;
     this.button.setText(`${label} · ${t.usageCount(total, notes.length)}`);
     this.button.setAttribute('aria-expanded', String(expanded));
@@ -34,7 +37,7 @@ export class Usage {
     this.list.toggle(expanded);
     this.list.empty();
     if (!expanded) return;
-    this.list.createEl('p', { text: total ? t.usageShared : t.usageEmpty });
+    this.list.createEl('p', { text: editScopes(usage).length > 1 ? t.usageChoice : total ? t.usageShared : t.usageEmpty });
     for (const { note, occurrences } of notes) {
       this.list.createEl('strong', { text: `${note} (${occurrences.length})` });
       const items = this.list.createEl('ol');
@@ -46,5 +49,48 @@ export class Usage {
         }
       }
     }
+  }
+}
+
+/** One click chooses the scope and saves. Dismissing the prompt keeps the session open. */
+export class ScopeModal extends Modal {
+  private choice: EditScope | null = null;
+
+  constructor(app: App, private readonly t: Strings, private readonly usage: ScreenshotUsage,
+    private readonly redacting: boolean, private readonly done: (scope: EditScope | null) => void) {
+    super(app);
+  }
+
+  override onOpen(): void {
+    const { t, contentEl, usage } = this;
+    const { selected, total, notes } = usage;
+    const here = selected && notes.find(({ occurrences }) => occurrences.includes(selected));
+    this.titleEl.setText(t.scopeTitle);
+    if (usage.ambiguous) contentEl.createEl('p', { text: t.usageAmbiguous });
+    if (here && selected) {
+      contentEl.createEl('strong', { text: here.note });
+      contentEl.createDiv({ text: t.usagePosition(selected.line + 1, selected.ch + 1) });
+      if (this.redacting) contentEl.createEl('p', { text: t.scopeRedaction, cls: 'editable-screenshots-usage-warning' });
+      this.option('occurrence', t.scopeOccurrence, t.scopeCopy);
+      if (editScopes(usage).includes('note')) this.option('note', t.scopeNote, t.scopeNoteCopy(here.occurrences.length));
+    }
+    this.option('everywhere', t.scopeEverywhere, `${t.scopeShared} ${t.usageCount(total, notes.length)}`);
+    new Setting(contentEl).addButton((button) => {
+      button.setButtonText(t.cancel).onClick(() => this.close());
+      // Repeating the Save shortcut must never choose Everywhere on an ambiguous selection.
+      window.setTimeout(() => button.buttonEl.focus(), 0);
+    });
+  }
+
+  private option(scope: EditScope, label: string, description: string): void {
+    new Setting(this.contentEl).setDesc(description).addButton((button) => button.setButtonText(label).onClick(() => {
+      this.choice = scope;
+      this.close();
+    }));
+  }
+
+  override onClose(): void {
+    this.contentEl.empty();
+    this.done(this.choice);
   }
 }
