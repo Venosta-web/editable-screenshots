@@ -56,7 +56,7 @@ export class PresetModal extends Modal {
         box.disabled = type === 'text' && !this.textAreas;
         box.checked = !box.disabled;
         label.createSpan({ text: t.outsideKinds[type] });
-        if (type !== 'crop') label.createSpan({ text: String(count), cls: 'editable-screenshots-preset-count' });
+        if (type !== 'crop' && type !== 'margins') label.createSpan({ text: String(count), cls: 'editable-screenshots-preset-count' });
         checks.set(type, box);
         box.addEventListener('change', validate);
       }

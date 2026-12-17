@@ -664,6 +664,89 @@
   box-shadow: 0 0 0 1px var(--background-modifier-border);
 }
 
+.modal.editable-screenshots-label {
+  width: min(94vw, 500px);
+}
+
+.editable-screenshots-label .modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  font-size: var(--font-ui-small);
+  overflow: auto;
+  padding: 2px;
+}
+
+.editable-screenshots-label textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-1);
+  min-height: 5rem;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+  tab-size: 4;
+}
+
+.editable-screenshots-label textarea.is-monospace {
+  font-family: var(--font-monospace);
+}
+
+.editable-screenshots-label-styles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  gap: var(--size-4-1);
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-m);
+  padding: var(--size-4-1);
+}
+
+.editable-screenshots-label-styles button {
+  padding-inline: var(--size-4-1);
+}
+
+.editable-screenshots-label-styles button[aria-pressed="false"] {
+  color: var(--text-muted);
+  box-shadow: none;
+  background: transparent;
+}
+
+.editable-screenshots-label-styles button[aria-pressed="true"] {
+  color: var(--text-accent);
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-label-options,
+.editable-screenshots-label-options label {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-label-options {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.editable-screenshots-label-preview {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 5.5rem;
+  padding: var(--size-4-3);
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-s);
+}
+
+.editable-screenshots-label-preview canvas {
+  max-width: 100%;
+}
+
+.editable-screenshots-label-hint {
+  color: var(--text-muted);
+}
+
 .modal.editable-screenshots-margins {
   width: min(94vw, 490px);
 }

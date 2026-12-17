@@ -9,6 +9,8 @@ const examples = {
   highlight: { type: 'highlight', x: 15, y: 10, w: 60, h: 40, size: 'medium', colour: '#112233' },
   redact: { type: 'redact', x: 32, y: 40, w: 1, h: 5, fill: '#123456' },
   pixelate: { type: 'pixelate', x: 26, y: 36, w: 22, h: 17 },
+  label: { type: 'label', x: 20, y: 25, w: 60, h: 36, text: 'Größe\nändern', style: 'warning',
+    background: true, monospace: false, target: { x: 92, y: 52 } },
 } satisfies { [K in MarkType]: Extract<Mark, { type: K }> };
 
 const image = { width: 140, height: 100, path: 'private.png', close() {} };

@@ -2,7 +2,7 @@ import {
   formatFor, markOrder, readAnnotations, supportsAnnotations, type Annotations, type Item, type Size,
 } from './marks';
 
-export type Component = 'crop' | Item['type'];
+export type Component = 'crop' | 'margins' | Item['type'];
 
 /** Coordinates belong to the full Original. A layout never needs the image, its path or its review. */
 export interface AnnotationLayout extends Size {
@@ -21,6 +21,7 @@ export interface PresetLibrary {
 export function componentsOf(state: Annotations): Map<Component, number> {
   const counts = new Map<Component, number>();
   if (state.crop) counts.set('crop', 1);
+  if (state.margins) counts.set('margins', 1);
   for (const type of markOrder) {
     const count = state.marks.filter((mark) => mark.type === type).length;
     if (count) counts.set(type, count);
@@ -33,6 +34,7 @@ export function layoutOf(source: Annotations, { width, height }: Size, include: 
   const state: Annotations = {
     version: 1,
     crop: include.includes('crop') ? source.crop : null,
+    ...(include.includes('margins') && source.margins ? { margins: source.margins } : {}),
     marks: source.marks.filter(({ type }) => include.includes(type)),
     textAreas: include.includes('text') ? source.textAreas : [],
   };

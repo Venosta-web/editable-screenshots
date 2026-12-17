@@ -7,6 +7,8 @@ import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
 import { imageType } from './files';
 import { MarginModal } from './marginModal';
+import { LabelModal } from './labelModal';
+import type { TextLabel } from './textLabel';
 import { marginProblem, placeInMargin, usesMargin } from './margins';
 import type { GuideEdit, GuideMove, StepSuggestion } from './guide';
 import { StepNumberModal } from './stepNumberModal';
@@ -215,6 +217,7 @@ export class EditorView {
   private replacementPicker?: ReplacementPicker;
   private stepNumberModal?: StepNumberModal;
   private marginModal?: MarginModal;
+  private labelModal?: LabelModal;
   private insertion?: StepInsertion;
   private alignment?: AlignmentModal;
   private presetModal?: PresetModal;
@@ -269,7 +272,7 @@ export class EditorView {
         if (isStyleTool(id)) this.setUpStyleButton(id, element);
       },
       style: () => {
-        if (isStyledMark(this.single)) return this.selectionMenu();
+        if (this.single?.type === 'label' || isStyledMark(this.single)) return this.selectionMenu();
         return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
       },
       selectAll: () => this.selectAll(),
@@ -328,6 +331,11 @@ export class EditorView {
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    this.canvas.addEventListener('dblclick', (event) => {
+      if (!this.state || this.tool !== 'select' || this.drag) return;
+      const mark = this.hit(this.point(event));
+      if (mark?.type === 'label') this.openLabel(mark);
+    });
     this.status.setText(t.loading);
     this.updateControls();
     void this.start();
@@ -519,6 +527,34 @@ export class EditorView {
     this.marginModal.open();
   }
 
+  private openLabel(previous?: TextLabel, at?: Point): void {
+    const state = this.state;
+    if (!state || this.labelModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    this.settle();
+    this.labelModal = new LabelModal(this.app, this.t, {
+      previous, at, crop: cropOf(state, this.image), view: canvasOf(state, this.image),
+      unit: this.unit(), font: this.host.style().font,
+    }, (label) => {
+      this.labelModal = undefined;
+      if (!this.opened || this.state !== state) return;
+      this.stage.focus();
+      if (!label) return;
+      if (previous) {
+        if (!state.marks.includes(previous)) return;
+        const gesture = this.session!.begin();
+        Object.assign(previous, label);
+        this.position([previous]);
+        if (gesture.end()) this.changed();
+      } else {
+        this.commit(() => this.add(label));
+      }
+      this.selection = [previous ?? label];
+      this.setTool('select');
+      this.status.setText(label.target ? this.t.labelLineHint : this.t.labelAdded);
+    });
+    this.labelModal.open();
+  }
+
   private openStepNumbering(): void {
     const session = this.session;
     if (!session || this.stepNumberModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
@@ -703,7 +739,7 @@ export class EditorView {
   }
 
   private onKey = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || event.isComposing || !this.state || this.drag) return;
+    if (event.defaultPrevented || event.isComposing || !this.state || this.drag || this.labelModal) return;
     if (isInputTarget(event.target)) {
       // Enter commits the Frame interval without saving the Screenshot.
       if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
@@ -754,6 +790,10 @@ export class EditorView {
   private onStageKey(event: KeyboardEvent): boolean {
     const { ctrlKey, metaKey, altKey, shiftKey } = event;
     if (ctrlKey || metaKey) return false;
+    if (event.key === 'F2' && !altKey && !shiftKey && this.single?.type === 'label') {
+      this.openLabel(this.single);
+      return true;
+    }
     if (event.key === 'Tab' && !altKey && this.tool !== 'crop') return this.selectNext(shiftKey ? -1 : 1);
     const step = arrowSteps[event.key];
     if (step && this.selection.length) {
@@ -789,7 +829,8 @@ export class EditorView {
 
   // Pixel edits and recognition areas belong to the captured image. Only visual marks extend into margins.
   private selectionView(): Rect {
-    return this.selection.every((item) => item.type === 'step' || isLineTool(item.type)) ? this.view() : cropOf(this.state!, this.image);
+    return this.selection.every((item) => item.type === 'step' || item.type === 'label' || isLineTool(item.type))
+      ? this.view() : cropOf(this.state!, this.image);
   }
 
   private position(items: readonly Item[]): void {
@@ -827,6 +868,10 @@ export class EditorView {
   // Space places a mark of the current tool in the middle of the image and selects it, ready for the arrow keys.
   private place(): boolean {
     if (this.tool === 'select' || this.tool === 'crop') return false;
+    if (this.tool === 'label') {
+      this.openLabel();
+      return true;
+    }
     const lineStyle = isLineTool(this.tool) ? this.host.lineStyle(this.tool) : undefined;
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), this.host.stepStyle(), lineStyle);
     if (this.insertion && mark.type === 'step') {
@@ -849,6 +894,7 @@ export class EditorView {
 
   private markLabel(mark: Item): string {
     const label = tools.find(({ id }) => id === mark.type)!.label(this.t);
+    if (mark.type === 'label') return `${label} · ${mark.text.split('\n')[0]!.slice(0, 60)}`;
     return mark.type === 'step' ? `${label} ${stepNumbers(this.state!.marks, this.firstStep()).get(mark) ?? ''}`.trim() : label;
   }
 
@@ -857,6 +903,13 @@ export class EditorView {
     this.settle();
     this.stage.focus();
     const point = this.point(event);
+    if (this.tool === 'label') {
+      event.preventDefault();
+      const hit = this.hit(point);
+      if (hit?.type === 'label') this.openLabel(hit);
+      else this.openLabel(undefined, point);
+      return;
+    }
     if (this.insertion) {
       this.insertStep({ type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() });
       return;
@@ -1015,17 +1068,21 @@ export class EditorView {
   private selectionMenu(): Menu {
     const { t } = this;
     const menu = new Menu();
-    const step = this.single;
-    if (step?.type === 'step') {
+    const selected = this.single;
+    if (selected?.type === 'label') {
+      menu.addItem((item) => item.setTitle(t.editLabel).setIcon('pencil').onClick(() => this.openLabel(selected)));
+      menu.addSeparator();
+    }
+    if (selected?.type === 'step') {
       menu.addItem((item) => item.setTitle(t.insertStepBefore).setIcon('arrow-up-from-line')
-        .onClick(() => this.startInsertion({ anchor: step, side: 'before' })));
+        .onClick(() => this.startInsertion({ anchor: selected, side: 'before' })));
       menu.addItem((item) => item.setTitle(t.insertStepAfter).setIcon('arrow-down-from-line')
-        .onClick(() => this.startInsertion({ anchor: step, side: 'after' })));
+        .onClick(() => this.startInsertion({ anchor: selected, side: 'after' })));
       menu.addItem((item) => item.setTitle(t.changeStepNumber).setIcon('list-ordered').onClick(() => this.openSteps(true)));
       menu.addSeparator();
     }
-    if (isStyledMark(this.single)) {
-      this.addMarkStyle(menu, this.single);
+    if (isStyledMark(selected)) {
+      this.addMarkStyle(menu, selected);
       menu.addSeparator();
     }
     menu.addItem((item) => item.setTitle(t.copyMarks).setIcon('copy').onClick(() => void this.copyFromMenu()));
@@ -1421,7 +1478,7 @@ export class EditorView {
   }
 
   private onCopy = (event: ClipboardEvent): void => {
-    if (event.defaultPrevented || isInputTarget(event.target) || !event.clipboardData || !this.state ||
+    if (event.defaultPrevented || this.labelModal || isInputTarget(event.target) || !event.clipboardData || !this.state ||
         !this.selection.length || this.drag || this.saving) return;
     this.host.markClipboard.copy(this.state, this.selection, event.clipboardData);
     event.preventDefault();
@@ -1431,7 +1488,7 @@ export class EditorView {
 
   // An image always adds a Frame, even if marks were copied earlier in this editor.
   private onPaste = (event: ClipboardEvent): void => {
-    if (event.defaultPrevented || !this.state || this.drag || this.saving || this.readingImage ||
+    if (event.defaultPrevented || this.labelModal || !this.state || this.drag || this.saving || this.readingImage ||
         this.addingNoteFrames || isInputTarget(event.target)) return;
     const image = takePastedImage(event, 'frame');
     if (image) void this.addFrame(image.blob);
@@ -1478,7 +1535,7 @@ export class EditorView {
       return;
     }
     this.selectReused(items);
-    if (layout.state.crop) this.warnHiddenMarks();
+    if (layout.state.crop || layout.state.margins) this.warnHiddenMarks();
   }
 
   private selectReused(items: Item[]): void {
@@ -1641,7 +1698,8 @@ export class EditorView {
       this.showClipping();
       if (this.toolbar.steps.open) this.toolbar.steps.update(this.state, cropOf(this.state, this.image), this.firstStep(), this.single);
     }
-    const style = isStyledMark(this.single) ? 'selection' : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
+    const style = this.single?.type === 'label' || isStyledMark(this.single) ? 'selection'
+      : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
     this.toolbar.context(style, this.selection.length > 0, this.tool === 'crop', !!this.state.crop);
     if (this.frame) return;
     const win = this.canvas.ownerDocument.defaultView ?? window;
@@ -1786,6 +1844,7 @@ export class EditorView {
     this.replacementPicker?.close();
     this.stepNumberModal?.close();
     this.marginModal?.close();
+    this.labelModal?.close();
     this.alignment?.close();
     this.presetModal?.close();
     this.unsavedPrompt?.close();

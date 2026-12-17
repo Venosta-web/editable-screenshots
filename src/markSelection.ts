@@ -2,12 +2,20 @@
 import { markBounds, moveMark, shotUnit, stepRadius, type Annotations, type Item, type Point, type Rect } from './marks';
 import { itemView, type Margins } from './margins';
 
+// Moving a label alone leaves its target fixed. A group, duplicate or paste carries the line with it.
+function bounds(item: Item, unit: number, includeTarget = true): Rect {
+  const box = markBounds(item, unit);
+  if (!includeTarget || item.type !== 'label' || !item.target) return box;
+  const x = Math.min(box.x, item.target.x), y = Math.min(box.y, item.target.y);
+  return { x, y, w: Math.max(box.x + box.w, item.target.x) - x, h: Math.max(box.y + box.h, item.target.y) - y };
+}
+
 // Keep the same translation for every member, including both ends of each arrow. An item that
 // already crosses the crop can move back in without forcing the rest of the group to jump.
 function translation(items: readonly Item[], view: Rect, dx: number, dy: number, unit: number, duplicate = false): Point {
   let left = Infinity, right = Infinity, up = Infinity, down = Infinity;
   for (const item of items) {
-    const { x, y, w, h } = markBounds(item, unit);
+    const { x, y, w, h } = bounds(item, unit, duplicate || items.length > 1);
     left = Math.min(left, x - view.x);
     right = Math.min(right, view.x + view.w - x - w);
     up = Math.min(up, y - view.y);
@@ -26,7 +34,7 @@ function translation(items: readonly Item[], view: Rect, dx: number, dy: number,
 export function moveSelection(items: readonly Item[], view: Rect, dx: number, dy: number, unit = shotUnit(view.w), constrain = false): Point {
   const x = Math.round(dx), y = Math.round(dy);
   const delta = items.length > 1 || constrain ? translation(items, view, x, y, unit) : { x, y };
-  for (const item of items) moveMark(item, delta.x, delta.y);
+  for (const item of items) moveMark(item, delta.x, delta.y, items.length > 1);
   return delta;
 }
 
@@ -58,7 +66,7 @@ export function clippedItems(items: readonly Item[], crop: Rect, margins?: Margi
   const unit = shotUnit(crop.w);
   for (const item of items) {
     const view = itemView(item, crop, margins);
-    const { x, y, w, h } = markBounds(item, unit);
+    const { x, y, w, h } = bounds(item, unit);
     if (x < view.x || y < view.y || x + w > view.x + view.w || y + h > view.y + view.h) {
       clipped.set(item.type, (clipped.get(item.type) ?? 0) + 1);
     }
@@ -71,7 +79,7 @@ export function clippedItems(items: readonly Item[], crop: Rect, margins?: Margi
 export function fitSelection(items: readonly Item[], view: Rect, unit = shotUnit(view.w)): void {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, radius = 0;
   for (const item of items) {
-    const { x, y, w, h } = markBounds(item, unit);
+    const { x, y, w, h } = bounds(item, unit);
     left = Math.min(left, x);
     top = Math.min(top, y);
     right = Math.max(right, x + w);
@@ -101,6 +109,9 @@ export function fitSelection(items: readonly Item[], view: Rect, unit = shotUnit
       item.x2 = Math.round(x(item.x2));
       item.y2 = Math.round(y(item.y2));
     } else {
+      if (item.type === 'label' && item.target) {
+        item.target = { x: Math.round(x(item.target.x)), y: Math.round(y(item.target.y)) };
+      }
       // Round outwards so a thin Redaction still covers at least one pixel.
       const startX = Math.floor(x(item.x)), startY = Math.floor(y(item.y));
       item.w = Math.ceil(x(item.x + item.w)) - startX;
