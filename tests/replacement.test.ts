@@ -4,7 +4,7 @@ import { EditSession } from '../src/editSession';
 import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations } from '../src/marks';
-import { clipboardImage } from '../src/replacement';
+import { clipboardImage, CurrentScreenshot, readReplacementFile, type ReplacementFile } from '../src/replacement';
 import { defaultStepStyle } from '../src/stepStyle';
 import { ScreenshotStore, type Shot } from '../src/store/store';
 import { muxAnimated } from '../src/webp';
@@ -54,8 +54,122 @@ async function setup(kind: 'plain' | 'marked' | 'redacted' = 'marked') {
     if (!image) return false;
     return session.replace(await store.frameFromBytes(await image.arrayBuffer(), image.type));
   };
-  return { store, storage, renderer, notes, session, target, paste };
+  const choose = async (file: ReplacementFile) => {
+    const { bytes, type } = await readReplacementFile(file, session.still!);
+    return session.replace(await store.frameFromBytes(bytes, type));
+  };
+  return { store, storage, renderer, notes, session, target, paste, choose };
 }
+
+describe('Replace from a file or the vault', () => {
+  for (const source of ['file', 'vault'] as const) {
+    it.each(['occurrence', 'note', 'everywhere'] as const)('uses the ' + source + ' preview for %s without modifying its source', async (scope) => {
+      const { storage, notes, session, store, target, choose } = await setup();
+      const name = 'Window.webp';
+      const vaultPath = 'Example images/' + name;
+      const bytes = fakeImage('visible');
+      const file = new File([bytes], name, { type: 'image/webp' });
+      storage.put(vaultPath, bytes);
+      storage.put('Example images/_originals/Window.webp', fakeImage('private Original'));
+      storage.put('Example images/_originals/Window.json', JSON.stringify(emptyAnnotations()));
+      const before = storage.snapshot();
+      const annotations = structuredClone(session.frame.state);
+      expect(await choose(source === 'file' ? file : {
+        name, vaultPath, arrayBuffer: () => storage.readScreenshot(vaultPath),
+      })).toBe(true);
+      expect(session.preview).toBeDefined();
+      expect(session.frame.state).toEqual(annotations);
+      expect(storage.snapshot()).toEqual(before);
+      expect(notes.text(note)).toBe(guide);
+      expect(session.undo()).toBe(true);
+      expect(session.dirty).toBe(false);
+      expect(session.redo()).toBe(true);
+
+      const edited = session.edited();
+      const dest = scope === 'everywhere' ? (await store.save(path, edited)).path
+        : await saveLocalEdit(store, notes, path, edited, target, scope);
+      const expectedFirst = scope === 'note' ? '![Window|140](' + encodeURIComponent(dest) + ')' : first;
+      expect(notes.text(note)).toBe(expectedFirst + ' and ![[' + dest + '|280]]\nSee [[' + path + ']].');
+      expect(notes.text('Other.md')).toBe(reference);
+      if (scope === 'everywhere') expect(dest).toBe(path);
+      else expect(storage.snapshot()).toMatchObject(before);
+      expect(readFake(storage.bytes('_originals/' + dest)).tag).toBe('visible');
+      expect((await store.load(dest)).frames[0]!.state).toEqual(annotations);
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+      for (const [key, value] of Object.entries(before)) {
+        if (key.startsWith('Example images/')) expect(storage.snapshot()[key]).toBe(value);
+      }
+      session.dispose();
+    });
+  }
+
+  it('refuses the current vault path before reading it and recognises the same local file or Original', async () => {
+    const { choose, session, storage, notes } = await setup();
+    const before = storage.snapshot();
+    const read = vi.fn(() => storage.readScreenshot(path));
+    await expect(choose({ name: path, vaultPath: path, arrayBuffer: read })).rejects.toThrow(CurrentScreenshot);
+    expect(read).not.toHaveBeenCalled();
+    for (const file of [path, original]) {
+      await expect(choose(new File([await storage.readBinary(file)], path))).rejects.toThrow(CurrentScreenshot);
+    }
+    expect(session.dirty).toBe(false);
+    expect(session.canUndo).toBe(false);
+    expect(storage.snapshot()).toEqual(before);
+    expect(notes.text(note)).toBe(guide);
+  });
+
+  it('keeps the active preview and undo history when another selection cannot be read', async () => {
+    const { paste, choose, session, storage, notes } = await setup();
+    await paste();
+    const before = storage.snapshot();
+    const preview = session.frame;
+    await expect(choose({ name: 'missing.png', vaultPath: 'images/missing.png',
+      arrayBuffer: () => storage.readScreenshot('images/missing.png') })).rejects.toThrow();
+    await expect(choose(new File(['GIF89a'], 'fake.png'))).rejects.toThrow();
+    await expect(choose(new File([fakeImage('unsupported')], 'file.pdf'))).rejects.toThrow();
+    const animated = muxAnimated([fakeImage('one'), fakeImage('two')], { width: 40, height: 30 }, 1000);
+    await expect(choose(new File([animated], 'animated.webp'))).rejects.toMatchObject({ kind: 'animated' });
+    expect(session.frame).toBe(preview);
+    expect(session.undo()).toBe(true);
+    expect(session.dirty).toBe(false);
+    expect(notes.text(note)).toBe(guide);
+    expect(storage.snapshot()).toEqual(before);
+  });
+
+  it('allows different contents with the same filename and requires a fresh Redaction check', async () => {
+    const { choose, session } = await setup('redacted');
+    await choose(new File([fakeImage('new')], path));
+    expect(session.uncheckedFrame).toBe(0);
+    session.preview!.confirm(session.frame.state, true);
+    await choose({ name: path, vaultPath: 'archive/' + path, arrayBuffer: async () => fakeImage('other').buffer });
+    expect(session.uncheckedFrame).toBe(0);
+    expect(() => session.edited()).toThrow(/Redactions/);
+  });
+
+  it('preserves the source marks when the target has the same stem and a different extension', async () => {
+    const { storage, store, session } = await setup('plain');
+    const sibling = path.replace('.jpg', '.webp');
+    const source = await store.frameFromBytes(fakeImage('source').buffer, 'image/webp');
+    const state = emptyAnnotations();
+    state.marks.push({ type: 'highlight', ...box, ...defaultLineStyle });
+    await store.saveDraft(sibling, { frames: [{ shot: source, state }], interval: 1000 }, () => {});
+    const siblingRecord = storage.text(marks);
+    const replacement = new EditSession(await store.load(path), (frame) => store.copyOf(frame));
+    const file = { name: sibling, vaultPath: sibling, arrayBuffer: () => storage.readScreenshot(sibling) };
+    const image = await readReplacementFile(file, replacement.still!);
+    replacement.replace(await store.frameFromBytes(image.bytes, image.type));
+    const before = storage.snapshot();
+    replacement.change(() => replacement.frame.state.marks.push({ type: 'step', x: 4, y: 5, ...defaultStepStyle }));
+    await expect(store.save(path, replacement.edited())).rejects.toMatchObject({ kind: 'marks-conflict' });
+    expect(storage.snapshot()).toEqual(before);
+    replacement.undo();
+    await store.save(path, replacement.edited());
+    expect(storage.text(marks)).toBe(siblingRecord);
+    expect((await store.load(sibling)).frames[0]!.state).toEqual(state);
+    replacement.dispose();
+    session.dispose();
+  });
+});
 
 describe('Replace from clipboard', () => {
   it('ignores empty or unsupported items and reads a supported image on request', async () => {

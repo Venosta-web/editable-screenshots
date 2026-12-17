@@ -130,7 +130,7 @@ type ClearOriginal = { marks: string } | { record: string; frameId: string };
 const clearOriginals = (entries: ClearOriginal[], skipped: number) => ({ count: entries.length, entries, skipped }) as unknown as ClearOriginals;
 const entriesOf = (clear: ClearOriginals) => (clear as unknown as { entries: ClearOriginal[] }).entries;
 
-export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported' | 'changed';
+export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported' | 'changed' | 'marks-conflict';
 
 export class StoreError extends Error {
   override name = 'StoreError';
@@ -341,12 +341,18 @@ export class ScreenshotStore {
   }
 
   private async savePlain(path: string, shot: Shot, data: Stored, state: Annotations, replacement?: StillTarget): Promise<Shot> {
-    if (state.crop || state.marks.length || state.textAreas.length) return this.writeScreenshot(path, shot, data, state, replacement);
+    if (state.crop || state.marks.length || state.textAreas.length) {
+      // Panel.jpg and Panel.webp share Panel.json. A still with no Original does not own that record.
+      if (replacement?.original === null && replacement.marks !== null) {
+        throw new StoreError('marks-conflict', 'Another Original may own this marks file');
+      }
+      return this.writeScreenshot(path, shot, data, state, replacement);
+    }
     // Nothing left to keep apart: the Original becomes the embedded image again.
     await this.requireEditable(path);
     if (replacement) await this.checkReplacement(path, replacement);
     await this.storage.modifyScreenshot(path, data.bytes);
-    await this.removeOriginal(path);
+    if (!replacement || replacement.original !== null) await this.removeOriginal(path);
     return { ...shot, state, burnedAreas: null, stored: storedFrame({ ...data, id: null, written: false }) };
   }
 
@@ -443,8 +449,8 @@ export class ScreenshotStore {
     // Frames removed in the editor, and the Screenshot's own Original now that it is a Frame. An Original a plugin
     // version without Screenshot sequences wrote beside a restored one goes too.
     await this.trashUnusedFrames(frames.folder, new Set(records.map((record) => record.original)));
-    await this.removeOriginal(path);
-    if (target !== path) await this.removeOriginal(target);
+    if (!edited.replacement || edited.replacement.original !== null) await this.removeOriginal(path);
+    if (target !== path && !edited.replacement) await this.removeOriginal(target);
     return { path: target, frames: saved };
   }
 

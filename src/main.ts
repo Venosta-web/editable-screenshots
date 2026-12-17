@@ -301,6 +301,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           load: () => this.store.load(file.path),
           save: (edited, unchanged, scope) => this.saveScreenshot(file, edited, unchanged, scope, target),
           noteImages: () => this.noteFrameImages(file, target?.note),
+          replacementImages: () => this.app.vault.getFiles().filter((candidate) => candidate !== file && this.isScreenshot(candidate)),
           usage: () => this.usageFor(file, target),
         });
       })
@@ -339,7 +340,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return new Promise((resolve) => new OutsideEditModal(this.app, strings(), file.name, restoreFrom, resolve).open());
   }
 
-  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage'>): void {
+  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),

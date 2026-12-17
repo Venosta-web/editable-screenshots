@@ -87,9 +87,15 @@ Redaction applies to the edited image or Frame. Check other copies, authored tex
 
 PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
 
-## Replace a screenshot from the clipboard
+## Replace a screenshot
 
-Copy a new capture, open the saved still you want to update and choose **Replace from clipboard** beside **Add Frame**. The editor previews the new capture in memory. Pasting directly into the editor still adds a Frame.
+Open a saved still and choose **Replace screenshot** beside **Add Frame**. Pick a source for the new capture.
+
+- **From clipboard** uses the image you copied. Pasting directly into the editor still adds a Frame.
+- **From file…** opens the file chooser for a PNG, JPEG or WebP image.
+- **From vault…** searches other images by name or folder path. It reads the image as it appears in the note, including any visible marks and crop.
+
+The editor previews the capture in memory and leaves the source file untouched. Cancelling the picker or choosing an unreadable image keeps the current edit. The vault picker excludes the current screenshot and Originals. The file chooser also skips files whose contents match the current screenshot or its Original.
 
 The preview carries over the current marks, crop and Text recognition areas. If the dimensions change, their positions scale with the full image. Adjust them as needed. Check each transferred redaction and confirm the checkbox before saving, even if the image size stayed the same.
 

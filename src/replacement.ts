@@ -1,6 +1,32 @@
 // A Replacement is prepared in memory. Only the editor's normal Save can publish it.
-import { pastedExtensions } from './files';
+import { isScreenshotPath, pastedExtensions } from './files';
+import { fingerprintOf } from './fingerprint';
 import { redactions, type Annotations, type Rect, type Size } from './marks';
+import type { StillTarget } from './store/store';
+import { screenshotMime } from './webp';
+
+/** A local File or a read-only view of the bytes displayed in the vault. */
+export interface ReplacementFile {
+  name: string;
+  vaultPath?: string;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export class CurrentScreenshot extends Error {}
+
+export async function readReplacementFile(file: ReplacementFile, target: StillTarget) {
+  if (file.vaultPath === target.path) throw new CurrentScreenshot();
+  if (!isScreenshotPath(file.name)) throw new Error('Unsupported image extension');
+  const bytes = await file.arrayBuffer();
+  // The local file chooser supplies no absolute path. It can select the target or its Original too.
+  if (!file.vaultPath) {
+    const fingerprint = await fingerprintOf(bytes);
+    if (fingerprint === target.fingerprint || fingerprint === target.original) throw new CurrentScreenshot();
+  }
+  const type = screenshotMime(new Uint8Array(bytes));
+  if (!type) throw new Error('Unsupported image data');
+  return { bytes, type };
+}
 
 /** Read only on a clipboard action. Ordinary paste in the editor still adds a Frame. */
 export async function clipboardImage(clipboard: Pick<Clipboard, 'read'>): Promise<Blob | null> {

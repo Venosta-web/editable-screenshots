@@ -4,6 +4,7 @@ import { EditSession } from '../src/editSession';
 import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations, type RedactionMark } from '../src/marks';
+import { readReplacementFile } from '../src/replacement';
 import { defaultStepStyle } from '../src/stepStyle';
 import { CanvasRenderer } from '../src/store/canvas';
 import { ScreenshotStore, type EditedFrame } from '../src/store/store';
@@ -152,7 +153,9 @@ async function moveAfterSave(extension: string, type: string) {
   // A fresh PNG replaces a still in its existing format. Only the current mask transfers.
   const session = new EditSession(await store.load(path), (frame) => store.copyOf(frame));
   try {
-    const capture = await store.frameFromBytes(await pattern(), 'image/png');
+    const file = new File([await pattern()], 'capture.png');
+    const image = await readReplacementFile(file, session.still!);
+    const capture = await store.frameFromBytes(image.bytes, image.type);
     assert(session.replace(capture) && session.uncheckedFrame === 0, 'Missing Replacement review');
     session.preview!.confirm(session.frame.state, true);
     await store.save(path, session.edited());

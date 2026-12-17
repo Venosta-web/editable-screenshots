@@ -32,7 +32,7 @@ export class EditSession {
   // Redacting on Save can replace a bitmap still shared by a duplicate or held for Undo.
   private readonly images = new Set<ImageBitmap>();
   private readonly keys = new WeakMap<Shot, number>();
-  private readonly still?: StillTarget;
+  readonly still?: StillTarget;
   private readonly replacements = new WeakMap<Shot, ReplacementReview>();
   private readonly initial: string;
   private disposed = false;

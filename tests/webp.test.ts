@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { demuxFrames, isAnimatedImage, isAnimatedPng, isAnimatedWebp, muxAnimated } from '../src/webp';
+import { demuxFrames, isAnimatedImage, isAnimatedPng, isAnimatedWebp, muxAnimated, screenshotMime } from '../src/webp';
 
 // Plain coloured rectangles, 6×4, written by Pillow (libwebp): no screenshot content.
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`./fixtures/webp/${name}`, import.meta.url)));
@@ -9,6 +9,14 @@ const blue = fixture('blue-lossless-alpha.webp');
 const lossy = fixture('red-lossy.webp');
 const lossyAlpha = fixture('blue-lossy-alpha.webp');
 const canvas = { width: 6, height: 4 };
+
+it('recognises supported image signatures independently of the filename', () => {
+  expect(screenshotMime(red)).toBe('image/webp');
+  expect(screenshotMime(Uint8Array.of(0xff, 0xd8, 0xff, 0xe0))).toBe('image/jpeg');
+  expect(screenshotMime(Uint8Array.of(0x89, 80, 78, 71, 13, 10, 26, 10))).toBe('image/png');
+  expect(screenshotMime(Uint8Array.of(0xff, 0xd8))).toBeNull();
+  expect(screenshotMime(new Uint8Array())).toBeNull();
+});
 
 const text = (bytes: Uint8Array, at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
 const le32 = (bytes: Uint8Array, at: number) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(at, true);
