@@ -7,6 +7,7 @@ import type { Annotations, Item, Rect } from './marks';
 import { RedactionReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
 import { isStartingNumber, numbering } from './stepNumbering';
+import { orderedMarks, type StepChange } from './stepOrder';
 import type { EditedFrame, EditedScreenshot, LoadedScreenshot, Shot, StillTarget } from './store/store';
 
 /** A change made a little at a time, such as a drag or a run of arrow keys: undone in one step. */
@@ -223,6 +224,14 @@ export class EditSession {
 
   setStartingNumber(value: number): void {
     if (isStartingNumber(value) && value !== this.start) this.change(() => { this.start = value; });
+  }
+
+  orderSteps(change: StepChange): boolean {
+    const { state, shot } = this.frame;
+    const ordered = orderedMarks(state, shot.image, change);
+    if (!ordered) return false;
+    this.change(() => { state.marks = ordered; });
+    return true;
   }
 
   /** Moves a Frame and shows it. False when it would not move. */

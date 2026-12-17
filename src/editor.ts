@@ -7,6 +7,7 @@ import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
 import type { GuideEdit, GuideMove, StepSuggestion } from './guide';
 import { StepNumberModal } from './stepNumberModal';
+import { insertionNumber, type StepInsertion } from './stepOrder';
 import { GuideControls } from './guideReview';
 import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
@@ -210,6 +211,7 @@ export class EditorView {
   private framePicker: FramePicker | null = null;
   private replacementPicker?: ReplacementPicker;
   private stepNumberModal?: StepNumberModal;
+  private insertion?: StepInsertion;
   private alignment?: AlignmentModal;
   private presetModal?: PresetModal;
   private scopePrompt: ScopeModal | null = null;
@@ -268,6 +270,12 @@ export class EditorView {
       },
       selectAll: () => this.selectAll(),
       stepNumbering: () => this.openStepNumbering(),
+      showSteps: () => this.openSteps(),
+      steps: {
+        select: (step) => this.selectStep(step),
+        move: (step, target) => this.moveStep(step, target),
+        insert: (position) => this.startInsertion(position),
+      },
       canPasteMarks: () => this.host.markClipboard.available,
       pasteMarks: () => this.pasteMarks(),
       reuse: (layout) => this.reuse(layout),
@@ -421,6 +429,7 @@ export class EditorView {
     this.drag = null;
     this.draft = null;
     this.cropDraft = null;
+    if (this.insertion) this.setTool('select');
     this.updateFilmstrip();
     this.updateControls();
     this.showHint();
@@ -430,6 +439,49 @@ export class EditorView {
   // The number of the current Frame's first Step marker: numbering continues across Frames.
   private firstStep(): number {
     return this.session?.firstStep() ?? 1;
+  }
+
+  private openSteps(editNumber = false): void {
+    if (!this.state || this.drag || this.saving) return;
+    const crop = cropOf(this.state, this.image);
+    const step = this.single?.type === 'step' ? this.single
+      : this.state.marks.find((mark) => mark.type === 'step' && markVisible(mark, crop));
+    this.toolbar.showSteps();
+    this.selection = step ? [step] : [];
+    this.setTool('select');
+    this.toolbar.steps.focus(editNumber);
+  }
+
+  private selectStep(step: StepMark): void {
+    if (!this.state?.marks.includes(step) || this.drag || this.saving) return;
+    this.selection = [step];
+    this.setTool('select');
+  }
+
+  private moveStep(step: StepMark, target: StepMark): void {
+    if (!this.session || this.drag || this.saving) return;
+    this.settle();
+    if (!this.session.orderSteps({ move: step, to: target })) return;
+    this.selectStep(step);
+    this.changed();
+    this.status.setText(this.t.stepMoved(stepNumbers(this.state!.marks, this.firstStep()).get(step)!));
+  }
+
+  private startInsertion(position: StepInsertion): void {
+    if (!this.state?.marks.includes(position.anchor) || this.drag || this.saving) return;
+    this.selection = [];
+    this.setTool('step', false, position);
+    this.stage.focus();
+  }
+
+  private insertStep(mark: StepMark): void {
+    if (!this.session || !this.insertion) return;
+    const inserted = this.session.orderSteps({ insert: mark, ...this.insertion });
+    this.setTool('select');
+    if (!inserted) return;
+    this.selection = [mark];
+    this.changed();
+    this.status.setText(this.t.markPlaced(this.markLabel(mark)));
   }
 
   private openStepNumbering(): void {
@@ -453,8 +505,9 @@ export class EditorView {
     this.stage.focus();
   }
 
-  private setTool(id: ToolId, remember = false): void {
+  private setTool(id: ToolId, remember = false, insertion?: StepInsertion): void {
     this.tool = id;
+    this.insertion = insertion;
     this.settle();
     this.draft = null;
     this.cropDraft = null;
@@ -468,6 +521,14 @@ export class EditorView {
   private showHint(): void {
     if (!this.state) return;
     const { t } = this;
+    if (this.insertion) {
+      const number = insertionNumber(this.state, this.image, this.firstStep(), this.insertion);
+      if (number !== undefined) {
+        this.status.setText(t.insertStepHint(number));
+        return;
+      }
+      this.insertion = undefined;
+    }
     const tool = tools.find(({ id }) => id === this.tool)!;
     let hint = tool.id === 'step' ? t.toolStepHint(this.firstStep() + stepNumbers(this.state.marks).size) : tool.hint(t);
     if (tool.id === 'select') hint += ` ${t.selectKeysHint}`;
@@ -669,7 +730,7 @@ export class EditorView {
     return false;
   }
 
-  // Tab and Shift+Tab walk through the visible marks in the order they were made, then the Text areas; past the last
+  // Tab and Shift+Tab walk through the visible marks in drawing order, then the Text areas; past the last
   // one, focus leaves the image.
   private selectNext(direction: 1 | -1, extend = false): boolean {
     const crop = cropOf(this.state!, this.image);
@@ -712,6 +773,10 @@ export class EditorView {
     if (this.tool === 'select' || this.tool === 'crop') return false;
     const lineStyle = isLineTool(this.tool) ? this.host.lineStyle(this.tool) : undefined;
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), this.host.stepStyle(), lineStyle);
+    if (this.insertion && mark.type === 'step') {
+      this.insertStep(mark);
+      return true;
+    }
     if (mark.type === 'redact') mark.fill = this.redactionFill;
     this.commit(() => this.add(mark));
     this.selection = [mark];
@@ -735,6 +800,10 @@ export class EditorView {
     this.settle();
     this.stage.focus();
     const point = this.point(event);
+    if (this.insertion) {
+      this.insertStep({ type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() });
+      return;
+    }
     if (event.shiftKey && this.tool === 'select') {
       // Test marks before resize handles so Shift-click can also remove a selected rectangle.
       const hit = this.hit(point);
@@ -885,6 +954,15 @@ export class EditorView {
   private selectionMenu(): Menu {
     const { t } = this;
     const menu = new Menu();
+    const step = this.single;
+    if (step?.type === 'step') {
+      menu.addItem((item) => item.setTitle(t.insertStepBefore).setIcon('arrow-up-from-line')
+        .onClick(() => this.startInsertion({ anchor: step, side: 'before' })));
+      menu.addItem((item) => item.setTitle(t.insertStepAfter).setIcon('arrow-down-from-line')
+        .onClick(() => this.startInsertion({ anchor: step, side: 'after' })));
+      menu.addItem((item) => item.setTitle(t.changeStepNumber).setIcon('list-ordered').onClick(() => this.openSteps(true)));
+      menu.addSeparator();
+    }
     if (isStyledMark(this.single)) {
       this.addMarkStyle(menu, this.single);
       menu.addSeparator();
@@ -1070,7 +1148,7 @@ export class EditorView {
       hover = handle ? handleCursors[handle] : null;
     } else {
       const handle = this.single ? handleAt(markHandles(this.single), point, reach) : null;
-      const grabs = this.tool === 'select' || this.tool === 'step';
+      const grabs = this.tool === 'select' || (this.tool === 'step' && !this.insertion);
       const hit = handle || !grabs ? null : this.hit(point);
       if (handle) hover = handleCursors[handle];
       else if (hit && (this.tool === 'select' || hit.type === 'step')) hover = 'move';
@@ -1494,7 +1572,10 @@ export class EditorView {
   private render(): void {
     if (!this.state) return;
     // Keep the canvas still while a pointer gesture is in progress.
-    if (!this.drag) this.showClipping();
+    if (!this.drag) {
+      this.showClipping();
+      if (this.toolbar.steps.open) this.toolbar.steps.update(this.state, cropOf(this.state, this.image), this.firstStep(), this.single);
+    }
     const style = isStyledMark(this.single) ? 'selection' : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
     this.toolbar.context(style, this.selection.length > 0, this.tool === 'crop', !!this.state.crop);
     if (this.frame) return;

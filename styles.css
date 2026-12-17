@@ -210,6 +210,135 @@
   margin-block: var(--size-4-3);
 }
 
+/* The step list shares the toolbar panel's space, leaving the image visible while reordering. */
+.editable-screenshots-steps {
+  flex-basis: 18rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.editable-screenshots-step-rows {
+  overflow-y: auto;
+  min-height: min-content;
+}
+
+@container screenshot-editor (min-width: 42rem) {
+  .editable-screenshots-step-rows:not(:empty) {
+    min-height: 5rem;
+  }
+}
+
+.editable-screenshots-step-header,
+.editable-screenshots-step-controls > div {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-step-header {
+  justify-content: space-between;
+}
+
+.editable-screenshots-step-header strong {
+  margin: 0;
+}
+
+.editable-screenshots-step-header button {
+  background: transparent;
+  box-shadow: none;
+  padding: var(--size-4-1);
+}
+
+.editable-screenshots-step-hint {
+  color: var(--text-muted);
+  margin-block: var(--size-4-2);
+}
+
+.editable-screenshots-steps button.editable-screenshots-step-row {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--size-4-2);
+  width: 100%;
+  min-height: 2.5rem;
+  height: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+  white-space: normal;
+  text-align: start;
+  box-shadow: none;
+  background: transparent;
+  cursor: grab;
+}
+
+.editable-screenshots-step-row > span {
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.editable-screenshots-step-row .editable-screenshots-step-badge {
+  justify-content: center;
+  align-items: center;
+  min-width: 1.65rem;
+  height: 1.65rem;
+  padding-inline: var(--size-4-1);
+  border-radius: 1rem;
+  color: var(--editable-screenshots-ink);
+  background: var(--editable-screenshots-fill);
+  border: 1px solid currentColor;
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-steps button.editable-screenshots-step-row:disabled {
+  cursor: default;
+  color: var(--text-muted);
+}
+
+.editable-screenshots-steps button.editable-screenshots-step-row:enabled:hover {
+  background: var(--background-modifier-hover);
+}
+
+.editable-screenshots-steps button.editable-screenshots-step-row[aria-pressed="true"] {
+  background: var(--background-primary);
+  box-shadow: inset 3px 0 var(--interactive-accent);
+}
+
+.editable-screenshots-steps .editable-screenshots-step-row:is(.is-drop-target, :focus-visible) {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.editable-screenshots-step-controls {
+  margin-top: var(--size-4-2);
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.editable-screenshots-step-controls label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.editable-screenshots-step-controls input[type="number"] {
+  width: 100%;
+  min-width: 0;
+}
+
+.editable-screenshots-step-controls button {
+  min-height: var(--input-height);
+  height: auto;
+  padding: var(--size-4-1) var(--size-4-2);
+  white-space: normal;
+}
+
+.editable-screenshots-step-controls > div:last-child button {
+  flex: 1;
+}
+
+.editable-screenshots-step-error:not(:empty) {
+  margin-bottom: var(--size-4-2);
+  color: var(--text-error);
+}
+
 /* Preserve the action labels and the complete More menu as the available width shrinks. */
 @container screenshot-editor (max-width: 76rem) {
   .editable-screenshots-pins button {
