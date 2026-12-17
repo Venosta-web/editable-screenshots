@@ -23,8 +23,8 @@ export class CanvasRenderer implements Renderer {
     return createImageBitmap(new Blob([bytes], { type }));
   }
 
-  renderShot(image: ImageBitmap, state: Annotations, type: string): Promise<ArrayBuffer> {
-    return drawing(() => renderShot(image, state, this.style(), type, failure));
+  renderShot(image: ImageBitmap, state: Annotations, type: string, firstStep?: number): Promise<ArrayBuffer> {
+    return drawing(() => renderShot(image, state, this.style(), type, failure, firstStep));
   }
 
   renderFrame(image: ImageBitmap, state: Annotations, placement: FramePlacement): Promise<ArrayBuffer> {

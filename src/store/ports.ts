@@ -49,7 +49,7 @@ export interface Renderer {
   /** The image in `bytes`, for drawing and for its size. The caller closes it. */
   decode(bytes: ArrayBuffer, type: string): Promise<ImageBitmap>;
   /** The Screenshot as the note shows it: the crop with every visible mark drawn in, encoded as `type`. */
-  renderShot(image: ImageBitmap, state: Annotations, type: string): Promise<ArrayBuffer>;
+  renderShot(image: ImageBitmap, state: Annotations, type: string, firstStep?: number): Promise<ArrayBuffer>;
   /** One Frame of a Screenshot sequence as a still WebP the size of the whole canvas. */
   renderFrame(image: ImageBitmap, state: Annotations, placement: FramePlacement): Promise<ArrayBuffer>;
   /** The Original with its pixelation burned in, uncropped and without other marks, encoded as `type`. */

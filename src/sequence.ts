@@ -1,10 +1,11 @@
 // A Screenshot sequence: its Frames, their order and the interval, kept in `sequence.json` in the sequence's own
 // folder beside the Originals (ADR 0014). Nothing here touches Obsidian or the DOM.
 import {
-  clampRect, formatFor, readAnnotations, screenshotTextAreas, supportsAnnotations,
+  clampRect, editingFormatVersion, formatFor, readAnnotations, screenshotTextAreas, supportsAnnotations,
   type Annotations, type Point, type Rect, type Size,
 } from './marks';
 import { defaultStepStyle, type StepStyle } from './stepStyle';
+import { numbering, stepCount } from './stepNumbering';
 
 /** How long each Frame shows, in milliseconds. */
 export const defaultInterval = 2000;
@@ -28,6 +29,8 @@ export interface FrameRecord {
 }
 
 export interface SequenceRecord {
+  /** One Starting number for the entire Screenshot, independent of Frame order. */
+  startingNumber?: number;
   interval: number;
   /** The Fingerprint of the animated Screenshot as the editor last saved it. */
   fingerprint: string | null;
@@ -69,7 +72,7 @@ export function readSequence(text: string, fallback: StepStyle = defaultStepStyl
     return null;
   }
   if (!data || typeof data !== 'object') return null;
-  const record = data as { interval?: unknown; fingerprint?: unknown; frames?: unknown };
+  const record = data as { interval?: unknown; fingerprint?: unknown; frames?: unknown; startingNumber?: unknown };
   const frames: FrameRecord[] = [];
   const ids = new Set<string>();
   for (const frame of Array.isArray(record.frames) ? record.frames as unknown[] : []) {
@@ -84,7 +87,7 @@ export function readSequence(text: string, fallback: StepStyle = defaultStepStyl
   if (!frames.length) return null;
   const fingerprint = isFingerprint(record.fingerprint) ? record.fingerprint : null;
   const interval = typeof record.interval === 'number' ? clampInterval(record.interval) : defaultInterval;
-  return { interval, fingerprint, frames };
+  return { interval, fingerprint, frames, ...numbering(record.startingNumber) };
 }
 
 function isFingerprint(value: unknown): value is string {
@@ -92,8 +95,10 @@ function isFingerprint(value: unknown): value is string {
 }
 
 export function serializeSequence(sequence: SequenceRecord): string {
+  const start = numbering(sequence.startingNumber);
   const data = {
-    version: Math.max(1, ...sequence.frames.map(({ state }) => formatFor(state))),
+    version: start.startingNumber ? editingFormatVersion : Math.max(1, ...sequence.frames.map(({ state }) => formatFor(state))),
+    ...start,
     interval: sequence.interval,
     ...(sequence.fingerprint ? { fingerprint: sequence.fingerprint } : {}),
     frames: sequence.frames.map(({ id, original, state, burned, source }) => ({
@@ -160,11 +165,11 @@ export function frameTextAreas(state: Annotations, shown: Size, canvas: Size): R
 }
 
 /** The number of each Frame's first Step marker: numbering continues from one Frame to the next. */
-export function firstStepNumbers(frames: Annotations[]): number[] {
-  let next = 1;
+export function firstStepNumbers(frames: Annotations[], startingNumber = 1): number[] {
+  let next = startingNumber;
   return frames.map((state) => {
     const first = next;
-    next += state.marks.filter((mark) => mark.type === 'step').length;
+    next += stepCount(state);
     return first;
   });
 }

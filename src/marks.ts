@@ -1,6 +1,7 @@
 // The marks of one screenshot, kept in the JSON file beside its Original. Coordinates are pixels of the
 // Original, so moving the crop never moves a mark. Nothing here touches Obsidian or the DOM.
 import { defaultStepStyle, isColour, isStepSize, stepRadii, type StepStyle } from './stepStyle';
+import { isStartingNumber, numbering } from './stepNumbering';
 import { arrowHeadAngle, arrowHeads, defaultLineStyle, type LineStyle } from './lineStyle';
 
 export interface Point { x: number; y: number }
@@ -25,10 +26,10 @@ export interface TextArea extends Rect { type: 'text' }
 export type Item = Mark | TextArea;
 
 // Stills and sequences share the Editing format (ADR 25).
-export const editingFormatVersion = 2;
+export const editingFormatVersion = 3;
 
 export interface Annotations {
-  version: 1 | typeof editingFormatVersion;
+  version: 1 | 2;
   crop: Rect | null;
   marks: Mark[];
   textAreas: TextArea[];
@@ -64,7 +65,7 @@ export function redactions(state: Annotations): RedactionMark[] {
 
 // Keep ordinary edits compatible with the original format.
 export function formatFor(state: Annotations): Annotations['version'] {
-  return state.marks.some((mark) => mark.type === 'redact') ? editingFormatVersion : 1;
+  return state.marks.some((mark) => mark.type === 'redact') ? 2 : 1;
 }
 
 export function shotUnit(width: number): number {
@@ -104,9 +105,10 @@ function isMarkType(value: unknown): value is MarkType {
 // including individual Frames under the sequence's version. Missing fields on a known mark remain repairable.
 export function supportsAnnotations(record: unknown): boolean {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
-  const { version, marks } = record as { version?: unknown; marks?: unknown };
+  const { version, marks, startingNumber } = record as { version?: unknown; marks?: unknown; startingNumber?: unknown };
   if (version !== undefined) {
     if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || version > editingFormatVersion) return false;
+    if (version === 3 && !isStartingNumber(startingNumber)) return false;
   }
   if (marks === undefined) return true;
   return Array.isArray(marks) && marks.every((mark: unknown) => isMarkType((mark as { type?: unknown } | null)?.type));
@@ -160,6 +162,7 @@ export function readAnnotations(text: string, image: Size, stepFallback = defaul
 
 // What the JSON knows about its Screenshot and Original besides the marks.
 export interface MarksRecord {
+  startingNumber?: number;
   /** The Fingerprint of the Screenshot as the editor last saved it, or null when written before 0.4. */
   fingerprint: string | null;
   /** Every pixelation is burned into the Original as well (Secure pixelation). */
@@ -173,17 +176,18 @@ export function readRecord(text: string): MarksRecord {
   } catch {
     return { fingerprint: null, burned: false };
   }
-  const record = (data && typeof data === 'object' ? data : {}) as { fingerprint?: unknown; burned?: unknown };
+  const record = (data && typeof data === 'object' ? data : {}) as Partial<MarksRecord>;
   const fingerprint = typeof record.fingerprint === 'string' && /^[0-9a-f]{64}$/.test(record.fingerprint) ? record.fingerprint : null;
-  return { fingerprint, burned: record.burned === true };
+  return { fingerprint, burned: record.burned === true, ...numbering(record.startingNumber) };
 }
 
 export function serializeAnnotations(state: Annotations, record?: MarksRecord): string {
   const { crop, marks, textAreas } = state;
   // Without Text areas the file stays as plugin versions before them wrote it.
   const areas = textAreas.map(({ x, y, w, h }) => ({ x, y, w, h }));
+  const start = numbering(record?.startingNumber);
   const data = {
-    version: formatFor(state), crop, marks,
+    version: start.startingNumber ? editingFormatVersion : formatFor(state), ...start, crop, marks,
     ...(areas.length ? { textAreas: areas } : {}),
     ...(record?.fingerprint ? { fingerprint: record.fingerprint } : {}),
     ...(record?.burned ? { burned: true } : {}),

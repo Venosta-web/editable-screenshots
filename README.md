@@ -106,6 +106,10 @@ If you previously assigned **Ctrl/Cmd+D** to a tool, it keeps that shortcut unti
 
 Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next. The dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
 
+Choose **More → Step numbering** or right-click a step marker to set the **Starting number** for the whole screenshot. When editing an embed in a note, choose **Continue from previous screenshot** to fill in the next number, then **Apply**. The first screenshot under a heading suggests 1. Steps count across all Frames, including steps hidden by the crop. If the preceding screenshot has steps 4–6 with step 5 hidden, the suggestion is 7.
+
+The number is saved with the screenshot. Every embed of that file shows the same numbers. Moving embeds later leaves the numbers and your written instructions alone. To change only one occurrence of a shared screenshot, save a local copy when prompted.
+
 Highlights and arrows also keep their own size and colour. Right-click a placed mark to edit it, apply its style to every mark of that kind on the screenshot, or use its style for new ones. Right-click the **Highlight** or **Arrow** button to edit that tool’s default. Size changes the thickness of a highlight outline or arrow shaft and the size of the arrowhead.
 
 While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.

@@ -11,6 +11,7 @@ interface ToolbarActions {
   setupTool(id: ToolId, button: HTMLButtonElement): void;
   style(): Menu | null;
   selectAll: () => void;
+  stepNumbering: () => void;
   canPasteMarks: () => boolean;
   pasteMarks: () => void;
   reuse: (layout: AnnotationLayout) => void;
@@ -138,6 +139,7 @@ export class EditorToolbar {
         .onClick(() => actions.choose(tool.id)));
     }
     menu.addSeparator();
+    menu.addItem((item) => item.setTitle(t.stepNumbering).setIcon('list-ordered').onClick(actions.stepNumbering));
     menu.addItem((item) => item.setTitle(t.selectAllMarks).setIcon('square-dashed').onClick(actions.selectAll));
     if (actions.canPasteMarks()) {
       menu.addItem((item) => item.setTitle(t.pasteLastMarks).setIcon('clipboard-paste').onClick(actions.pasteMarks));
