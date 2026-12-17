@@ -11,7 +11,7 @@ import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLangua
 import type { IndexingRun, IndexingState } from './ocr/indexingRun';
 import { tidyFolders, wholeVault } from './ocr/scope';
 import {
-  altLabel, deleteKeys, menuKeys, redoCode, saveCode, shortcutChoices, shortcutId, shortcutLabel, toolKeys, tools, undoCode,
+  altLabel, deleteKeys, duplicateCode, menuKeys, redoCode, saveCode, selectAllCode, shortcutChoices, shortcutId, shortcutLabel, toolKeys, tools, undoCode,
   type ToolId,
 } from './keys';
 import { defaultStepStyle, isColour, isStepSize, stepSizes, type StepSize, type StepStyle } from './stepStyle';
@@ -533,14 +533,21 @@ export class SettingsTab extends PluginSettingTab {
     });
     const { preferences } = this.plugin;
     const selects = new Map<ToolId, HTMLSelectElement>();
+    let duplicateKey: HTMLElement | undefined;
+    const duplicateLabel = () => preferences.duplicateShortcut ? shortcutLabel(t, duplicateCode) : t.noShortcut;
     // Refresh the other choices in place so changing a shortcut never moves keyboard focus.
     const refresh = (only?: ToolId) => {
       const current = preferences.tools;
+      duplicateKey?.setText(duplicateLabel());
       const owners = new Map(current.filter((tool) => tool.code).map((tool) => [shortcutId(tool), tool]));
       for (const tool of current) {
         const select = selects.get(tool.id);
         if (!select || (only && only !== tool.id)) continue;
-        select.value = shortcutId(tool);
+        const key = shortcutId(tool);
+        const previous = select.querySelector(`option[value="${duplicateCode}"]`);
+        if (key !== duplicateCode) previous?.remove();
+        else if (!previous) select.createEl('option', { value: key, text: shortcutLabel(t, key) });
+        select.value = key;
         for (const option of Array.from(select.options)) {
           const owner = owners.get(option.value);
           const shortcut = shortcutChoices.get(option.value);
@@ -592,6 +599,17 @@ export class SettingsTab extends PluginSettingTab {
       row(t.shortcutUndo, [shortcutLabel(t, undoCode)]),
       row(t.shortcutRedo, [shortcutLabel(t, undoCode, true), shortcutLabel(t, redoCode)]),
       row(t.shortcutCycle, [t.keyTab, `${t.keyShift}+${t.keyTab}`]),
+      row(t.extendSelection, [`${t.keyShift}+${t.keySpace}`]),
+      row(t.selectAllMarks, [shortcutLabel(t, selectAllCode)]),
+      {
+        name: t.duplicateMarks,
+        render: (setting) => {
+          setting.setName(t.duplicateMarks);
+          setting.controlEl.addClass('editable-screenshots-keys');
+          duplicateKey = setting.controlEl.createEl('kbd', { text: duplicateLabel() });
+          return () => { duplicateKey = undefined; };
+        },
+      },
       row(t.shortcutMove, [t.keyArrows]),
       row(t.shortcutResize, [`${altLabel(t)}+${t.keyArrows}`]),
       row(t.shortcutPlace, [t.keySpace]),

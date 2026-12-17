@@ -8,7 +8,7 @@ import { GuideReview } from '../src/guideReview';
 import { stringsFor } from '../src/i18n';
 import { tools } from '../src/keys';
 import { defaultLineStyle } from '../src/lineStyle';
-import { emptyAnnotations } from '../src/marks';
+import { emptyAnnotations, type Annotations, type Mark } from '../src/marks';
 import { defaultStepStyle } from '../src/stepStyle';
 import type { Shot } from '../src/store/store';
 import { MemoryNotes } from './support/memoryNotes';
@@ -18,6 +18,7 @@ const choices = new Map<string, () => void>();
 const buttons = new Map<string, Control>();
 let language = 'en';
 let stage: Control;
+let canvas: Control;
 const images: Control[] = [];
 const pickReplacement = vi.fn();
 vi.mock('../src/replacementPicker', () => ({
@@ -34,10 +35,11 @@ class Control extends EventTarget {
   disabled = false;
   tagName = '';
   isContentEditable = false;
-  createEl(tag: string, options?: { attr?: { src?: string; 'aria-label'?: string } }) {
+  createEl(tag: string, options?: { attr?: { src?: string; 'aria-label'?: string; role?: string } }) {
     const child = new Control();
     const label = options?.attr?.['aria-label'];
     if (tag === 'button' && label) buttons.set(label, child);
+    if (tag === 'canvas' && options?.attr?.role === 'img') canvas = child;
     if (tag === 'img') {
       child.src = options?.attr?.src;
       images.push(child);
@@ -54,7 +56,9 @@ class Control extends EventTarget {
   removeAttribute(name: string) { if (name === 'src') this.src = undefined; }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   getContext() { return null; }
-  getBoundingClientRect() { return { left: 0, bottom: 32 }; }
+  getBoundingClientRect() { return { left: 0, top: 0, bottom: 480, width: 640, height: 480 }; }
+  setPointerCapture() {}
+  hasPointerCapture() { return false; }
   contains() { return false; }
   matches(selector: string) { return selector.split(', ').includes(this.tagName.toLowerCase()); }
   setAttribute() {}
@@ -84,8 +88,10 @@ vi.mock('obsidian', () => ({
     setTitle(label: string) { this.label = label; return this; }
     setIcon() { return this; }
     setChecked() { return this; }
+    setWarning() { return this; }
     onClick(handler: () => void) { choices.set(this.label, handler); return this; }
     showAtPosition() {}
+    showAtMouseEvent() {}
   },
   Modal: class {
     modalEl = new Control();
@@ -128,7 +134,7 @@ async function pasteImage(view: Modal, target: Control) {
   return event.defaultPrevented;
 }
 
-async function setup(textAreas = false, initialAction?: EditorHost['initialAction'], sequence = false) {
+async function setup(textAreas = false, initialAction?: EditorHost['initialAction'], states = [emptyAnnotations()]) {
   vi.stubGlobal('window', { setTimeout: (callback: () => void) => callback() });
   const paths = Array.from({ length: 20 }, (_, i) => i % 4 === 0 ? 'repeat.png' : `image-${i}.png`);
   const note = 'Guide.md';
@@ -146,12 +152,15 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
   let shot: Shot;
   const frameFromBytes = vi.fn<EditorHost['frameFromBytes']>(async () => ({ ...shot, state: emptyAnnotations() }));
   const edit = vi.fn((file: TFile, guide: GuideEdit) => {
-    shot = { image: { width: 40, height: 30, close: release }, state: emptyAnnotations() } as unknown as Shot;
+    const frames = states.map((state) => ({
+      image: { width: 640, height: 480, close: release }, state: structuredClone(state),
+    }) as unknown as Shot);
+    shot = frames[0]!;
     editor = new ScreenshotEditor(app, {
       preferences, initialAction,
       guide, name: file.name, draft: false, save, load: async () => ({
-        frames: [shot], interval: 1000,
-        still: sequence ? undefined : { path: file.path, fingerprint: 'source', original: null, marks: null },
+        frames, interval: 1000,
+        still: frames.length > 1 ? undefined : { path: file.path, fingerprint: 'source', original: null, marks: null },
       }),
       noteImages: async () => [], replacementImages: () => [], noteFrame: async () => shot,
       frameFromBytes, copyFrame: (frame) => ({ ...frame }),
@@ -181,6 +190,125 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('Selecting marks in the editor', () => {
+  const step = (x: number, y: number): Mark => ({ type: 'step', x, y, ...defaultStepStyle, fill: '#1971c2' });
+  const arrow = (x: number, y: number): Mark => ({
+    type: 'arrow', x1: x, y1: y, x2: x + 70, y2: y + 30, colour: '#2f9e44', size: 'large',
+  });
+  const middle: Mark = { type: 'redact', x: 200, y: 120, w: 60, h: 30, fill: '#010203' };
+  const marks = [step(70, 50), middle, arrow(350, 220)];
+  const state = (items: Mark[]): Annotations => ({ ...emptyAnnotations(), marks: items });
+  function pointer(type: string, clientX: number, clientY: number, shiftKey = false) {
+    canvas.dispatchEvent(Object.assign(new Event(type), { button: 0, clientX, clientY, shiftKey }));
+  }
+  const mod = (view: Modal, letter: string) => key(view, letter, { code: 'Key' + letter.toUpperCase(), ctrlKey: true }, stage);
+
+  it('moves a subset in reverse pick order, duplicates in drawing order and keeps the originals independent', async () => {
+    const { review, editor, save } = await setup(false, undefined, [state(marks)]);
+    await key(review, 'e');
+    pointer('pointerdown', 350, 220);
+    pointer('pointerup', 350, 220);
+    pointer('pointerdown', 220, 130, true);
+    pointer('pointerdown', 70, 50, true);
+    pointer('pointerdown', 220, 130, true);
+    expect(buttons.get(t.editStyle)!.disabled).toBe(true);
+    pointer('pointerdown', 350, 220);
+    pointer('pointermove', 360.4, 223.3);
+    pointer('pointermove', 375.1, 237.8);
+    pointer('pointerup', 375.1, 237.8);
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 'y');
+    pointer('pointerdown', 375, 238);
+    pointer('pointerup', 375, 238);
+    pointer('pointerdown', 95, 68, true);
+    buttons.get(t.duplicateMarks)!.click();
+    await key(editor(), 'ArrowRight', {}, stage);
+    await key(editor(), 'ArrowDown', { shiftKey: true }, stage);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
+      step(95, 68), middle, arrow(375, 238), step(112, 94), arrow(392, 264),
+    ]);
+    review.close();
+  });
+
+  it('undoes a keyboard move and a duplicate separately in the active Frame and leaves the other Frames intact', async () => {
+    const frames = [state([step(10, 20)]), state(marks), state([arrow(120, 110)])];
+    const { review, editor, save } = await setup(false, undefined, frames);
+    await key(review, 'e');
+    await mod(editor(), 'a');
+    buttons.get(t.frameLabel(2, 3))!.click();
+    expect(buttons.get(t.duplicateMarks)!.disabled).toBe(true);
+    await key(editor(), 'Tab', {}, stage);
+    await key(editor(), ' ', { shiftKey: true }, stage);
+    await key(editor(), 'ArrowLeft', { altKey: true }, stage);
+    await key(editor(), 'ArrowRight', {}, stage);
+    await key(editor(), 'ArrowRight', { repeat: true }, stage);
+    await key(editor(), 'ArrowUp', { shiftKey: true }, stage);
+    await mod(editor(), 'd');
+    await key(editor(), 'd', { ctrlKey: true, code: 'KeyD', repeat: true }, stage);
+    buttons.get(t.frameLabel(3, 3))!.click();
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(false);
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 'y');
+    await mod(editor(), 'y');
+    expect(buttons.get(t.redo)!.disabled).toBe(true);
+    await mod(editor(), 's');
+    const saved = save.mock.calls[0]![0].frames.map((frame) => frame.state);
+    expect(saved).toEqual([frames[0], state([
+      step(72, 40), { ...middle, x: 202, y: 110 }, arrow(350, 220),
+      step(88, 56), { ...middle, x: 218, y: 126 },
+    ]), frames[2]]);
+    review.close();
+  });
+
+  it('keeps the selection and history intact when movement is blocked at the edge', async () => {
+    const edge = { ...middle, x: 580 };
+    const { review, editor, save } = await setup(false, undefined, [state([step(70, 50), edge])]);
+    await key(review, 'e');
+    await mod(editor(), 'a');
+    await key(editor(), 'ArrowRight', {}, stage);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    pointer('pointerdown', 70, 50);
+    pointer('pointermove', 100, 50);
+    pointer('pointerup', 100, 50);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    pointer('contextmenu', 70, 50);
+    expect([...choices.keys()]).toEqual([t.duplicateMarks, t.deleteMark]);
+    choices.get(t.duplicateMarks)!();
+    expect(await key(editor(), 'F10', { shiftKey: true }, stage)).toBe(true);
+    expect([...choices.keys()]).toEqual([t.duplicateMarks, t.deleteMark]);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
+      step(70, 50), edge, step(54, 66), { ...edge, x: 564, y: 136 },
+    ]);
+    review.close();
+  });
+
+  it('selects only visible marks, cancels a drag and undoes deleting the group in one step', async () => {
+    const original = state(marks);
+    original.crop = { x: 0, y: 0, w: 320, h: 240 };
+    original.textAreas.push({ type: 'text', x: 8, y: 8, w: 200, h: 150 });
+    const { review, editor, save } = await setup(true, undefined, [original]);
+    await key(review, 'e');
+    buttons.get(t.moreTools)!.click();
+    choices.get(t.selectAllMarks)!();
+    pointer('pointerdown', 140, 100);
+    pointer('pointermove', 170, 114);
+    pointer('pointercancel', 170, 114);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 'a');
+    await key(editor(), 'Delete', {}, stage);
+    await mod(editor(), 'z');
+    await mod(editor(), 'y');
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state).toEqual({ ...original, marks: [arrow(350, 220)] });
+    review.close();
+  });
+});
+
 describe('Keyboard guide review', () => {
   it.each(['replace', 'frame'] as const)('opens the requested %s picker after loading without changing the image', async (action) => {
     const { review, editor, save } = await setup(false, action);
@@ -194,11 +322,11 @@ describe('Keyboard guide review', () => {
   });
 
   it('refuses replacement if loading reveals a sequence missing from the file index', async () => {
-    const { review, save, release } = await setup(false, 'replace', true);
+    const { review, save, release } = await setup(false, 'replace', [emptyAnnotations(), emptyAnnotations()]);
     await key(review, 'e');
     expect(pickReplacement).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
-    expect(release).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledTimes(2);
     review.close();
   });
 
@@ -233,7 +361,7 @@ describe('Keyboard guide review', () => {
     for (const value of ['s', 'PageDown', 'Enter', 'Delete', 'Backspace', ' ']) {
       expect(await key(editor(), value, {}, field)).toBe(false);
     }
-    for (const code of ['KeyZ', 'KeyY', 'KeyL', 'KeyS', 'Enter']) {
+    for (const code of ['KeyZ', 'KeyY', 'KeyL', 'KeyS', 'KeyA', 'KeyD', 'Enter']) {
       expect(await key(editor(), code === 'Enter' ? code : code.slice(-1), { ctrlKey: true, code }, field)).toBe(false);
     }
     expect(await pasteImage(editor(), field)).toBe(false);

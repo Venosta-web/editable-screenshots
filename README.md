@@ -61,6 +61,10 @@ Choose **More → Customize toolbar** to see your three most recent tools, chang
 
 Use **Tab** to reach the toolbar, **More**, **Cancel** and **Save**. Choose a tool from the menu with the arrow keys and **Enter**. Select a mark to edit its style or delete it from the toolbar. With **Crop** active, **Remove crop** restores the full image.
 
+With **Select** active, **Shift-click** marks to add them to the selection or remove them. On the canvas, **Tab** selects one mark and **Shift+Space** adds the next. **More → Select all visible marks** or **Ctrl/Cmd+A** selects the marks in the current Frame, leaving marks outside the crop and Text recognition areas alone.
+
+Drag any selected mark or use the arrow keys to move the group. **Duplicate selection** makes copies in the same Frame and selects them so you can move them together. Copies keep their spacing, styles and order. Step markers get the next numbers. One **Undo** reverses a drag, a run of arrow keys, a duplication or a deletion for the whole selection. Click one member to select it alone or press **Esc** to clear a group.
+
 In **Settings → Editable Screenshots → Shortcuts in the editor**, choose **Ctrl/Cmd** plus a letter or digit, optionally with **Shift**, or choose **No shortcut** to free a key. A combination already assigned to another tool shows that tool’s name. **Restore defaults** resets tool shortcuts on this device and keeps your toolbar layout. Save, Undo, Redo and clipboard shortcuts stay available.
 
 With the cursor on an embed, run **Edit screenshot**, **Replace screenshot** (stills only) or **Add a Frame to a screenshot** from the command palette. Assign hotkeys for these commands and **Review screenshots in this note** in **Settings → Hotkeys**.
@@ -80,14 +84,19 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Redo | Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y |
 | Save and close | Ctrl/Cmd+S or Enter |
 | Select the next or previous mark | Tab, Shift+Tab |
-| Move the selected mark | Arrow keys (with Shift: further) |
+| Add the next mark to the selection | Shift+Space in Select |
+| Select all visible marks | Ctrl/Cmd+A |
+| Duplicate selection | Ctrl/Cmd+D |
+| Move the selection | Arrow keys (hold Shift to move further) |
 | Resize the selected mark, or move an arrow's tip | Alt/Option+arrow keys |
 | Place a mark with the current tool | Space |
-| Delete the selected mark | Delete or Backspace |
-| Back to Select, or close | Esc |
-| Style of the selected step marker, highlight, arrow or redaction | Shift+F10 or the Menu key |
+| Delete the selection | Delete or Backspace |
+| Clear a group, return to Select, or close | Esc |
+| Open the selection menu, including style options for a single mark | Shift+F10 or the Menu key |
 
-Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next; the dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
+If you previously assigned **Ctrl/Cmd+D** to a tool, it keeps that shortcut until you change it. You can always duplicate selected marks from the toolbar.
+
+Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next. The dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
 
 Highlights and arrows also keep their own size and colour. Right-click a placed mark to edit it, apply its style to every mark of that kind on the screenshot, or use its style for new ones. Right-click the **Highlight** or **Arrow** button to edit that tool’s default. Size changes the thickness of a highlight outline or arrow shaft and the size of the arrowhead.
 

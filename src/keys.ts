@@ -31,11 +31,15 @@ export const undoCode = 'KeyZ';
 // Redo is Ctrl/Cmd+Shift+Z, or Ctrl/Cmd+Y.
 export const redoCode = 'KeyY';
 export const saveCode = 'KeyS';
+export const selectAllCode = 'KeyA';
+export const duplicateCode = 'KeyD';
 export const deleteKeys = ['Delete', 'Backspace'];
 
 // Physical key codes keep the existing Ctrl/Cmd bindings independent of the interface language.
-// Leave Save, Undo, both Redo shortcuts and standard clipboard operations available.
-const reserved = new Set([saveCode, undoCode, 'Shift+' + undoCode, redoCode, 'KeyA', 'KeyC', 'KeyV', 'KeyX', 'Shift+KeyV']);
+// Leave editor actions and standard clipboard operations available.
+const reserved = new Set([
+  saveCode, undoCode, 'Shift+' + undoCode, redoCode, selectAllCode, duplicateCode, 'KeyC', 'KeyV', 'KeyX', 'Shift+KeyV',
+]);
 export const shortcutChoices = new Map<string, { code: string; shift: boolean }>();
 for (const shift of [false, true]) {
   for (const key of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
@@ -60,7 +64,8 @@ export function toolsWithShortcuts(overrides: ToolShortcuts): Tool[] | null {
     const key = value ?? shortcutId(tool);
     if (key && used.has(key)) return null;
     used.add(key);
-    const shortcut = shortcutChoices.get(key);
+    // Older versions offered Ctrl/Cmd+D for tools. Honour an existing assignment until the user frees it.
+    const shortcut = key === duplicateCode ? { code: duplicateCode, shift: false } : shortcutChoices.get(key);
     if (value !== undefined && key && !shortcut) return null;
     configured.push(value === undefined ? tool : { ...tool, code: shortcut?.code, shift: shortcut?.shift });
   }

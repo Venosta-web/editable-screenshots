@@ -45,7 +45,7 @@ describe('Editor preferences on this device', () => {
   it('reserves fixed keys and detects conflicts even with hidden tools, while allowing explicit swaps', () => {
     const device = profile();
     const prefs = new EditorPreferences(device);
-    for (const key of ['KeyS', 'KeyZ', 'KeyY', 'Shift+KeyZ', 'KeyC', 'KeyV', 'KeyX', 'KeyT', 'Enter', 'KeyB', 'Shift+KeyB']) {
+    for (const key of ['KeyS', 'KeyZ', 'KeyY', 'Shift+KeyZ', 'KeyA', 'KeyD', 'KeyC', 'KeyV', 'KeyX', 'KeyT', 'Enter', 'KeyB', 'Shift+KeyB']) {
       expect(prefs.setShortcut('arrow', key)).toBe(false);
     }
     expect(prefs.setShortcut('select', 'KeyG')).toBe(false);
@@ -59,6 +59,19 @@ describe('Editor preferences on this device', () => {
     const restored = new EditorPreferences(device).tools;
     expect(restored.slice(1, 4).map(shortcutId)).toEqual(['KeyI', 'KeyR', 'Shift+Digit2']);
     expect(toolAriaKeys(restored[3]!)).toBe('Control+Shift+2');
+  });
+
+  it('keeps an existing Ctrl+D tool binding until freed, then reserves it for Duplicate', () => {
+    const device = profile();
+    device.saveLocalStorage('editable-screenshots-editor', { shortcuts: { step: 'KeyD', arrow: 'KeyI' } });
+    const prefs = new EditorPreferences(device);
+    expect(prefs.tools.slice(2, 4).map(shortcutId)).toEqual(['KeyD', 'KeyI']);
+    expect(prefs.duplicateShortcut).toBeNull();
+    expect(prefs.setShortcut('step', '')).toBe(true);
+    expect(prefs.setShortcut('step', 'KeyD')).toBe(false);
+    const reopened = new EditorPreferences(device);
+    expect(reopened.duplicateShortcut).toBe('KeyD');
+    expect(reopened.tools.slice(2, 4).map(shortcutId)).toEqual(['', 'KeyI']);
   });
 
   it('loads older layouts and rejects ambiguous or reserved saved bindings without changing pins', () => {

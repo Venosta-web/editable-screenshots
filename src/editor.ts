@@ -8,11 +8,13 @@ import { GuideControls } from './guideReview';
 import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { MarkColoursModal } from './markColours';
+import { duplicateSelection, moveSelection } from './markSelection';
 import {
-  arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode, tools, undoCode, type ToolId,
+  arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode,
+  selectAllCode, shortcutLabel, tools, undoCode, type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible, moveMark,
+  clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible,
   pixelationArea, redactions,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
@@ -85,8 +87,8 @@ export interface EditorHost {
 }
 
 type Drag =
-  | { kind: 'move'; mark: Item; last: Point; gesture: Gesture; from: string | null; moved: boolean }
-  | { kind: 'resize'; mark: Item; handle: Handle; gesture: Gesture; from: string | null; moved: boolean }
+  | { kind: 'move'; mark: Item; last: Point; gesture: Gesture; burned: boolean; moved: boolean }
+  | { kind: 'resize'; mark: Item; handle: Handle; gesture: Gesture; burned: boolean; moved: boolean }
   | { kind: 'crop'; handle: Handle; from: Rect }
   | { kind: 'draw'; start: Point };
 
@@ -186,10 +188,10 @@ export class EditorView {
   private session: EditSession | null = null;
   private guideControls?: GuideControls;
   private guideMove: GuideMove = 0;
-  private selected: Item | null = null;
+  private selection: Item[] = [];
   private drag: Drag | null = null;
-  /** The mark being moved or resized from the keyboard: a run of arrow keys on it is undone in one step. */
-  private nudging: { mark: Item; gesture: Gesture } | null = null;
+  /** A run of arrow keys on the same selection is undone in one step. */
+  private nudging: Gesture | null = null;
   private draft: Item | null = null;
   private cropDraft: Rect | null = null;
   /** The pixelation areas already burned into the Original: moving or deleting one leaves the area coarse. */
@@ -246,9 +248,11 @@ export class EditorView {
         if (isStyleTool(id)) this.setUpStyleButton(id, element);
       },
       style: () => {
-        if (isStyledMark(this.selected)) return this.markMenu(this.selected);
+        if (isStyledMark(this.single)) return this.selectionMenu();
         return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
       },
+      selectAll: () => this.selectAll(),
+      duplicate: () => this.duplicateSelected(),
       remove: () => { this.deleteSelected(); this.stage.focus(); },
       resetCrop: () => { this.applyCrop(fullCrop(this.image)); this.stage.focus(); },
       undo: () => this.undo(),
@@ -376,7 +380,7 @@ export class EditorView {
     this.session!.show(index);
     const { shot } = this.session!.frame;
     this.burned = new Set(shot.burnedAreas ? shot.burnedAreas.split(';') : []);
-    this.selected = null;
+    this.selection = [];
     this.drag = null;
     this.draft = null;
     this.cropDraft = null;
@@ -401,7 +405,7 @@ export class EditorView {
     this.settle();
     this.draft = null;
     this.cropDraft = null;
-    if (id !== 'select' && id !== 'step') this.selected = null;
+    if (id !== 'select' && (id !== 'step' || !this.single)) this.selection = [];
     this.toolbar.setActive(id, remember);
     this.stage.dataset.tool = id;
     this.showHint();
@@ -417,6 +421,11 @@ export class EditorView {
     else if (tool.id !== 'crop') hint += ` ${t.placeKeysHint}`;
     if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
     const frame = this.frames.length > 1 ? `${t.frameLabel(this.current + 1, this.frames.length)} · ` : '';
+    if (this.selection.length > 1) {
+      const key = this.host.preferences.duplicateShortcut;
+      this.status.setText(frame + t.selectionHint(this.selection.length, key ? shortcutLabel(t, key) : t.duplicateMarks));
+      return;
+    }
     this.status.setText(`${frame}${tool.label(t)}: ${hint}`);
   }
 
@@ -462,7 +471,9 @@ export class EditorView {
   private settle(): void {
     const nudging = this.nudging;
     this.nudging = null;
-    if (nudging?.gesture.end()) this.updateControls();
+    if (!nudging) return;
+    if (nudging.end()) this.updateFilmstrip();
+    this.updateControls();
   }
 
   private changed(): void {
@@ -484,25 +495,47 @@ export class EditorView {
     if (this.session.redo()) this.showFrame(this.session.current);
   }
 
-  private deleteSelected(): void {
-    const mark = this.selected;
-    if (!mark || !this.state) return;
-    const area = mark.type === 'pixelate' ? pixelationArea(mark) : null;
-    this.commit(() => {
-      if (mark.type === 'text') this.state!.textAreas.splice(this.state!.textAreas.indexOf(mark), 1);
-      else this.state!.marks.splice(this.state!.marks.indexOf(mark), 1);
-      this.selected = null;
-    });
-    this.noteBurnedArea(area);
+  // Only a single selected item has resize handles and a style menu.
+  private get single(): Item | null {
+    return this.selection.length === 1 ? this.selection[0]! : null;
   }
 
-  // Moving or deleting a pixelation that is burned into the Original cannot bring back the clear pixels it covered.
-  private noteBurnedArea(area: string | null): void {
-    if (area && this.burned.has(area)) this.status.setText(this.t.burnedAreaStays);
+  private selectAll(): void {
+    if (!this.state || this.drag) return;
+    const crop = cropOf(this.state, this.image);
+    // Text recognition areas are editor guides. Only include one when explicitly picked.
+    this.selection = this.state.marks.filter((mark) => markVisible(mark, crop));
+    this.setTool('select');
+    this.stage.focus();
+  }
+
+  private duplicateSelected(): void {
+    const state = this.state;
+    if (!state || this.drag || !this.selection.length) return;
+    this.commit(() => { this.selection = duplicateSelection(state, this.selection, this.view()); });
+    this.setTool('select');
+    this.stage.focus();
+  }
+
+  private deleteSelected(): void {
+    const state = this.state;
+    if (!state || this.drag || !this.selection.length) return;
+    const burned = this.hasBurnedPixelation();
+    const selected = new Set(this.selection);
+    this.commit(() => {
+      state.marks = state.marks.filter((mark) => !selected.has(mark));
+      state.textAreas = state.textAreas.filter((area) => !selected.has(area));
+      this.selection = [];
+    });
+    if (burned) this.status.setText(this.t.burnedAreaStays);
+  }
+
+  private hasBurnedPixelation(): boolean {
+    return this.selection.some((mark) => mark.type === 'pixelate' && this.burned.has(pixelationArea(mark)));
   }
 
   private onKey = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || event.isComposing || !this.state) return;
+    if (event.defaultPrevented || event.isComposing || !this.state || this.drag) return;
     if (isInputTarget(event.target)) {
       // Enter commits the Frame interval without saving the Screenshot.
       if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
@@ -518,7 +551,10 @@ export class EditorView {
     if (isMod(event) && !event.altKey) {
       const tool = this.tools().find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
       if (tool) this.chooseTool(tool.id);
-      else if (event.code === undoCode && !event.shiftKey) this.undo();
+      else if (event.code === selectAllCode && !event.shiftKey) this.selectAll();
+      else if (event.code === this.host.preferences.duplicateShortcut && !event.shiftKey) {
+        if (!event.repeat) this.duplicateSelected();
+      } else if (event.code === undoCode && !event.shiftKey) this.undo();
       else if ((event.code === undoCode && event.shiftKey) || (event.code === redoCode && !event.shiftKey)) this.redo();
       else if (event.code === saveCode && !event.shiftKey) void this.save();
       else return;
@@ -532,14 +568,14 @@ export class EditorView {
       return;
     }
     const target = event.target as HTMLElement | null;
-    if (isMenuKey(event) && this.tool !== 'crop' && isStyledMark(this.selected) && target?.tagName !== 'BUTTON') {
-      this.openMarkMenuAtMark(this.selected);
+    if (isMenuKey(event) && this.tool !== 'crop' && this.selection.length && target?.tagName !== 'BUTTON') {
+      this.openSelectionMenuAt(this.selection.at(-1)!);
       event.preventDefault();
       event.stopPropagation();
       return;
     }
     if (hasOtherModifier(event)) return;
-    if (deleteKeys.includes(event.key) && this.selected) this.deleteSelected();
+    if (deleteKeys.includes(event.key) && this.selection.length) this.deleteSelected();
     else if (event.key === 'Enter' && target?.tagName !== 'BUTTON') void this.save();
     else return;
     event.preventDefault();
@@ -552,8 +588,12 @@ export class EditorView {
     if (ctrlKey || metaKey) return false;
     if (event.key === 'Tab' && !altKey && this.tool !== 'crop') return this.selectNext(shiftKey ? -1 : 1);
     const step = arrowSteps[event.key];
-    if (step && this.selected) {
-      this.nudge(this.selected, step[0], step[1], altKey, shiftKey);
+    if (step && this.selection.length) {
+      this.nudge(step[0], step[1], altKey, shiftKey);
+      return true;
+    }
+    if (event.key === ' ' && !altKey && shiftKey && this.tool === 'select') {
+      this.selectNext(1, true);
       return true;
     }
     if (event.key === ' ' && !altKey && !shiftKey) return this.place();
@@ -562,33 +602,40 @@ export class EditorView {
 
   // Tab and Shift+Tab walk through the visible marks in the order they were made, then the Text areas; past the last
   // one, focus leaves the image.
-  private selectNext(direction: 1 | -1): boolean {
+  private selectNext(direction: 1 | -1, extend = false): boolean {
     const crop = cropOf(this.state!, this.image);
     const marks: Item[] = [...this.state!.marks, ...this.textAreas()].filter((mark) => markVisible(mark, crop));
-    const current = this.selected ? marks.indexOf(this.selected) : -1;
+    const last = this.selection.at(-1);
+    const current = last ? marks.indexOf(last) : -1;
     const next = current === -1 ? (direction === 1 ? 0 : marks.length - 1) : current + direction;
-    const mark = marks[next];
+    const mark = extend ? [...marks.slice(next), ...marks.slice(0, next)].find((item) => !this.selection.includes(item)) : marks[next];
     this.settle();
     // Keep the selection when Tab leaves the Canvas so its toolbar actions remain available.
     if (!mark) return false;
-    this.selected = mark;
+    this.selection = extend ? [...this.selection, mark] : [mark];
     this.render();
-    this.status.setText(this.t.markSelected(this.markLabel(mark), next + 1, marks.length));
+    if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length));
+    else this.showHint();
     return true;
   }
 
-  private nudge(mark: Item, dx: number, dy: number, resize: boolean, far: boolean): void {
-    if (mark.type === 'step' && resize) return;
-    if (this.nudging?.mark !== mark) {
-      this.settle();
-      this.nudging = { mark, gesture: this.session!.begin() };
+  private nudge(dx: number, dy: number, resize: boolean, far: boolean): void {
+    const mark = this.single;
+    if (resize && (!mark || mark.type === 'step')) return;
+    const gesture = this.nudging ?? this.session!.begin();
+    const burned = this.hasBurnedPixelation();
+    const distance = Math.round((far ? 10 : 1) * this.unit());
+    if (resize && mark) {
+      resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
+      roundMark(mark);
+    } else {
+      const delta = moveSelection(this.selection, this.view(), dx * distance, dy * distance);
+      if (!delta.x && !delta.y) return;
     }
-    const distance = (far ? 10 : 1) * this.unit();
-    if (resize) resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
-    else moveMark(mark, dx * distance, dy * distance);
-    roundMark(mark);
+    this.nudging = gesture;
     this.updateControls();
     this.render();
+    if (burned) this.status.setText(this.t.burnedAreaStays);
   }
 
   // Space places a mark of the current tool in the middle of the image and selects it, ready for the arrow keys.
@@ -598,7 +645,7 @@ export class EditorView {
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), this.host.stepStyle(), lineStyle);
     if (mark.type === 'redact') mark.fill = this.redactionFill;
     this.commit(() => this.add(mark));
-    this.selected = mark;
+    this.selection = [mark];
     this.render();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
     return true;
@@ -619,28 +666,39 @@ export class EditorView {
     this.settle();
     this.stage.focus();
     const point = this.point(event);
+    if (event.shiftKey && this.tool === 'select') {
+      // Test marks before resize handles so Shift-click can also remove a selected rectangle.
+      const hit = this.hit(point);
+      if (hit) {
+        this.selection = this.selection.includes(hit) ? this.selection.filter((mark) => mark !== hit) : [...this.selection, hit];
+        this.showHint();
+        this.render();
+      }
+      return;
+    }
     const reach = 7 * this.unit();
     // The selected mark's handles work in every tool but Crop, so a mark placed with Space can be resized right away.
-    const markHandle = this.tool !== 'crop' && this.selected ? handleAt(markHandles(this.selected), point, reach) : null;
+    const markHandle = this.tool !== 'crop' && this.single ? handleAt(markHandles(this.single), point, reach) : null;
     const cropHandle = this.tool === 'crop' ? handleAt(rectHandles(cropOf(this.state, this.image)), point, reach) : null;
-    if (markHandle && this.selected) {
-      const from = this.selected.type === 'pixelate' ? pixelationArea(this.selected) : null;
-      this.drag = { kind: 'resize', mark: this.selected, handle: markHandle, gesture: this.session!.begin(), from, moved: false };
+    if (markHandle && this.single) {
+      this.drag = { kind: 'resize', mark: this.single, handle: markHandle, gesture: this.session!.begin(),
+        burned: this.hasBurnedPixelation(), moved: false };
     } else if (cropHandle) {
       this.drag = { kind: 'crop', handle: cropHandle, from: cropOf(this.state, this.image) };
     } else if (this.tool === 'select' || this.tool === 'step') {
       const hit = this.hit(point);
       if (hit && (this.tool === 'select' || hit.type === 'step')) {
-        this.selected = hit;
-        const from = hit.type === 'pixelate' ? pixelationArea(hit) : null;
-        this.drag = { kind: 'move', mark: hit, last: point, gesture: this.session!.begin(), from, moved: false };
+        if (!this.selection.includes(hit)) this.selection = [hit];
+        this.drag = { kind: 'move', mark: hit, last: point, gesture: this.session!.begin(),
+          burned: this.hasBurnedPixelation(), moved: false };
       } else if (this.tool === 'select') {
-        this.selected = null;
+        this.selection = [];
       } else {
         const mark: Mark = { type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() };
         this.commit(() => this.state!.marks.push(mark));
-        this.selected = mark;
+        this.selection = [mark];
       }
+      this.showHint();
     } else {
       this.drag = { kind: 'draw', start: point };
     }
@@ -661,9 +719,11 @@ export class EditorView {
     } else if (drag.kind === 'crop') {
       this.cropDraft = clampRect(resizeRect(drag.from, drag.handle, point, 8 * this.unit()), this.image);
     } else if (drag.kind === 'move') {
-      moveMark(drag.mark, point.x - drag.last.x, point.y - drag.last.y);
-      drag.last = point;
-      drag.moved = true;
+      const dx = point.x - drag.last.x, dy = point.y - drag.last.y;
+      if (Math.round(dx) || Math.round(dy)) drag.moved = true;
+      const delta = moveSelection(this.selection, this.view(), dx, dy);
+      drag.last.x += delta.x;
+      drag.last.y += delta.y;
     } else {
       const shape = this.shape(drag.start, point);
       if (shape.type === 'crop') this.cropDraft = shape;
@@ -678,10 +738,15 @@ export class EditorView {
     this.drag = null;
     if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
     if (drag.kind === 'move' || drag.kind === 'resize') {
-      if (drag.moved) roundMark(drag.mark);
+      if (drag.kind === 'resize' && drag.moved) roundMark(drag.mark);
       if (drag.gesture.end()) {
         this.changed();
-        if (drag.mark.type === 'pixelate' && pixelationArea(drag.mark) !== drag.from) this.noteBurnedArea(drag.from);
+        if (drag.burned) this.status.setText(this.t.burnedAreaStays);
+      } else if (drag.kind === 'move' && !drag.moved && this.selection.length > 1) {
+        // A click picks one member. A drag on that same member moves the whole selection.
+        this.selection = [drag.mark];
+        this.showHint();
+        this.render();
       }
       return;
     }
@@ -717,36 +782,48 @@ export class EditorView {
     }
     this.draft = null;
     this.cropDraft = null;
-    this.selected = null;
+    this.selection = [];
+    this.showHint();
     this.render();
   };
 
-  // The topmost styled mark under the pointer gets the menu, with any tool but Crop.
+  // Right-clicking a member keeps the selection intact.
   private onContextMenu = (event: MouseEvent): void => {
     if (!this.state || this.drag || this.tool === 'crop') return;
-    const crop = cropOf(this.state, this.image);
-    const hit = hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), this.point(event), this.unit());
-    if (!isStyledMark(hit)) return;
+    const hit = this.hit(this.point(event));
+    if (!hit) return;
     event.preventDefault();
-    this.selected = hit;
+    this.settle();
+    if (!this.selection.includes(hit)) this.selection = [hit];
     this.stage.focus();
+    this.showHint();
     this.render();
-    this.markMenu(hit).showAtMouseEvent(event);
+    this.selectionMenu().showAtMouseEvent(event);
   };
 
-  private openMarkMenuAtMark(mark: StyledMark): void {
+  private openSelectionMenuAt(mark: Item): void {
     const rect = this.canvas.getBoundingClientRect();
     const view = this.view();
     const bounds = markBounds(mark, this.unit());
     const anchor = { x: bounds.x + bounds.w / 2, y: bounds.y + (mark.type === 'highlight' ? 0 : bounds.h / 2) };
     const x = rect.left + (anchor.x - view.x) * (rect.width / view.w);
     const y = rect.top + (anchor.y - view.y) * (rect.height / view.h);
-    this.markMenu(mark).showAtPosition({ x, y }, this.canvas.ownerDocument);
+    this.selectionMenu().showAtPosition({ x, y }, this.canvas.ownerDocument);
   }
 
-  private markMenu(mark: StyledMark): Menu {
+  private selectionMenu(): Menu {
     const { t } = this;
     const menu = new Menu();
+    if (isStyledMark(this.single)) {
+      this.addMarkStyle(menu, this.single);
+      menu.addSeparator();
+    }
+    menu.addItem((item) => item.setTitle(t.duplicateMarks).setIcon('copy-plus').onClick(() => this.duplicateSelected()));
+    menu.addItem((item) => item.setTitle(t.deleteMark).setIcon('trash-2').setWarning(true).onClick(() => this.deleteSelected()));
+    return menu;
+  }
+
+  private addMarkStyle(menu: Menu, mark: StyledMark): void {
     if (mark.type === 'redact') {
       this.addRedactionColours(menu, mark.fill, (fill) => this.restyle([mark], { fill }, (a, b) => a.fill === b.fill));
     } else if (mark.type === 'step') {
@@ -765,12 +842,6 @@ export class EditorView {
         () => this.restyle(lines, lineStyleOf(mark), sameLineStyle),
         () => this.setDefaultLineStyle(mark.type, lineStyleOf(mark)));
     }
-    menu.addSeparator();
-    menu.addItem((item) => item.setTitle(t.deleteMark).setIcon('trash-2').setWarning(true).onClick(() => {
-      this.selected = mark;
-      this.deleteSelected();
-    }));
-    return menu;
   }
 
   private addStyleActions(menu: Menu, tool: Exclude<StyleTool, 'redact'>, allMatch: boolean, defaultMatches: boolean,
@@ -924,7 +995,7 @@ export class EditorView {
       const handle = handleAt(rectHandles(cropOf(this.state, this.image)), point, reach);
       hover = handle ? handleCursors[handle] : null;
     } else {
-      const handle = this.selected ? handleAt(markHandles(this.selected), point, reach) : null;
+      const handle = this.single ? handleAt(markHandles(this.single), point, reach) : null;
       const grabs = this.tool === 'select' || this.tool === 'step';
       const hit = handle || !grabs ? null : this.hit(point);
       if (handle) hover = handleCursors[handle];
@@ -1252,8 +1323,8 @@ export class EditorView {
 
   private render(): void {
     if (!this.state) return;
-    const style = isStyledMark(this.selected) ? 'selection' : !this.selected && isStyleTool(this.tool) ? 'default' : null;
-    this.toolbar.context(style, !!this.selected, this.tool === 'crop', !!this.state.crop);
+    const style = isStyledMark(this.single) ? 'selection' : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
+    this.toolbar.context(style, this.selection.length > 0, this.tool === 'crop', !!this.state.crop);
     if (this.frame) return;
     const win = this.canvas.ownerDocument.defaultView ?? window;
     this.frame = win.requestAnimationFrame(() => {
@@ -1271,7 +1342,7 @@ export class EditorView {
     }
     const cropping = this.tool === 'crop';
     drawShot(this.ctx, this.image, this.state, this.host.style(), {
-      view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selected, firstStep: this.firstStep(),
+      view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selection, firstStep: this.firstStep(),
       textAreas: this.host.textAreas(),
     });
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
@@ -1338,7 +1409,10 @@ export class EditorView {
     event.preventDefault();
     if (this.toolbar.inPanel(event.target as Node)) this.toolbar.closePanel();
     else if (this.state && this.drag) this.onPointerCancel();
-    else if (this.state && this.tool !== 'select') this.setTool('select');
+    else if (this.selection.length > 1) {
+      this.selection = [];
+      this.setTool('select');
+    } else if (this.state && this.tool !== 'select') this.setTool('select');
     else this.close();
   }
 

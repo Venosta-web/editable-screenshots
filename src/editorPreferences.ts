@@ -1,6 +1,6 @@
 // Workspace choices stay in Obsidian's vault-specific local storage on this device (ADR 0026).
 // An editor tab can share them with the modal without sharing a Screenshot or its Undo history.
-import { shortcutId, tools, toolsWithShortcuts, type Tool, type ToolId, type ToolShortcuts } from './keys';
+import { duplicateCode, shortcutId, tools, toolsWithShortcuts, type Tool, type ToolId, type ToolShortcuts } from './keys';
 
 const storageKey = 'editable-screenshots-editor';
 const defaultPins: ToolId[] = ['select', 'step', 'arrow', 'highlight', 'redact', 'crop'];
@@ -57,10 +57,13 @@ export class EditorPreferences {
   get panelOpen(): boolean { return this.layout.panelOpen; }
   get labels(): boolean { return this.layout.labels; }
   get tools(): Tool[] { return toolsWithShortcuts(this.layout.shortcuts)!; }
+  get duplicateShortcut(): string | null {
+    return Object.values(this.layout.shortcuts).includes(duplicateCode) ? null : duplicateCode;
+  }
 
   setShortcut(id: ToolId, value: string): boolean {
     const tool = tools.find((candidate) => candidate.id === id);
-    if (!tool || id === 'select') return false;
+    if (!tool || id === 'select' || value === duplicateCode) return false;
     const shortcuts = { ...this.layout.shortcuts };
     if (value === shortcutId(tool)) delete shortcuts[id];
     else shortcuts[id] = value;
