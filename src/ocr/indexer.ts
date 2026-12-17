@@ -254,6 +254,11 @@ export class ImageTextIndexer {
     if (embeds !== before && this.host.indexing() && this.inScope(note)) this.schedule(note);
   }
 
+  /** A local edit just created its own Pending recognition. The metadata cache may still list the old links. */
+  copyEmbedded(note: string, copy: string): void {
+    if (this.host.indexing() && this.inScope(note)) this.schedule(note).add(copy);
+  }
+
   noteRenamed(oldPath: string, newPath: string): void {
     const known = this.knownEmbeds.get(oldPath);
     this.knownEmbeds.delete(oldPath);

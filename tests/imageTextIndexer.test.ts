@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveLocalEdit } from '../src/editScope';
 import { Embeds } from '../src/embeds';
 import { fingerprintOf } from '../src/fingerprint';
-import { recognitionVersion } from '../src/imageText';
+import { imageTextSections, recognitionVersion, withImageText } from '../src/imageText';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations, serializeAnnotations, type Rect } from '../src/marks';
 import { ImageTextIndexer, areasToRead } from '../src/ocr/indexer';
@@ -110,6 +111,37 @@ beforeEach(() => {
 });
 
 describe('Index embedded images', () => {
+  it('reads only the new copy when a local Redaction splits two embeds on one line', async () => {
+    const bytes = fakeImage('source').buffer;
+    const fingerprint = await fingerprintOf(bytes);
+    const resolve = (link: string) => link;
+    const before = withImageText('![[image.png|120]] ![[image.png|240]]\n', resolve, () => ({
+      fingerprint, languages: 'eng', areas: '', recognition: recognitionVersion, text: 'Saved text',
+    }));
+    const { indexer, store, notes, clock, contents, replaceScreenshot } = vaultWith(before);
+    try {
+      replaceScreenshot(bytes);
+      const embeds = new Embeds(notes, (path) => store.isScreenshot(path));
+      const { target } = embeds.atCursor(note, before, { line: 0, ch: 1 })!;
+      const shot = (await store.load(screenshot)).frames[0]!;
+      const state = emptyAnnotations();
+      state.marks.push({ type: 'redact', fill: '#000000', x: 2, y: 1, w: 12, h: 12 });
+      const edited = { frames: [{ shot, state }], interval: 1200 };
+      const copy = await saveLocalEdit(store, notes, screenshot, edited, target, 'occurrence');
+      const sections = () => imageTextSections(contents(), resolve);
+      expect(sections().get(copy)).toMatchObject({ pending: true, text: '' });
+      expect(sections().get(screenshot)?.text).toBe('Saved text');
+      indexer.copyEmbedded(note, copy);
+      clock.advance(3000);
+      await settled(indexer);
+      expect(sections().get(copy)?.text).toBe('Fresh text');
+      expect(sections().get(screenshot)?.text).toBe('Saved text');
+      expect(recognize).toHaveBeenCalledTimes(1);
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
   it('refreshes an older German section on request and records the languages in the new order', async () => {
     const fingerprint = await fingerprintOf(image);
     const { indexer, contents } = vaultWith(section(fingerprint, 2, 'eng+deu'), null, 'deu');

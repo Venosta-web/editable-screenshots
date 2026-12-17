@@ -43,7 +43,15 @@ If a record uses an unfamiliar format or mark, the editor asks you to update. Ed
 - put the cursor on an embedded image and run **Edit screenshot** from the command palette, or
 - turn on **Open editor after pasting an image** and paste a screenshot (for example after Win+Shift+S or Cmd+Shift+4).
 
-**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The editor marks the embed you opened. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed. Saving still updates every embed of the shared file.
+**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The editor marks the embed you opened. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed.
+
+When you edit an embed of a shared screenshot, **Save** offers the choices that give different results.
+
+- **This occurrence** creates an editable copy for just the embed you opened.
+- **This note** creates one editable copy for all embeds of this screenshot in the current note. Each keeps its display size.
+- **Everywhere** updates the shared file. This is also what happens when you edit the file directly from the file explorer.
+
+Copies live beside the shared file and have their own Originals, marks, Frames and Text recognition areas. **Redacting a copy leaves the shared screenshot and its Original unchanged.** Other embeds can still show the sensitive information.
 
 | Tool | Shortcut in the editor |
 | --- | --- |
@@ -78,6 +86,20 @@ Use **Redact** for a password, account name or other sensitive area. Drag a rect
 Redaction applies to the edited image or Frame. Check other copies, authored text, clipboard history, backups and earlier synced versions separately.
 
 PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
+
+## Replace a screenshot
+
+Open a saved still and choose **Replace screenshot** beside **Add Frame**. Pick a source for the new capture.
+
+- **From clipboard** uses the image you copied. Pasting directly into the editor still adds a Frame.
+- **From file…** opens the file chooser for a PNG, JPEG or WebP image.
+- **From vault…** searches other images by name or folder path. It reads the image as it appears in the note, including any visible marks and crop.
+
+The editor previews the capture in memory and leaves the source file untouched. Cancelling the picker or choosing an unreadable image keeps the current edit. The vault picker excludes the current screenshot and Originals. The file chooser also skips files whose contents match the current screenshot or its Original.
+
+The preview carries over the current marks, crop and Text recognition areas. If the dimensions change, their positions scale with the full image. Adjust them as needed. Check each transferred redaction and confirm the checkbox before saving, even if the image size stayed the same.
+
+**Undo** brings back the previous capture and your edits. **Discard changes** leaves the vault untouched. On **Save**, choose which embeds to update. **Everywhere** keeps the filename and format of the still. Local choices use an independent copy. If the screenshot, Original or editing records have changed since you opened the editor, reopen it to review the latest version before replacing it.
 
 ## Screenshot sequences
 

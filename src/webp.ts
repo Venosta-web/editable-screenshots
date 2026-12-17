@@ -171,10 +171,19 @@ export function isAnimatedWebp(bytes: Uint8Array): boolean {
   }
 }
 
+const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** A file picker filters names only. Check the actual format before reusing bytes in a saved image. */
+export function screenshotMime(bytes: Uint8Array): string | null {
+  if (pngSignature.every((value, index) => bytes[index] === value)) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (fourcc(bytes, 0) === 'RIFF' && fourcc(bytes, 8) === 'WEBP') return 'image/webp';
+  return null;
+}
+
 /** Whether a PNG image is an animated PNG (APNG): an acTL chunk before its image data. False for anything else. */
 export function isAnimatedPng(bytes: Uint8Array): boolean {
-  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (bytes.length < 8 || signature.some((value, index) => bytes[index] !== value)) return false;
+  if (pngSignature.some((value, index) => bytes[index] !== value)) return false;
   let at = 8;
   while (at + 8 <= bytes.length) {
     // PNG is big-endian, unlike WebP.

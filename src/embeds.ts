@@ -42,7 +42,7 @@ function targetOf(note: string, embeds: NoteEmbed[], selected?: NoteEmbed): Embe
 
 // Unique markup (including width and alt text) may move with the surrounding prose. For identical
 // repeats, require the same positions: an ordinal alone could silently select a different embed.
-function stillSelected({ selected, identical }: EmbedTarget, current: NoteEmbed[]): NoteEmbed | null {
+export function stillSelected({ selected, identical }: EmbedTarget, current: NoteEmbed[]): NoteEmbed | null {
   if (!selected) return null;
   const matches = current.filter((embed) => embed.original === selected.original);
   if (matches.length !== identical.length) return null;

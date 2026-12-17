@@ -57,7 +57,6 @@ export interface Shot {
   readonly stored: StoredFrame;
 }
 
-/** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
 /** A Screenshot ready for image text recognition; see `ScreenshotStore.screenshotToRead`. */
 export interface ScreenshotToRead {
   bytes: ArrayBuffer;
@@ -67,10 +66,28 @@ export interface ScreenshotToRead {
   textAreas: (Rect[] | null)[];
 }
 
+/** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
 export interface ScreenshotFrames<F = Shot> {
   frames: F[];
   /** How long each Frame shows, in milliseconds. */
   interval: number;
+}
+
+/** The still as opened, including edits that may not affect the visible image (e.g. Text areas). */
+export interface StillTarget {
+  path: string;
+  fingerprint: string;
+  original: string | null;
+  marks: string | null;
+}
+
+export interface LoadedScreenshot extends ScreenshotFrames {
+  still?: StillTarget;
+}
+
+export interface EditedScreenshot extends ScreenshotFrames<EditedFrame> {
+  /** Present only while a Replacement is part of the edit, including after Redo. */
+  replacement?: StillTarget;
 }
 
 /** A Frame as the editor leaves it: the Shot it was loaded as, with its crop, marks and Text areas now. */
@@ -113,7 +130,7 @@ type ClearOriginal = { marks: string } | { record: string; frameId: string };
 const clearOriginals = (entries: ClearOriginal[], skipped: number) => ({ count: entries.length, entries, skipped }) as unknown as ClearOriginals;
 const entriesOf = (clear: ClearOriginals) => (clear as unknown as { entries: ClearOriginal[] }).entries;
 
-export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported';
+export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported' | 'changed' | 'marks-conflict';
 
 export class StoreError extends Error {
   override name = 'StoreError';
@@ -216,24 +233,41 @@ export class ScreenshotStore {
   }
 
   /** A Screenshot's Frames, from its Originals when it has them. The caller closes their images. */
-  async load(path: string): Promise<ScreenshotFrames> {
+  async load(path: string): Promise<LoadedScreenshot> {
     await this.requireEditable(path);
     const sequence = await this.loadSequence(path);
     if (sequence) return sequence;
     const paths = this.originalPaths(path);
     const written = await this.storage.exists(paths.image);
     const bytes = written ? await this.storage.readBinary(paths.image) : await this.storage.readScreenshot(path);
+    const marks = await this.storage.exists(paths.marks) ? await this.storage.read(paths.marks) : null;
+    const record = written && marks ? readRecord(marks) : null;
+    // open() has already matched a saved Fingerprint. Use the actual bytes for a legacy or unmarked still.
+    const still: StillTarget = {
+      path, marks, original: written ? await fingerprintOf(bytes) : null,
+      fingerprint: record?.fingerprint || await fingerprintOf(written ? await this.storage.readScreenshot(path) : bytes),
+    };
     const type = imageType(path);
     const image = await this.renderer.decode(bytes, type);
     let state = emptyAnnotations();
     let burnedAreas: string | null = null;
-    if (written && await this.storage.exists(paths.marks)) {
-      const text = await this.storage.read(paths.marks);
-      state = this.readMarks(text, image);
-      if (readRecord(text).burned) burnedAreas = pixelationKey(state);
+    if (written && marks !== null) {
+      state = this.readMarks(marks, image);
+      if (record?.burned) burnedAreas = pixelationKey(state);
     }
     const stored = storedFrame({ id: null, written, bytes, type });
-    return { frames: [{ image, state, burnedAreas, source: null, stored }], interval: defaultInterval };
+    return { frames: [{ image, state, burnedAreas, source: null, stored }], interval: defaultInterval, still };
+  }
+
+  /** Check again after rendering, before the first write or redirecting a local embed. */
+  async checkReplacement(path: string, target: StillTarget): Promise<void> {
+    const paths = this.originalPaths(path);
+    const changed = new StoreError('changed', 'The Screenshot changed during replacement');
+    if (target.path !== path || !(await this.storage.exists(path)) || await this.isSequence(path)) throw changed;
+    const marks = await this.storage.exists(paths.marks) ? await this.storage.read(paths.marks) : null;
+    const original = await this.storage.exists(paths.image) ? await fingerprintOf(await this.storage.readBinary(paths.image)) : null;
+    if (marks !== target.marks || original !== target.original
+      || await fingerprintOf(await this.storage.readScreenshot(path)) !== target.fingerprint) throw changed;
   }
 
   // The Frames of a Screenshot sequence, or null when the Screenshot is not one. A Frame whose Original is missing is
@@ -288,7 +322,7 @@ export class ScreenshotStore {
    * Outside edit instead of marks that disagree with the image (ADR 0002). Saving the same Frames again after a failure
    * is safe.
    */
-  async save(path: string, edited: ScreenshotFrames<EditedFrame>): Promise<Saved> {
+  async save(path: string, edited: EditedScreenshot): Promise<Saved> {
     const [first] = edited.frames;
     if (!first) return { path, frames: [] };
     await this.requireEditable(path);
@@ -300,18 +334,25 @@ export class ScreenshotStore {
     const type = imageType(path);
     const bytes = data.type === type ? data.bytes : await this.renderer.reencode(shot.image, type);
     const source = data.id === null && data.type === type ? data : { id: null, written: false, bytes, type };
-    const saved = await this.savePlain(path, shot, source, state);
+    const saved = await this.savePlain(path, shot, source, state, edited.replacement);
     const frames = framesPaths(this.originalPaths(path));
     if (frames && await this.storage.exists(frames.record)) await this.storage.trash(frames.folder);
     return { path, frames: [saved] };
   }
 
-  private async savePlain(path: string, shot: Shot, data: Stored, state: Annotations): Promise<Shot> {
-    if (state.crop || state.marks.length || state.textAreas.length) return this.writeScreenshot(path, shot, data, state);
+  private async savePlain(path: string, shot: Shot, data: Stored, state: Annotations, replacement?: StillTarget): Promise<Shot> {
+    if (state.crop || state.marks.length || state.textAreas.length) {
+      // Panel.jpg and Panel.webp share Panel.json. A still with no Original does not own that record.
+      if (replacement?.original === null && replacement.marks !== null) {
+        throw new StoreError('marks-conflict', 'Another Original may own this marks file');
+      }
+      return this.writeScreenshot(path, shot, data, state, replacement);
+    }
     // Nothing left to keep apart: the Original becomes the embedded image again.
     await this.requireEditable(path);
+    if (replacement) await this.checkReplacement(path, replacement);
     await this.storage.modifyScreenshot(path, data.bytes);
-    await this.removeOriginal(path);
+    if (!replacement || replacement.original !== null) await this.removeOriginal(path);
     return { ...shot, state, burnedAreas: null, stored: storedFrame({ ...data, id: null, written: false }) };
   }
 
@@ -327,11 +368,12 @@ export class ScreenshotStore {
     return { rendered, original, burned };
   }
 
-  private async writeScreenshot(path: string, shot: Shot, data: Stored, state: Annotations): Promise<Shot> {
+  private async writeScreenshot(path: string, shot: Shot, data: Stored, state: Annotations, replacement?: StillTarget): Promise<Shot> {
     const paths = this.originalPaths(path);
     const { rendered, original, burned } = await this.renderStill(shot, data, state);
     // A newer edit may have arrived through sync while the editor was open or while rendering.
     await this.requireEditable(path);
+    if (replacement) await this.checkReplacement(path, replacement);
     await this.ensureFolder(paths.folder);
     if (original) await this.storage.writeBinary(paths.image, original);
     await this.storage.modifyScreenshot(path, rendered);
@@ -375,9 +417,10 @@ export class ScreenshotStore {
   }
 
   // A sequence is rendered in full before any rename or write. The record goes last (ADR 0002, 0014).
-  private async saveSequence(path: string, edited: ScreenshotFrames<EditedFrame>): Promise<Saved> {
+  private async saveSequence(path: string, edited: EditedScreenshot): Promise<Saved> {
     const { rendered, records, originals } = await this.renderSequence(edited);
     await this.requireEditable(path);
+    if (edited.replacement) await this.checkReplacement(path, edited.replacement);
     let target = path;
     if (!/\.webp$/i.test(path)) {
       target = await sequencePathFor(parentPath(path), baseName(path).replace(/\.[^.]+$/, ''), (taken) => this.storage.exists(taken));
@@ -406,8 +449,8 @@ export class ScreenshotStore {
     // Frames removed in the editor, and the Screenshot's own Original now that it is a Frame. An Original a plugin
     // version without Screenshot sequences wrote beside a restored one goes too.
     await this.trashUnusedFrames(frames.folder, new Set(records.map((record) => record.original)));
-    await this.removeOriginal(path);
-    if (target !== path) await this.removeOriginal(target);
+    if (!edited.replacement || edited.replacement.original !== null) await this.removeOriginal(path);
+    if (target !== path && !edited.replacement) await this.removeOriginal(target);
     return { path: target, frames: saved };
   }
 
@@ -419,8 +462,8 @@ export class ScreenshotStore {
       && !(await this.storage.exists(paths.marks)) && (!frames || !(await this.storage.exists(frames.folder)));
   }
 
-  /** A paste is new. Render before writing, create the finished attachment last, then insert its embed (ADR 0020). */
-  async saveDraft(path: string, edited: ScreenshotFrames<EditedFrame>, insert: () => void): Promise<void> {
+  /** Render a paste or local copy before writing, create the attachment last, then update the note (ADRs 0020, 0023). */
+  async saveDraft(path: string, edited: ScreenshotFrames<EditedFrame>, insert: () => void | Promise<void>): Promise<void> {
     const first = edited.frames[0];
     if (!first) throw new Error('Empty screenshot draft');
     await this.redactOriginals(edited);
@@ -478,7 +521,7 @@ export class ScreenshotStore {
       for (const folder of created.reverse()) await this.pruneFolder(folder);
       throw error;
     }
-    // A copy pasted outside Obsidian may now match this new Screenshot.
+    // A copy outside Obsidian may now match this new Screenshot.
     if (files.size) this.index = null;
   }
 

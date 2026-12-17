@@ -166,13 +166,13 @@ export class MemoryStorage implements Storage {
     return this.readBinary(path);
   }
 
-  async createScreenshot(path: string, bytes: ArrayBuffer, insert: () => void): Promise<void> {
+  async createScreenshot(path: string, bytes: ArrayBuffer, insert: () => void | Promise<void>): Promise<void> {
     this.check('createScreenshot', path);
     this.needFolder(path);
     if (await this.exists(path)) throw new Error(`EEXIST ${path}`);
     this.put(path, new Uint8Array(bytes));
     try {
-      insert();
+      await insert();
     } catch (error) {
       this.files.delete(path);
       throw error;

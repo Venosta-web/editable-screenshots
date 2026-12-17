@@ -2,8 +2,9 @@
 // the interval and which Frame is shown, and every Shot it was given, so Undo can bring back a deleted Frame.
 // Nothing here touches Obsidian or the DOM: the editor draws, the session remembers.
 import type { Annotations } from './marks';
+import { ReplacementReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
-import type { EditedFrame, ScreenshotFrames, Shot } from './store/store';
+import type { EditedFrame, EditedScreenshot, LoadedScreenshot, Shot, StillTarget } from './store/store';
 
 /** A change made a little at a time, such as a drag or a run of arrow keys: undone in one step. */
 export interface Gesture {
@@ -31,6 +32,8 @@ export class EditSession {
   // Redacting on Save can replace a bitmap still shared by a duplicate or held for Undo.
   private readonly images = new Set<ImageBitmap>();
   private readonly keys = new WeakMap<Shot, number>();
+  readonly still?: StillTarget;
+  private readonly replacements = new WeakMap<Shot, ReplacementReview>();
   private readonly initial: string;
   private disposed = false;
 
@@ -38,7 +41,8 @@ export class EditSession {
    * Takes over the loaded Frames: their images are the session's to close. `copyFrame` makes the copy Duplicate adds:
    * the store's, so saving gives it an Original of its own.
    */
-  constructor(loaded: ScreenshotFrames, private readonly copyFrame: (shot: Shot) => Shot) {
+  constructor(loaded: LoadedScreenshot, private readonly copyFrame: (shot: Shot) => Shot) {
+    this.still = loaded.still;
     this.list = loaded.frames.map((shot) => ({ shot: this.hold(shot), state: shot.state }));
     this.wait = loaded.interval;
     this.initial = this.contentKey();
@@ -74,6 +78,28 @@ export class EditSession {
 
   get canRedo(): boolean {
     return this.future.length > 0;
+  }
+
+  /** Only a saved still has a target to replace. Drafts and sequences keep their usual paste behaviour. */
+  get canReplace(): boolean {
+    return !this.disposed && !!this.still && this.list.length === 1;
+  }
+
+  /** Takes ownership only on success. Undo restores the previous capture and all its unsaved edits. */
+  replace(shot: Shot): boolean {
+    if (!this.canReplace) return false;
+    const state = transferAnnotations(this.frame.state, this.frame.shot.image, shot.image);
+    this.replacements.set(shot, new ReplacementReview(state));
+    this.change(() => { this.list[0] = { shot: this.hold(shot), state }; });
+    return true;
+  }
+
+  get preview(): ReplacementReview | undefined {
+    return this.replacements.get(this.frame.shot);
+  }
+
+  get uncheckedFrame(): number {
+    return this.list.findIndex(({ shot, state }) => this.replacements.get(shot)?.confirmed(state) === false);
   }
 
   /** Makes a Frame the one being edited. Not a change: Undo history and unsaved changes span every Frame. */
@@ -144,6 +170,7 @@ export class EditSession {
     if (!frame) return;
     const shot = this.hold(this.copyFrame(frame.shot));
     const state = structuredClone(frame.state);
+    if (this.replacements.has(frame.shot)) this.replacements.set(shot, new ReplacementReview(state));
     this.change(() => this.list.splice(index + 1, 0, { shot, state }));
     this.show(index + 1);
   }
@@ -182,9 +209,13 @@ export class EditSession {
   }
 
   /** What saving writes: the Frames in order and the interval. */
-  edited(): ScreenshotFrames<EditedFrame> {
+  edited(): EditedScreenshot {
+    if (this.uncheckedFrame !== -1) throw new Error('Review transferred Redactions before saving');
     for (const { shot } of this.list) this.images.add(shot.image);
-    return { frames: this.list.map(({ shot, state }) => ({ shot, state: structuredClone(state) })), interval: this.wait };
+    const frames = this.list.map(({ shot, state }) => ({ shot, state: structuredClone(state) }));
+    const edited: EditedScreenshot = { frames, interval: this.wait };
+    if (this.list.some(({ shot }) => this.replacements.has(shot))) edited.replacement = this.still;
+    return edited;
   }
 
   /** Closes every image the session held, once each: a duplicate shares its image. */

@@ -5,6 +5,7 @@ import {
 import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { draftScreenshot, takePastedImage } from './draft';
 import { ScreenshotEditor, type EditorHost, type NoteImage, type NoteImageGroup } from './editor';
+import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
 import { ObsidianNotes } from './obsidianNotes';
@@ -20,7 +21,7 @@ import { CanvasRenderer } from './store/canvas';
 import { isSequenceRecord, originalForMarks, screenshotForFrames, screenshotForOriginal } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { OriginalPairing, type Clock } from './store/pairing';
-import { ScreenshotStore, StoreError, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
+import { ScreenshotStore, StoreError, type EditedScreenshot, type RestoreSource } from './store/store';
 import { isAnimatedImage } from './webp';
 import {
   SettingsTab, defaultLineStyleOf, defaultStepStyleOf, readSettings, storedPixelation,
@@ -298,8 +299,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           name: file.name,
           draft: false,
           load: () => this.store.load(file.path),
-          save: (edited, unchanged) => this.saveScreenshot(file, edited, unchanged, target),
+          save: (edited, unchanged, scope) => this.saveScreenshot(file, edited, unchanged, scope, target),
           noteImages: () => this.noteFrameImages(file, target?.note),
+          replacementImages: () => this.app.vault.getFiles().filter((candidate) => candidate !== file && this.isScreenshot(candidate)),
           usage: () => this.usageFor(file, target),
         });
       })
@@ -338,7 +340,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return new Promise((resolve) => new OutsideEditModal(this.app, strings(), file.name, restoreFrom, resolve).open());
   }
 
-  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage'>): void {
+  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),
@@ -457,12 +459,20 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return this.embeds.usage(file.path, target, target && this.notes.liveText(target.note));
   }
 
-  private async saveScreenshot(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, target?: EmbedTarget): Promise<void> {
+  private async saveScreenshot(
+    file: TFile, edited: EditedScreenshot, unchanged: boolean, scope: EditScope, target?: EmbedTarget,
+  ): Promise<void> {
     if (unchanged) return;
+    if (scope !== 'everywhere') {
+      if (!target) throw new EmbedChanged();
+      const copy = await saveLocalEdit(this.store, this.notes, file.path, edited, target, scope);
+      this.imageText.copyEmbedded(target.note, copy);
+      return;
+    }
     const { path } = await this.store.save(file.path, edited);
     // The modify event can arrive before the marks record, particularly on an area-only edit.
     await this.imageText.screenshotChanged(path);
-    await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, target);
+    if (!edited.replacement) await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, target);
   }
 
   // An image Obsidian pasted as `Pasted image …` gets its note and heading name when it is first saved.

@@ -9,19 +9,21 @@ import {
 } from './keys';
 import {
   clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible, moveMark,
-  pixelationArea,
+  pixelationArea, redactions,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
-import { pastedExtensions } from './files';
+import { clipboardImage, CurrentScreenshot, readReplacementFile, type ReplacementFile } from './replacement';
+import { ReplacementPicker } from './replacementPicker';
 import { PasteDestinationChanged, takePastedImage } from './draft';
 import type { ScreenshotUsage } from './embeds';
-import { Usage } from './usage';
+import { editScopes, EmbedChanged, type EditScope } from './editScope';
+import { ScopeModal, Usage } from './usage';
 import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
 import { EditSession, type Gesture } from './editSession';
 import { clampInterval, defaultInterval, maxInterval, minInterval } from './sequence';
-import { StoreError, type EditedFrame, type ScreenshotFrames, type Shot } from './store/store';
+import { StoreError, type EditedFrame, type EditedScreenshot, type LoadedScreenshot, type Shot } from './store/store';
 import type { Pixelation } from './settings';
 import {
   paletteEntry, sameStepStyle, stepPalette, stepRadii, stepSizes, stepStyleOf, type PaletteId, type StepColours, type StepSize,
@@ -46,10 +48,12 @@ const thumbnailSize = 96;
 export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
-  load(): Promise<ScreenshotFrames>;
-  save(edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
+  load(): Promise<LoadedScreenshot>;
+  save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
   noteImages(): Promise<NoteImageGroup[]>;
+  /** Other Screenshot files in the vault, without their Originals or editing records. */
+  replacementImages?: () => TFile[];
   /** A pasted draft has no file or embeds yet. */
   usage?: () => ScreenshotUsage;
   /** A new Frame made from a Note image, with its marks still editable where its Original allows. */
@@ -151,8 +155,11 @@ export class ScreenshotEditor extends Modal {
   private opened = false;
   private closing = false;
   private saving = false;
+  private readingImage = false;
   private addingNoteFrames = false;
   private framePicker: FramePicker | null = null;
+  private replacementPicker?: ReplacementPicker;
+  private scopePrompt: ScopeModal | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
   private ctx: CanvasRenderingContext2D | null = null;
@@ -170,6 +177,10 @@ export class ScreenshotEditor extends Modal {
   private redoButton!: HTMLButtonElement;
   private saveButton!: HTMLButtonElement;
   private filmstrip!: HTMLDivElement;
+  private replaceButton!: HTMLButtonElement;
+  private preview!: HTMLDivElement;
+  private review!: HTMLLabelElement;
+  private reviewed!: HTMLInputElement;
   private intervalSetting!: HTMLLabelElement;
   private intervalInput!: HTMLInputElement;
   /** The Frame being dragged to a new place in the filmstrip. */
@@ -251,7 +262,7 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async start(): Promise<void> {
-    let shots: ScreenshotFrames;
+    let shots: LoadedScreenshot;
     try {
       shots = await this.host.load();
     } catch (error) {
@@ -378,7 +389,12 @@ export class ScreenshotEditor extends Modal {
     // A run of arrow keys becomes an Undo step when it ends, and ends what Redo could bring back.
     this.undoButton.disabled = !this.session?.canUndo && !this.nudging;
     this.redoButton.disabled = !this.session?.canRedo || Boolean(this.nudging);
-    this.saveButton.disabled = !this.state || this.saving || this.addingNoteFrames;
+    this.replaceButton.toggle(Boolean(this.session?.canReplace));
+    this.preview.toggle(Boolean(this.session?.preview));
+    const confirmed = this.session?.preview?.confirmed(this.session.frame.state);
+    this.review.toggle(confirmed != null);
+    this.reviewed.checked = confirmed === true;
+    this.saveButton.disabled = !this.state || this.saving || this.addingNoteFrames || this.readingImage;
     this.unsavedBadge.toggle(this.isDirty());
     this.showTextAreaWarning();
   }
@@ -914,6 +930,24 @@ export class ScreenshotEditor extends Modal {
     add.createSpan({ text: t.addFrame });
     setTooltip(add, t.addFrameTip, { placement: 'top' });
     add.addEventListener('click', () => this.chooseFrameSource());
+    this.replaceButton = row.createEl('button', { cls: 'editable-screenshots-button', attr: { type: 'button', 'aria-haspopup': 'menu' } });
+    this.replaceButton.createSpan({ text: t.replaceScreenshot });
+    setIcon(this.replaceButton.createSpan({ cls: 'editable-screenshots-icon', attr: { 'aria-hidden': 'true' } }), 'chevron-down');
+    this.replaceButton.addEventListener('click', () => {
+      if (!this.session?.canReplace || !this.host.replacementImages) return;
+      this.replacementPicker = new ReplacementPicker(this.app, t, this.host.replacementImages,
+        (source) => void this.readImage('replace', source));
+      this.replacementPicker.show(this.replaceButton);
+    });
+    this.preview = parent.createDiv({ cls: 'editable-screenshots-replacement' });
+    this.preview.createSpan({ text: t.replacementPreview, attr: { role: 'status' } });
+    this.review = this.preview.createEl('label');
+    this.reviewed = this.review.createEl('input', { attr: { type: 'checkbox' } });
+    this.review.createSpan({ text: t.reviewRedactions });
+    this.reviewed.addEventListener('change', () => {
+      this.session?.preview?.confirm(this.session.frame.state, this.reviewed.checked);
+      this.showHint();
+    });
     this.intervalSetting = row.createEl('label', { cls: 'editable-screenshots-interval' });
     this.intervalSetting.createSpan({ text: t.intervalLabel });
     this.intervalInput = this.intervalSetting.createEl('input', {
@@ -1057,7 +1091,7 @@ export class ScreenshotEditor extends Modal {
     const taken = this.session!.takenFingerprints();
     this.framePicker = new FramePicker(this.app, this.t, () => this.host.noteImages(), taken, (choice) => {
       this.framePicker = null;
-      if (choice === 'clipboard') void this.addFrameFromClipboard();
+      if (choice === 'clipboard') void this.readImage('frame', 'clipboard');
       else if (choice?.length) void this.addNoteFrames(choice);
     });
     this.framePicker.open();
@@ -1085,16 +1119,52 @@ export class ScreenshotEditor extends Modal {
     }
   }
 
-  private async addFrameFromClipboard(): Promise<void> {
+  private async readImage(action: 'frame' | 'replace', source: 'clipboard' | ReplacementFile): Promise<void> {
+    const session = this.session;
+    if (!this.opened || !session || this.saving || this.readingImage || this.drag || this.addingNoteFrames) return;
+    if (action === 'replace' && !session.canReplace) return;
+    this.settle();
+    this.readingImage = true;
+    this.contentEl.inert = true;
+    this.updateControls();
     try {
-      for (const item of await navigator.clipboard.read()) {
-        const type = item.types.find((candidate) => pastedExtensions.has(candidate));
-        if (type) return await this.addFrame(await item.getType(type));
+      let capture;
+      if (source === 'clipboard') {
+        const blob = await clipboardImage(navigator.clipboard);
+        if (!this.opened) return;
+        if (!blob) {
+          new Notice(this.t.noClipboardImage);
+          return;
+        }
+        if (action === 'frame') return await this.addFrame(blob);
+        capture = { bytes: await blob.arrayBuffer(), type: blob.type };
+      } else {
+        capture = await readReplacementFile(source, session.still!);
       }
+      if (!this.opened) return;
+      const shot = await this.decodeFrame(capture.bytes, capture.type);
+      if (!shot) return;
+      if (!this.opened || !session.replace(shot)) {
+        shot.image.close();
+        return;
+      }
+      this.showFrame(0);
+      this.setTool('select');
     } catch (error) {
-      console.warn('Editable Screenshots: the clipboard could not be read', error);
+      if (!this.opened) return;
+      if (error instanceof CurrentScreenshot) new Notice(this.t.currentScreenshot);
+      else {
+        console.warn('Editable Screenshots: the image could not be read', error);
+        new Notice(source === 'clipboard' ? this.t.noClipboardImage : this.t.replacementFailed);
+      }
+    } finally {
+      this.readingImage = false;
+      if (this.opened) {
+        this.contentEl.inert = false;
+        this.updateControls();
+        this.stage.focus();
+      }
     }
-    new Notice(this.t.noClipboardImage);
   }
 
   private async addFrame(blob: Blob): Promise<void> {
@@ -1152,18 +1222,45 @@ export class ScreenshotEditor extends Modal {
 
   private async save(): Promise<void> {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
-    if (!this.session || this.drag || this.saving || this.addingNoteFrames) return;
+    if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return;
     this.settle();
+    const unchecked = this.session.uncheckedFrame;
+    if (unchecked !== -1) {
+      this.showFrame(unchecked);
+      this.status.setText(this.t.reviewRequired);
+      this.reviewed.focus();
+      return;
+    }
     this.saving = true;
     this.contentEl.inert = true;
     this.updateControls();
-    this.status.setText(this.t.saving);
     try {
-      await this.host.save(this.session.edited(), !this.isDirty());
+      const unchanged = !this.isDirty();
+      const usage = !unchanged && this.host.usage?.();
+      let scope: EditScope = 'everywhere';
+      if (usage && (usage.ambiguous || editScopes(usage).length > 1)) {
+        const redacting = this.session.frames.some(({ state }) => redactions(state).length > 0);
+        const choice = await new Promise<EditScope | null>((resolve) => {
+          this.scopePrompt = new ScopeModal(this.app, this.t, usage, redacting, resolve);
+          this.scopePrompt.open();
+        });
+        this.scopePrompt = null;
+        if (!this.opened) return;
+        if (!choice) {
+          this.showHint();
+          return;
+        }
+        scope = choice;
+      }
+      this.status.setText(this.t.saving);
+      await this.host.save(this.session.edited(), unchanged, scope);
       this.dismiss();
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
-      const reason = error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
+      const reason = error instanceof EmbedChanged ? this.t.usageAmbiguous
+        : error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
+        : error instanceof StoreError && error.kind === 'changed' ? this.t.replacementChanged
+        : error instanceof StoreError && error.kind === 'marks-conflict' ? this.t.replacementMarksConflict
         : error instanceof StoreError && error.kind === 'unsupported' ? this.t.unsupportedFormat : null;
       this.status.setText(reason ?? this.t.saveFailedStatus);
       new Notice(reason ?? this.t.saveFailed);
@@ -1193,7 +1290,7 @@ export class ScreenshotEditor extends Modal {
       super.close();
       return;
     }
-    if (this.saving || this.unsavedPrompt) return;
+    if (this.saving || this.readingImage || this.unsavedPrompt) return;
     if (this.drag) this.onPointerCancel();
     if (!this.isDirty()) {
       super.close();
@@ -1217,7 +1314,9 @@ export class ScreenshotEditor extends Modal {
   override onClose(): void {
     this.opened = false;
     this.framePicker?.close();
+    this.replacementPicker?.close();
     this.unsavedPrompt?.close();
+    this.scopePrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
     this.session?.dispose();
     this.contentEl.empty();

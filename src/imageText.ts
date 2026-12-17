@@ -69,24 +69,45 @@ export function embedLinks(line: string): string[] {
   return embedLinksAt(line).map(({ link }) => link);
 }
 
-/** The image embeds on one line, in order, each with where it starts and ends: `at` is its `!`, `end` past it. */
-export function embedLinksAt(line: string): { at: number; end: number; link: string }[] {
+interface EmbedLink {
+  at: number;
+  end: number;
+  link: string;
+  /** Only the destination is replaced by a local edit. Keep the original encoding and position. */
+  destination: string;
+  start: number;
+  wiki: boolean;
+}
+
+function escaped(text: string, at: number): boolean {
+  let start = at;
+  while (text[start - 1] === '\\') start--;
+  return (at - start) % 2 !== 0;
+}
+
+/** The image embeds on one line in order, from the exclamation mark to the end of the embed. */
+export function embedLinksAt(line: string): EmbedLink[] {
   const text = line.replace(/(`+)[^`]*?\1/g, (code) => ' '.repeat(code.length));
-  const links: { at: number; end: number; link: string }[] = [];
+  const links: EmbedLink[] = [];
   for (const match of text.matchAll(/!\[\[([^\]\n]+?)\]\]/g)) {
-    const link = match[1]?.split('|')[0]?.split('#')[0]?.trim();
-    if (link) links.push({ at: match.index, end: match.index + match[0].length, link });
+    // Inside a table the pipe before a wiki embed's display size is escaped.
+    const link = match[1]?.split('|')[0]?.split('#')[0]?.replace(/\\$/, '').trim();
+    if (!link || escaped(line, match.index)) continue;
+    const start = match.index + match[0].indexOf(link, 3);
+    links.push({ at: match.index, end: match.index + match[0].length, link, destination: link, start, wiki: true });
   }
   for (const match of text.matchAll(/!\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)[^)\n]*\)/g)) {
     const raw = match[1]?.replace(/^<|>$/g, '') ?? '';
-    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
+    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw) || escaped(line, match.index)) continue;
     let link = raw;
     try {
       link = decodeURIComponent(raw);
     } catch {
       // Not percent-encoded after all: use it as written.
     }
-    links.push({ at: match.index, end: match.index + match[0].length, link: link.split('#')[0] ?? link });
+    const start = match.index + match[0].indexOf(raw, match[0].indexOf('](') + 2);
+    links.push({ at: match.index, end: match.index + match[0].length, link: link.split('#')[0]!,
+      destination: raw.split('#')[0]!, start, wiki: false });
   }
   return links.sort((a, b) => a.at - b.at);
 }
@@ -203,9 +224,12 @@ interface Embed {
 /** Source positions for live editor text, before Obsidian updates its metadata. */
 export function noteEmbeds(lines: readonly string[]): NoteEmbed[] {
   const found: NoteEmbed[] = [];
+  const frontmatterEnd = lines[0]?.trim() === '---' ? lines.findIndex((line, i) => i > 0 && line.trim() === '---') : -1;
   let fenced: string | null = null;
+  let commentEnd: string | null = null;
   lines.forEach((text, line) => {
-    const marker = fence.exec(text)?.[1];
+    if (line <= frontmatterEnd) return;
+    const marker = !commentEnd && fence.exec(text)?.[1];
     if (fenced) {
       if (marker && marker[0] === fenced[0] && marker.length >= fenced.length) fenced = null;
       return;
@@ -214,7 +238,24 @@ export function noteEmbeds(lines: readonly string[]): NoteEmbed[] {
       fenced = marker;
       return;
     }
-    for (const { link, at, end } of embedLinksAt(text)) {
+    // Commented-out examples are prose. Keep source columns intact for an edit on the same line.
+    let visible = text;
+    if (commentEnd || text.includes('%%') || text.includes('<!--')) {
+      let start = 0;
+      for (const token of text.matchAll(/(`+)[^`]*?\1|<!--|-->|%%/g)) {
+        if (commentEnd) {
+          if (token[0] !== commentEnd) continue;
+          const end = token.index + token[0].length;
+          visible = visible.slice(0, start) + ' '.repeat(end - start) + text.slice(end);
+          commentEnd = null;
+        } else if ((token[0] === '<!--' || token[0] === '%%') && !escaped(text, token.index)) {
+          start = token.index;
+          commentEnd = token[0] === '%%' ? '%%' : '-->';
+        }
+      }
+      if (commentEnd) visible = visible.slice(0, start);
+    }
+    for (const { link, at, end } of embedLinksAt(visible)) {
       found.push({ line, ch: at, original: text.slice(at, end), link });
     }
   });
@@ -268,6 +309,42 @@ function sectionsByScreenshot(sections: ParsedSection[], screenshots: Embed[], m
 }
 
 /**
+ * A local edit has changed only link destinations, without adding or removing lines. Match the old
+ * sections BEFORE changing links, or the copy could inherit searchable text the author just redacted.
+ * Move only the shared section and leave unrelated blocks (including unknown metadata) verbatim.
+ */
+export function splitImageText(before: string, after: string, resolve: Resolve, shared: string, copy: string): string {
+  const newline = before.includes('\r\n') ? '\r\n' : '\n';
+  const original = parse(before.replaceAll('\r\n', '\n'));
+  if (!original.sections.length) return after;
+  const sections = sectionsByScreenshot(original.sections, embeds(original.lines, resolve));
+  const prior = sections.get(shared);
+  if (!prior || (!prior.section.content.fingerprint && !prior.section.content.pending)) return after;
+
+  const { lines } = parse(after.replaceAll('\r\n', '\n'));
+  const blocks = new Map<number, string[][]>();
+  const append = (line: number, block: string[]) => blocks.set(line, [...(blocks.get(line) ?? []), block]);
+  // Saved sections without a path are paired in embed order, even when several share this line.
+  for (const { line, path } of embeds(lines, resolve)) {
+    const entry = sections.get(path);
+    if (path === copy) {
+      // Pending sections identify their image by path. Retain the minimum recognition version (ADR 0021).
+      const prefix = containerPrefix(lines[line]!)!;
+      append(line, sectionLines(prefix, { ...prior.section.content, pending: true }, copy));
+    } else if (path === shared) {
+      const prefix = containerPrefix(lines[line]!)!;
+      append(line, prefix === prior.section.prefix ? prior.raw : sectionLines(prefix, prior.section.content, shared));
+    } else if (entry) {
+      append(line, entry.raw);
+    }
+  }
+  // Preserve even unpaired sections in archived or partially indexed notes.
+  const paired = new Set(sections.values());
+  for (const entry of original.sections) if (!paired.has(entry)) append(entry.after, entry.raw);
+  return joinSections(lines, blocks, newline);
+}
+
+/**
  * Replace only the generated section of this Screenshot, in place. Cleanup also applies to archived notes
  * where rebuilding every section or normalizing the author's surrounding Markdown would be inappropriate.
  */
@@ -306,12 +383,16 @@ export function withImageText(
       : sectionLines(prefix, content, path);
     byLine.set(line, [...(byLine.get(line) ?? []), block]);
   }
-  const out: string[] = [];
+  return joinSections(lines, byLine, '\n');
+}
+
+function joinSections(lines: string[], byLine: Map<number, string[][]>, newline: string): string {
+  const out = (byLine.get(-1) ?? []).flat();
   lines.forEach((line, index) => {
     out.push(line);
     for (const block of byLine.get(index) ?? []) out.push(...block);
   });
-  return out.join('\n');
+  return out.join(newline);
 }
 
 function preservesNewerSection(prior: Section, prefix: string, content: ImageText): boolean {
