@@ -14,7 +14,7 @@ export interface DrawOptions {
   view: Rect;
   showHidden?: boolean;
   draft?: Item | null;
-  selected?: Item | null;
+  selected?: readonly Item[];
   /** The number of the first Step marker: in a Screenshot sequence, numbering continues across Frames. */
   firstStep?: number;
   /** Outline the Text areas, which only the editor shows (ADR 0012). */
@@ -145,7 +145,7 @@ function drawTextArea(ctx: Canvas2D, area: Rect, unit: number): void {
 }
 
 export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, style: MarkStyle, options: DrawOptions): void {
-  const { view, showHidden = false, draft = null, selected = null, firstStep = 1, textAreas = false } = options;
+  const { view, showHidden = false, draft = null, selected = [], firstStep = 1, textAreas = false } = options;
   const crop = cropOf(state, image);
   const unit = shotUnit(crop.w);
   const numbers = stepNumbers(state.marks, firstStep);
@@ -169,8 +169,10 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
   }
   // Above every mark: a Text area may cover marks, and must stay visible over pixelation.
   for (const area of areas) drawTextArea(ctx, area, unit);
-  if (selected && (selected.type === 'text' ? areas.includes(selected) : marks.includes(selected))) {
-    const bounds = markBounds(selected, unit);
+  const visible = selected.length ? new Set<Item>([...marks, ...areas]) : null;
+  for (const item of selected) {
+    if (!visible?.has(item)) continue;
+    const bounds = markBounds(item, unit);
     const pad = 4 * unit;
     ctx.lineWidth = 1.5 * unit;
     ctx.setLineDash([5 * unit, 4 * unit]);
@@ -180,7 +182,7 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
       ctx.lineDashOffset = offset;
       ctx.strokeRect(bounds.x - pad, bounds.y - pad, bounds.w + pad * 2, bounds.h + pad * 2);
     }
-    drawHandles(ctx, markHandles(selected), unit);
+    if (selected.length === 1) drawHandles(ctx, markHandles(item), unit);
   }
   ctx.restore();
 }

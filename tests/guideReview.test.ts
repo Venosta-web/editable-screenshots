@@ -1,0 +1,623 @@
+import type { App, Modal, TFile } from 'obsidian';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ScreenshotEditor, type EditorHost } from '../src/editor';
+import { EditorPreferences } from '../src/editorPreferences';
+import { Embeds } from '../src/embeds';
+import { guideItems, type GuideEdit } from '../src/guide';
+import { GuideReview } from '../src/guideReview';
+import { stringsFor } from '../src/i18n';
+import { tools } from '../src/keys';
+import { defaultLineStyle } from '../src/lineStyle';
+import { MarkClipboard } from '../src/markClipboard';
+import { emptyAnnotations, type Annotations, type Mark } from '../src/marks';
+import { defaultStepStyle } from '../src/stepStyle';
+import type { Shot } from '../src/store/store';
+import { MemoryNotes } from './support/memoryNotes';
+
+// Exercise the real preview, editor, keyboard handlers and prompt callbacks with a small Obsidian stand-in.
+const choices = new Map<string, () => void>();
+const buttons = new Map<string, Control>();
+let language = 'en';
+let stage: Control;
+let canvas: Control;
+let reviewed: Control;
+const images: Control[] = [];
+const pickReplacement = vi.fn();
+vi.mock('../src/replacementPicker', () => ({
+  ReplacementPicker: class {
+    show = pickReplacement;
+    close() {}
+  },
+}));
+class Control extends EventTarget {
+  ownerDocument = { defaultView: { requestAnimationFrame: () => 1, cancelAnimationFrame() {} } };
+  dataset = {};
+  src?: string;
+  inert = false;
+  disabled = false;
+  checked = false;
+  tagName = '';
+  isContentEditable = false;
+  createEl(tag: string, options?: { text?: string; attr?: { src?: string; 'aria-label'?: string; role?: string; type?: string } }) {
+    const child = new Control();
+    const label = options?.attr?.['aria-label'] ?? options?.text;
+    if (tag === 'button' && label) buttons.set(label, child);
+    if (tag === 'input' && options?.attr?.type === 'checkbox') reviewed = child;
+    if (tag === 'canvas' && options?.attr?.role === 'img') canvas = child;
+    if (tag === 'img') {
+      child.src = options?.attr?.src;
+      images.push(child);
+    }
+    return child;
+  }
+  createDiv(options?: { cls?: string }) {
+    const child = new Control();
+    if (options?.cls === 'editable-screenshots-stage') stage = child;
+    return child;
+  }
+  appendChild() {}
+  createSpan() { return new Control(); }
+  removeAttribute(name: string) { if (name === 'src') this.src = undefined; }
+  click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
+  getContext() { return null; }
+  getBoundingClientRect() { return { left: 0, top: 0, bottom: 480, width: 640, height: 480 }; }
+  setPointerCapture() {}
+  hasPointerCapture() { return false; }
+  contains() { return false; }
+  matches(selector: string) { return selector.split(', ').includes(this.tagName.toLowerCase()); }
+  setAttribute() {}
+  setCssProps() {}
+  setCssStyles() {}
+  setText() {}
+  toggleClass() {}
+  addClass() {}
+  toggle() {}
+  hide() {}
+  empty() {}
+  focus() {}
+}
+
+vi.mock('obsidian', () => ({
+  Platform: { isMacOS: false },
+  getLanguage: () => language,
+  setIcon() {},
+  setTooltip() {},
+  FuzzySuggestModal: class {},
+  Notice: class {},
+  Menu: class {
+    label = '';
+    constructor() { choices.clear(); }
+    addItem(build: (item: unknown) => void) { build(this); }
+    addSeparator() {}
+    setTitle(label: string) { this.label = label; return this; }
+    setIcon() { return this; }
+    setChecked() { return this; }
+    setWarning() { return this; }
+    onClick(handler: () => void) { choices.set(this.label, handler); return this; }
+    showAtPosition() {}
+    showAtMouseEvent() {}
+  },
+  Modal: class {
+    modalEl = new Control();
+    contentEl = new Control();
+    titleEl = new Control();
+    constructor(readonly app: App) {}
+    onOpen() {}
+    onClose() {}
+    open() { choices.clear(); this.onOpen(); }
+    close() { this.onClose(); }
+  },
+  Setting: class {
+    label = '';
+    buttonEl = new Control();
+    setButtonText(label: string) { this.label = label; return this; }
+    onClick(handler: () => void) { choices.set(this.label, handler); return this; }
+    setCta() { return this; }
+    setDisabled(disabled: boolean) { this.buttonEl.disabled = disabled; return this; }
+    setDestructive() { return this; }
+    addButton(build: (button: unknown) => void) { build(this); return this; }
+  },
+}));
+
+const t = stringsFor('en');
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+async function key(view: Modal, key: string, extra = {}, target?: Control) {
+  const event = Object.assign(new Event('keydown', { cancelable: true }), { key, shiftKey: false, ...extra });
+  if (target) Object.defineProperty(event, 'target', { value: target });
+  view.modalEl.dispatchEvent(event);
+  await tick();
+  return event.defaultPrevented;
+}
+
+async function pasteImage(view: Modal, target: Control) {
+  const event = new Event('paste', { cancelable: true });
+  Object.defineProperty(event, 'target', { value: target });
+  Object.assign(event, { clipboardData: { files: [new Blob(['frame'], { type: 'image/png' })] } });
+  view.modalEl.dispatchEvent(event);
+  await tick();
+  return event.defaultPrevented;
+}
+
+function markEvents() {
+  const entries = new Map<string, string>();
+  const clipboardData = {
+    files: [],
+    setData: (type: string, value: string) => entries.set(type, value),
+    getData: (type: string) => entries.get(type) ?? '',
+  };
+  return (view: Modal, action: 'copy' | 'paste', target = stage) => {
+    const event = Object.assign(new Event(action, { cancelable: true }), { clipboardData });
+    Object.defineProperty(event, 'target', { value: target });
+    view.modalEl.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+}
+
+async function setup(textAreas = false, initialAction?: EditorHost['initialAction'], states = [emptyAnnotations()],
+  markClipboard = new MarkClipboard()) {
+  vi.stubGlobal('window', { setTimeout: (callback: () => void) => callback() });
+  const paths = Array.from({ length: 20 }, (_, i) => i % 4 === 0 ? 'repeat.png' : `image-${i}.png`);
+  const note = 'Guide.md';
+  const notes = new MemoryNotes().file(...paths).note(note, paths.map((path) => `![[${path}]]`).join('\n'));
+  const embeds = new Embeds(notes, () => true);
+  const app = { vault: {
+    getFileByPath: (path: string) => ({ name: path, path }),
+    getResourcePath: (file: TFile) => file.path,
+  } } as unknown as App;
+  const save = vi.fn<EditorHost['save']>().mockResolvedValue(undefined);
+  const release = vi.fn();
+  const closed = vi.fn();
+  const preferences = new EditorPreferences({ loadLocalStorage: () => null, saveLocalStorage() {} });
+  let editor: ScreenshotEditor;
+  let shot: Shot;
+  const frameFromBytes = vi.fn<EditorHost['frameFromBytes']>(async () => ({ ...shot, state: emptyAnnotations() }));
+  const edit = vi.fn((file: TFile, guide: GuideEdit) => {
+    const frames = states.map((state) => ({
+      image: { width: 640, height: 480, close: release }, state: structuredClone(state),
+    }) as unknown as Shot);
+    shot = frames[0]!;
+    editor = new ScreenshotEditor(app, {
+      preferences, initialAction, markClipboard,
+      guide, name: file.name, draft: false, save, load: async () => ({
+        frames, interval: 1000,
+        still: frames.length > 1 ? undefined : { path: file.path, fingerprint: 'source', original: null, marks: null },
+      }),
+      noteImages: async () => [], replacementImages: () => [], noteFrame: async () => shot,
+      frameFromBytes, copyFrame: (frame) => ({ ...frame }),
+      setStepStyle: async () => {}, setLineStyle: async () => {},
+      stepStyle: () => defaultStepStyle, lineStyle: () => defaultLineStyle, style: () => ({ font: 'sans-serif' }),
+      pixelation: () => 'secure', textAreas: () => textAreas, textAreasOnly: () => false, onClosed() {},
+    });
+    editor.open();
+  });
+  const review = new GuideReview(app, t, {
+    name: note, edit, closed, read: async () => guideItems(embeds, note, notes.text(note)), isSequence: async () => false,
+  });
+  review.open();
+  await tick();
+  return {
+    paths, notes, note, review, edit, closed, save, release, preferences, frameFromBytes, editor: () => editor,
+    change: () => shot.state.marks.push({ type: 'step', x: 10, y: 10, ...defaultStepStyle }),
+  };
+}
+
+afterEach(() => {
+  language = 'en';
+  buttons.clear();
+  images.length = 0;
+  pickReplacement.mockClear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('Selecting marks in the editor', () => {
+  const step = (x: number, y: number): Mark => ({ type: 'step', x, y, ...defaultStepStyle, fill: '#1971c2' });
+  const arrow = (x: number, y: number): Mark => ({
+    type: 'arrow', x1: x, y1: y, x2: x + 70, y2: y + 30, colour: '#2f9e44', size: 'large',
+  });
+  const middle: Mark = { type: 'redact', x: 200, y: 120, w: 60, h: 30, fill: '#010203' };
+  const marks = [step(70, 50), middle, arrow(350, 220)];
+  const state = (items: Mark[]): Annotations => ({ ...emptyAnnotations(), marks: items });
+  function pointer(type: string, clientX: number, clientY: number, shiftKey = false) {
+    canvas.dispatchEvent(Object.assign(new Event(type), { button: 0, clientX, clientY, shiftKey }));
+  }
+  const mod = (view: Modal, letter: string) => key(view, letter, { code: 'Key' + letter.toUpperCase(), ctrlKey: true }, stage);
+
+  it('copies across editors and blocks Save until the pasted redactions have been checked in place', async () => {
+    const clipboard = new MarkClipboard();
+    const send = markEvents();
+    const source = await setup(false, undefined, [state(marks)], clipboard);
+    await key(source.review, 'e');
+    expect(send(source.editor(), 'copy')).toBe(false);
+    await mod(source.editor(), 'a');
+    expect(send(source.editor(), 'copy')).toBe(true);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    source.editor().close();
+    await tick();
+    source.review.close();
+    expect(source.save).not.toHaveBeenCalled();
+
+    const destination = state([step(25, 30)]);
+    destination.crop = { x: 8, y: 12, w: 500, h: 400 };
+    const { editor, review, save, frameFromBytes } = await setup(false, undefined, [destination], clipboard);
+    await key(review, 'e');
+    expect(send(editor(), 'paste')).toBe(true);
+    expect(frameFromBytes).not.toHaveBeenCalled();
+    await mod(editor(), 's');
+    expect(save).not.toHaveBeenCalled();
+    reviewed.checked = true;
+    reviewed.dispatchEvent(new Event('change'));
+    await mod(editor(), 'a');
+    await key(editor(), 'ArrowRight', {}, stage);
+    expect(reviewed.checked).toBe(false);
+    await key(editor(), 'Enter', { ctrlKey: true }, stage);
+    expect(save).not.toHaveBeenCalled();
+    reviewed.checked = true;
+    reviewed.dispatchEvent(new Event('change'));
+    await mod(editor(), 's');
+    const result = save.mock.calls[0]![0];
+    expect(result.frames).toHaveLength(1);
+    expect(result.replacement).toBeUndefined();
+    expect(result.frames[0]!.state).toEqual({ ...destination, marks: [
+      step(26, 30), step(79, 62), { ...middle, x: 209, y: 132 }, arrow(359, 232),
+    ] });
+    review.close();
+  });
+
+  it('pastes only into the active Frame, recovers an off-screen group and keeps image paste separate', async () => {
+    const source = state([step(370, 130), arrow(410, 180)]);
+    const destination = { ...emptyAnnotations(), crop: { x: 0, y: 0, w: 200, h: 240 } };
+    const { editor, review, save, frameFromBytes } = await setup(false, undefined, [source, destination]);
+    const send = markEvents();
+    await key(review, 'e');
+    await mod(editor(), 'a');
+    expect(send(editor(), 'copy')).toBe(true);
+    buttons.get(t.frameLabel(2, 2))!.click();
+    expect(markEvents()(editor(), 'paste')).toBe(false);
+    expect(send(editor(), 'paste')).toBe(true);
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 'y');
+    buttons.get(t.selectPasted)!.click();
+    buttons.get(t.fitSelection)!.click();
+    expect(await pasteImage(editor(), stage)).toBe(true);
+    expect(frameFromBytes).toHaveBeenCalledOnce();
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames.map((frame) => frame.state)).toEqual([
+      source, { ...destination, marks: [step(90, 130), arrow(130, 180)] }, emptyAnnotations(),
+    ]);
+    review.close();
+  });
+
+  it('moves a subset in reverse pick order, duplicates in drawing order and keeps the originals independent', async () => {
+    const { review, editor, save } = await setup(false, undefined, [state(marks)]);
+    await key(review, 'e');
+    pointer('pointerdown', 350, 220);
+    pointer('pointerup', 350, 220);
+    pointer('pointerdown', 220, 130, true);
+    pointer('pointerdown', 70, 50, true);
+    pointer('pointerdown', 220, 130, true);
+    expect(buttons.get(t.editStyle)!.disabled).toBe(true);
+    pointer('pointerdown', 350, 220);
+    pointer('pointermove', 360.4, 223.3);
+    pointer('pointermove', 375.1, 237.8);
+    pointer('pointerup', 375.1, 237.8);
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 'y');
+    pointer('pointerdown', 375, 238);
+    pointer('pointerup', 375, 238);
+    pointer('pointerdown', 95, 68, true);
+    buttons.get(t.duplicateMarks)!.click();
+    await key(editor(), 'ArrowRight', {}, stage);
+    await key(editor(), 'ArrowDown', { shiftKey: true }, stage);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
+      step(95, 68), middle, arrow(375, 238), step(112, 94), arrow(392, 264),
+    ]);
+    review.close();
+  });
+
+  it('undoes a keyboard move and a duplicate separately in the active Frame and leaves the other Frames intact', async () => {
+    const frames = [state([step(10, 20)]), state(marks), state([arrow(120, 110)])];
+    const { review, editor, save } = await setup(false, undefined, frames);
+    await key(review, 'e');
+    await mod(editor(), 'a');
+    buttons.get(t.frameLabel(2, 3))!.click();
+    expect(buttons.get(t.duplicateMarks)!.disabled).toBe(true);
+    await key(editor(), 'Tab', {}, stage);
+    await key(editor(), ' ', { shiftKey: true }, stage);
+    await key(editor(), 'ArrowLeft', { altKey: true }, stage);
+    await key(editor(), 'ArrowRight', {}, stage);
+    await key(editor(), 'ArrowRight', { repeat: true }, stage);
+    await key(editor(), 'ArrowUp', { shiftKey: true }, stage);
+    await mod(editor(), 'd');
+    await key(editor(), 'd', { ctrlKey: true, code: 'KeyD', repeat: true }, stage);
+    buttons.get(t.frameLabel(3, 3))!.click();
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(false);
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 'y');
+    await mod(editor(), 'y');
+    expect(buttons.get(t.redo)!.disabled).toBe(true);
+    await mod(editor(), 's');
+    const saved = save.mock.calls[0]![0].frames.map((frame) => frame.state);
+    expect(saved).toEqual([frames[0], state([
+      step(72, 40), { ...middle, x: 202, y: 110 }, arrow(350, 220),
+      step(88, 56), { ...middle, x: 218, y: 126 },
+    ]), frames[2]]);
+    review.close();
+  });
+
+  it('keeps the selection and history intact when movement is blocked at the edge', async () => {
+    const edge = { ...middle, x: 580 };
+    const { review, editor, save } = await setup(false, undefined, [state([step(70, 50), edge])]);
+    await key(review, 'e');
+    await mod(editor(), 'a');
+    await key(editor(), 'ArrowRight', {}, stage);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    pointer('pointerdown', 70, 50);
+    pointer('pointermove', 100, 50);
+    pointer('pointerup', 100, 50);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    pointer('contextmenu', 70, 50);
+    expect([...choices.keys()]).toEqual([t.copyMarks, t.duplicateMarks, t.deleteMark]);
+    choices.get(t.duplicateMarks)!();
+    expect(await key(editor(), 'F10', { shiftKey: true }, stage)).toBe(true);
+    expect([...choices.keys()]).toEqual([t.copyMarks, t.duplicateMarks, t.deleteMark]);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toEqual([
+      step(70, 50), edge, step(54, 66), { ...edge, x: 564, y: 136 },
+    ]);
+    review.close();
+  });
+
+  it('selects only visible marks, cancels a drag and undoes deleting the group in one step', async () => {
+    const original = state(marks);
+    original.crop = { x: 0, y: 0, w: 320, h: 240 };
+    original.textAreas.push({ type: 'text', x: 8, y: 8, w: 200, h: 150 });
+    const { review, editor, save } = await setup(true, undefined, [original]);
+    await key(review, 'e');
+    buttons.get(t.moreTools)!.click();
+    choices.get(t.selectAllMarks)!();
+    pointer('pointerdown', 140, 100);
+    pointer('pointermove', 170, 114);
+    pointer('pointercancel', 170, 114);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 'a');
+    await key(editor(), 'Delete', {}, stage);
+    await mod(editor(), 'z');
+    await mod(editor(), 'y');
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state).toEqual({ ...original, marks: [arrow(350, 220)] });
+    review.close();
+  });
+});
+
+describe('Keyboard guide review', () => {
+  it.each(['replace', 'frame'] as const)('opens the requested %s picker after loading without changing the image', async (action) => {
+    const { review, editor, save } = await setup(false, action);
+    await key(review, 'e');
+    expect(pickReplacement).toHaveBeenCalledTimes(action === 'replace' ? 1 : 0);
+    expect(choices.has(t.fromClipboard)).toBe(action === 'frame');
+    editor().close();
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    review.close();
+  });
+
+  it('refuses replacement if loading reveals a sequence missing from the file index', async () => {
+    const { review, save, release } = await setup(false, 'replace', [emptyAnnotations(), emptyAnnotations()]);
+    await key(review, 'e');
+    expect(pickReplacement).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(2);
+    review.close();
+  });
+
+  it('uses the reassigned shortcut on the canvas and respects the recognition setting', async () => {
+    const { review, editor, preferences } = await setup();
+    preferences.setShortcut('arrow', 'Shift+KeyK');
+    preferences.setShortcut('text', 'KeyJ');
+    await key(review, 'e');
+    expect(await key(editor(), 'l', { ctrlKey: true, code: 'KeyL' }, stage)).toBe(false);
+    expect(await key(editor(), 'j', { ctrlKey: true, code: 'KeyJ' }, stage)).toBe(false);
+    expect(await key(editor(), 'k', { ctrlKey: true, code: 'KeyK' }, stage)).toBe(false);
+    expect(await key(editor(), 'K', { ctrlKey: true, shiftKey: true, code: 'KeyK' }, stage)).toBe(true);
+    expect(stage.dataset).toMatchObject({ tool: 'arrow' });
+    expect(preferences.recent).toEqual(['arrow']);
+    editor().close();
+    await tick();
+    review.close();
+  });
+
+  it.each(['INPUT', 'TEXTAREA', 'SELECT', 'contenteditable'])('keeps keys and paste in %s until focus returns to the canvas', async (kind) => {
+    const { review, edit, save, editor, frameFromBytes, preferences } = await setup();
+    const field = new Control();
+    field.tagName = kind;
+    field.isContentEditable = kind === 'contenteditable';
+    expect(await key(review, 'e', {}, field)).toBe(false);
+    expect(edit).not.toHaveBeenCalled();
+    await key(review, 'e');
+    await key(editor(), 'i', { ctrlKey: true, code: 'KeyI' }, stage);
+    await key(editor(), ' ', {}, stage);
+    const remove = buttons.get(t.deleteMark)!;
+    expect(remove.disabled).toBe(false);
+    const send = markEvents();
+    expect(send(editor(), 'copy', field)).toBe(false);
+    expect(send(editor(), 'copy')).toBe(true);
+    expect(send(editor(), 'paste', field)).toBe(false);
+    for (const value of ['s', 'PageDown', 'Enter', 'Delete', 'Backspace', ' ']) {
+      expect(await key(editor(), value, {}, field)).toBe(false);
+    }
+    for (const code of ['KeyZ', 'KeyY', 'KeyL', 'KeyS', 'KeyA', 'KeyD', 'Enter']) {
+      expect(await key(editor(), code === 'Enter' ? code : code.slice(-1), { ctrlKey: true, code }, field)).toBe(false);
+    }
+    expect(await pasteImage(editor(), field)).toBe(false);
+    expect(frameFromBytes).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(preferences.recent).toEqual(['step']);
+    expect(remove.disabled).toBe(false);
+    expect(await key(editor(), 'Delete', {}, stage)).toBe(true);
+    expect(remove.disabled).toBe(true);
+    expect(await key(editor(), 'z', { ctrlKey: true, code: 'KeyZ' }, stage)).toBe(true);
+    expect(await pasteImage(editor(), stage)).toBe(true);
+    expect(frameFromBytes).toHaveBeenCalledOnce();
+    expect(await key(editor(), 'Enter', {}, stage)).toBe(true);
+    const frames = save.mock.calls[0]![0].frames;
+    expect(frames).toHaveLength(2);
+    expect(frames[0]!.state.marks).toHaveLength(1);
+    review.close();
+  });
+
+  it.each([['en', false], ['de', true]] as const)('offers all available tools in More during review (%s)', async (locale, ocr) => {
+    language = locale;
+    const labels = stringsFor(locale);
+    const { review, preferences, save } = await setup(ocr);
+    preferences.togglePin('text');
+    await key(review, 'e');
+    expect(preferences.recent).toEqual([]);
+    const more = buttons.get(labels.moreTools)!;
+    more.click();
+    expect(choices.has(labels.toolText)).toBe(ocr);
+    for (const tool of tools) {
+      if (tool.id === 'text' && !ocr) continue;
+      more.click();
+      choices.get(tool.label(labels))!();
+      expect(stage.dataset).toMatchObject({ tool: tool.id });
+      expect(preferences.recent[0]).toBe(tool.id);
+    }
+    more.click();
+    choices.get(labels.unpinTool(labels.toolCrop))!();
+    expect(preferences.pinned).not.toContain('crop');
+    more.click();
+    choices.get(labels.pinTool(labels.toolCrop))!();
+    expect(preferences.pinned.at(-1)).toBe('crop');
+    more.click();
+    choices.get(labels.customizeToolbar)!();
+    expect(preferences.panelOpen).toBe(true);
+    buttons.get(labels.toolPanel)!.click();
+    expect(preferences.panelOpen).toBe(false);
+    buttons.get(labels.cancel)!.click();
+    expect(save).not.toHaveBeenCalled();
+    await key(review, 'e');
+    buttons.get(labels.save)!.click();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    review.close();
+  });
+
+  it('keeps the mark selected when Tab leaves the canvas for the toolbar', async () => {
+    const { review, editor, save } = await setup();
+    await key(review, 'e');
+    const remove = buttons.get(t.deleteMark)!;
+    expect(remove.disabled).toBe(true);
+    await key(editor(), 'i', { code: 'KeyI', ctrlKey: true, shiftKey: false });
+    expect(await key(editor(), ' ', {}, stage)).toBe(true);
+    expect(await key(editor(), 'Tab', {}, stage)).toBe(false);
+    expect(remove.disabled).toBe(false);
+    remove.click();
+    expect(remove.disabled).toBe(true);
+    await key(editor(), 'Enter', { ctrlKey: true });
+    expect(save.mock.calls[0]![0].frames[0]!.state.marks).toHaveLength(0);
+    review.close();
+  });
+
+  it('walks 20 occurrences, including repeats, and releases every preview without opening the editor on Skip', async () => {
+    const { review, paths, notes, note, edit, save, closed } = await setup();
+    const original = notes.text(note);
+    await key(review, 'PageUp');
+    expect(images).toHaveLength(1);
+    await key(review, 'PageDown');
+    await key(review, 'PageUp');
+    for (const [index, path] of paths.entries()) {
+      expect(images.filter((image) => image.src).map((image) => image.src)).toEqual([path]);
+      await key(review, index % 2 ? 's' : 'PageDown');
+    }
+    expect(closed).toHaveBeenCalledOnce();
+    expect(edit).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(notes.text(note)).toBe(original);
+    expect(images.every((image) => !image.src)).toBe(true);
+  });
+
+  it('keeps unsaved changes on a failed Save & next and releases the bitmap only after a successful retry', async () => {
+    const { review, change, editor, edit, save, paths, release } = await setup();
+    for (let i = 0; i < 4; i++) await key(review, 'PageDown');
+    await key(review, 'e');
+    expect(edit.mock.calls[0]![1].item.target.selected.line).toBe(4);
+    expect(images.at(-1)?.src).toBeUndefined();
+    change();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    save.mockRejectedValueOnce(new Error('Write failed'));
+    await key(editor(), 'Enter', { ctrlKey: true });
+    expect(save).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    expect(review.contentEl.inert).toBe(true);
+    expect(editor().contentEl.inert).toBe(false);
+    await key(editor(), 'Enter', { ctrlKey: true });
+    expect(save.mock.calls[1]![0].frames[0]!.state.marks).toHaveLength(1);
+    expect(release).toHaveBeenCalledOnce();
+    expect(images.at(-1)?.src).toBe(paths[5]);
+    review.close();
+  });
+
+  it('offers Keep editing on navigation, never saves on Skip and follows Previous after an explicit save', async () => {
+    const { review, editor, change, paths, release, save } = await setup();
+    await key(review, 'e');
+    change();
+    await key(editor(), 'PageDown');
+    choices.get(t.unsavedKeep)!();
+    expect(release).not.toHaveBeenCalled();
+    await key(editor(), 's');
+    expect(choices.has(t.save)).toBe(false);
+    choices.get(t.unsavedDiscard)!();
+    await tick();
+    expect(release).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+    expect(images.at(-1)?.src).toBe(paths[1]);
+    await key(review, 'e');
+    change();
+    await key(editor(), 'PageUp');
+    choices.get(t.save)!();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(images.at(-1)?.src).toBe(paths[0]);
+    review.close();
+  });
+
+  it('returns to the same embed on Save and finishes on Save & Next at the last embed', async () => {
+    const { review, editor, change, paths, closed, release, save } = await setup();
+    for (let i = 1; i < paths.length; i++) await key(review, 'PageDown');
+    await key(review, 'e');
+    change();
+    await key(editor(), 's', { code: 'KeyS', ctrlKey: true });
+    expect(images.at(-1)?.src).toBe(paths.at(-1));
+    expect(closed).not.toHaveBeenCalled();
+    await key(review, 'e');
+    change();
+    await key(editor(), 'Enter', { ctrlKey: true });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(closed).toHaveBeenCalledOnce();
+    expect(images.every((image) => !image.src)).toBe(true);
+  });
+
+  it('refreshes changed targets before replacement and ignores modified, repeating and composing keys', async () => {
+    const { review, notes, note, edit, editor } = await setup();
+    expect(await key(review, 's', { ctrlKey: true })).toBe(false);
+    expect(await key(review, 'e', { isComposing: true })).toBe(false);
+    await key(review, 'r', { repeat: true });
+    notes.note(note, 'New text\n' + notes.text(note));
+    await key(review, 'r');
+    expect(edit).not.toHaveBeenCalled();
+    await key(review, 'r');
+    expect(edit.mock.calls[0]![1]).toMatchObject({ replace: true, item: { target: { selected: { line: 1 } } } });
+    expect(pickReplacement).toHaveBeenCalledOnce();
+    editor().close();
+    await tick();
+    review.close();
+  });
+});

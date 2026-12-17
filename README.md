@@ -53,7 +53,31 @@ When you edit an embed of a shared screenshot, **Save** offers the choices that 
 
 Copies live beside the shared file and have their own Originals, marks, Frames and Text recognition areas. **Redacting a copy leaves the shared screenshot and its Original unchanged.** Other embeds can still show the sensitive information.
 
-| Tool | Shortcut in the editor |
+### Tools and shortcuts
+
+Open **More** for every available tool, including **Pixelate** and, when recognition is on, **Text recognition area**. To keep the current tool on the toolbar, choose **More** and pin it. Unpin and pin it again to move it to the end.
+
+Choose **More → Customize toolbar** to see your three most recent tools, change pins, show or hide tool names, or reset the toolbar. The panel sits beside the image in wide windows and below it in narrow ones. Press **Esc** inside the panel to collapse it. The layout, recent tools and open panel stay on this device. Default mark styles stay with the vault.
+
+Use **Tab** to reach the toolbar, **More**, **Cancel** and **Save**. Choose a tool from the menu with the arrow keys and **Enter**. Select a mark to edit its style or delete it from the toolbar. With **Crop** active, **Remove crop** restores the full image.
+
+With **Select** active, **Shift-click** marks to add them to the selection or remove them. On the canvas, **Tab** selects one mark and **Shift+Space** adds the next. **More → Select all visible marks** or **Ctrl/Cmd+A** selects the marks in the current Frame, leaving marks outside the crop and Text recognition areas alone.
+
+Drag any selected mark or use the arrow keys to move the group. **Duplicate selection** makes copies in the same Frame and selects them so you can move them together. Copies keep their spacing, styles and order. Step markers get the next numbers. One **Undo** reverses a drag, a run of arrow keys, a duplication or a deletion for the whole selection. Click one member to select it alone or press **Esc** to clear a group.
+
+To reuse marks, press **Ctrl/Cmd+C** or right-click and choose **Copy selection**. Open another screenshot or switch Frames, then press **Ctrl/Cmd+V**. The editor keeps the last selection in memory for this vault and puts a temporary reference on the clipboard. If you copy an image next, pasting it adds a Frame. **More → Paste last copied marks** still retrieves the marks until you copy another selection or reload the plugin.
+
+Pasted marks keep their styles, order and pixel positions relative to the top left of each visible crop. **Undo** removes the whole paste from the destination. The source stays unchanged. If the editor lists clipped or hidden marks, use **Fit selection** to move them into view. It scales the group down only when needed. If you lost the selection, choose **Select pasted marks** first.
+
+**Check pasted redactions on each destination Frame before saving.** Confirm that the sensitive areas are covered. Changing a redaction or the crop requires a fresh check.
+
+In **Settings → Editable Screenshots → Shortcuts in the editor**, choose **Ctrl/Cmd** plus a letter or digit, optionally with **Shift**, or choose **No shortcut** to free a key. A combination already assigned to another tool shows that tool’s name. **Restore defaults** resets tool shortcuts on this device and keeps your toolbar layout. Save, Undo, Redo and clipboard shortcuts stay available.
+
+With the cursor on an embed, run **Edit screenshot**, **Replace screenshot** (stills only) or **Add a Frame to a screenshot** from the command palette. Assign hotkeys for these commands and **Review screenshots in this note** in **Settings → Hotkeys**.
+
+While typing in a field, you can paste, delete or undo text without editing the image. Move focus back to the canvas to use the editor shortcuts again.
+
+| Tool | Default shortcut in the editor |
 | --- | --- |
 | Highlight | Ctrl/Cmd+R |
 | Step marker | Ctrl/Cmd+I |
@@ -66,20 +90,27 @@ Copies live beside the shared file and have their own Originals, marks, Frames a
 | Redo | Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y |
 | Save and close | Ctrl/Cmd+S or Enter |
 | Select the next or previous mark | Tab, Shift+Tab |
-| Move the selected mark | Arrow keys (with Shift: further) |
+| Add the next mark to the selection | Shift+Space in Select |
+| Select all visible marks | Ctrl/Cmd+A |
+| Duplicate selection | Ctrl/Cmd+D |
+| Copy the selection | Ctrl/Cmd+C |
+| Paste marks or add an image as a Frame | Ctrl/Cmd+V |
+| Move the selection | Arrow keys (hold Shift to move further) |
 | Resize the selected mark, or move an arrow's tip | Alt/Option+arrow keys |
 | Place a mark with the current tool | Space |
-| Delete the selected mark | Delete or Backspace |
-| Back to Select, or close | Esc |
-| Style of the selected step marker, highlight, arrow or redaction | Shift+F10 or the Menu key |
+| Delete the selection | Delete or Backspace |
+| Clear a group, return to Select, or close | Esc |
+| Open the selection menu, including style options for a single mark | Shift+F10 or the Menu key |
 
-Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next; the dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
+If you previously assigned **Ctrl/Cmd+D** to a tool, it keeps that shortcut until you change it. You can always duplicate selected marks from the toolbar.
+
+Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next. The dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
 
 Highlights and arrows also keep their own size and colour. Right-click a placed mark to edit it, apply its style to every mark of that kind on the screenshot, or use its style for new ones. Right-click the **Highlight** or **Arrow** button to edit that tool’s default. Size changes the thickness of a highlight outline or arrow shaft and the size of the arrowhead.
 
 While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
 
-With **Open editor after pasting an image** on, a single pasted screenshot stays in memory as a draft. **Save** creates the attachment even if you made no edits, inserts the embed and puts the cursor on the next line. **Discard** leaves the vault and note unchanged. Closing Obsidian before saving can lose the draft. Pasting on the editor canvas still adds a Frame.
+With **Open editor after pasting an image** on, a single pasted screenshot stays in memory as a draft. **Save** creates the attachment even if you made no edits, inserts the embed and puts the cursor on the next line. **Discard** leaves the vault and note unchanged. Closing Obsidian before saving can lose the draft. Pasting an image on the editor canvas still adds a Frame.
 
 Use **Redact** for a password, account name or other sensitive area. Drag a rectangle, then right-click it or the tool button to choose black, white or a custom opaque colour. Check each Frame before saving. Save permanently replaces covered pixels in the screenshot and its full Original, even outside the crop and with Reversible pixelation on. Moving or removing a saved rectangle leaves the old area covered. A retry after a failed save also starts from the covered image.
 
@@ -104,6 +135,16 @@ The preview flags areas outside the new capture and clips partial areas at the e
 Check each transferred redaction on the new image and confirm the checkbox before saving, even if the image size stayed the same. If a redaction extends beyond the crop, the editor opens the **Crop** tool so you can check the whole capture.
 
 **Undo** brings back the previous capture and your edits. **Discard changes** leaves the vault untouched. On **Save**, choose which embeds to update. **Everywhere** keeps the filename and format of the still. Local choices use an independent copy. If the screenshot, Original or editing records have changed since you opened the editor, reopen it to review the latest version before replacing it.
+
+## Review a guide
+
+Open a note and run **Review screenshots in this note** from the command palette. The review follows document order, including repeated embeds of the same image. Each preview shows its position, the current heading and nearby instructions. Browsing and skipping leave the note and attachments unchanged.
+
+- Use **Page Up** and **Page Down** for Previous and Next. Press **S** to skip. Skipping the last screenshot finishes the review.
+- Press **E** to edit or **R** to replace a still. The instructions remain visible while you work. Shared images use the usual edit scopes.
+- Press **Ctrl/Cmd+Enter** for **Save & Next**. **Save** alone returns to the same preview. A failed save keeps the editor open for another attempt.
+
+Moving away from unsaved changes prompts you to save, discard or keep editing. **Skip** only offers discard or keep editing. Press **Esc** in the preview to end the review.
 
 ## Screenshot sequences
 

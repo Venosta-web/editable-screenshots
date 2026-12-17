@@ -1,15 +1,21 @@
 // The Screenshot editor: a modal with tool buttons, the image and a one-line hint for the current tool.
 import { App, Menu, Modal, Notice, Setting, setIcon, setTooltip, type TFile } from 'obsidian';
 import { AlignmentModal } from './alignmentModal';
+import type { EditorPreferences } from './editorPreferences';
+import { EditorToolbar } from './editorToolbar';
+import type { GuideEdit, GuideMove } from './guide';
+import { GuideControls } from './guideReview';
 import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { MarkColoursModal } from './markColours';
+import type { MarkClipboard } from './markClipboard';
+import { clippedItems, fitSelection, moveSelection } from './markSelection';
 import {
-  ariaShortcut, arrowSteps, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode, shortcutLabel, toolAriaKeys, toolKeys,
-  tools, undoCode, type ToolId,
+  arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode,
+  selectAllCode, shortcutLabel, tools, undoCode, type ToolId,
 } from './keys';
 import {
-  clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible, moveMark,
+  clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible,
   pixelationArea, redactions,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
@@ -49,6 +55,10 @@ const thumbnailSize = 96;
 export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
+  readonly guide?: GuideEdit;
+  readonly initialAction?: 'replace' | 'frame';
+  readonly preferences: EditorPreferences;
+  readonly markClipboard: MarkClipboard;
   load(): Promise<LoadedScreenshot>;
   save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
@@ -79,8 +89,8 @@ export interface EditorHost {
 }
 
 type Drag =
-  | { kind: 'move'; mark: Item; last: Point; gesture: Gesture; from: string | null; moved: boolean }
-  | { kind: 'resize'; mark: Item; handle: Handle; gesture: Gesture; from: string | null; moved: boolean }
+  | { kind: 'move'; mark: Item; last: Point; gesture: Gesture; burned: boolean; moved: boolean }
+  | { kind: 'resize'; mark: Item; handle: Handle; gesture: Gesture; burned: boolean; moved: boolean }
   | { kind: 'crop'; handle: Handle; from: Rect }
   | { kind: 'draw'; start: Point };
 
@@ -100,8 +110,9 @@ function isStyledMark(mark: Item | null): mark is StyledMark {
   return mark?.type === 'step' || mark?.type === 'highlight' || mark?.type === 'arrow' || mark?.type === 'redact';
 }
 
-// The drawing tool chosen last, so an image without marks opens ready to mark, the way the last one was marked.
-let lastDrawingTool: ToolId = 'highlight';
+function isStyleTool(tool: ToolId): tool is StyleTool {
+  return tool === 'step' || tool === 'redact' || isLineTool(tool);
+}
 
 type UnsavedChoice = 'save' | 'discard';
 
@@ -110,23 +121,25 @@ class UnsavedModal extends Modal {
   private answer: UnsavedChoice | null = null;
 
   constructor(app: App, private readonly t: Strings, private readonly name: string,
-    private readonly done: (choice: UnsavedChoice | null) => void) {
+    private readonly done: (choice: UnsavedChoice | null) => void, private readonly skipping = false) {
     super(app);
   }
 
   override onOpen(): void {
     const { t } = this;
-    this.titleEl.setText(t.unsavedTitle);
+    this.titleEl.setText(this.skipping ? t.unsavedBadge : t.unsavedTitle);
     this.contentEl.createEl('p', { text: t.unsavedBody(this.name) });
-    let save: HTMLButtonElement | undefined;
-    new Setting(this.contentEl)
+    let focus: HTMLButtonElement;
+    const actions = new Setting(this.contentEl)
       .addButton((button) => button.setButtonText(t.unsavedDiscard).setDestructive().onClick(() => this.finish('discard')))
-      .addButton((button) => button.setButtonText(t.unsavedKeep).onClick(() => this.finish(null)))
       .addButton((button) => {
-        save = button.setButtonText(t.save).setCta().onClick(() => this.finish('save')).buttonEl;
+        focus = button.setButtonText(t.unsavedKeep).onClick(() => this.finish(null)).buttonEl;
       });
-    // Enter saves: Obsidian would otherwise focus the first button, which discards.
-    window.setTimeout(() => save?.focus(), 0);
+    if (!this.skipping) actions.addButton((button) => {
+      focus = button.setButtonText(t.save).setCta().onClick(() => this.finish('save')).buttonEl;
+    });
+    // Enter never discards. Skip offers only Keep editing and Discard.
+    window.setTimeout(() => focus.focus(), 0);
   }
 
   private finish(choice: UnsavedChoice | null): void {
@@ -141,20 +154,51 @@ class UnsavedModal extends Modal {
 }
 
 export class ScreenshotEditor extends Modal {
+  private readonly view: EditorView;
+
+  constructor(app: App, host: EditorHost) {
+    super(app);
+    this.view = new EditorView(app, host, {
+      rootEl: this.modalEl, titleEl: this.titleEl, contentEl: this.contentEl, close: () => super.close(),
+    });
+  }
+
+  override onOpen(): void {
+    this.modalEl.addClass('editable-screenshots-modal');
+    this.view.mount();
+  }
+
+  refreshUsage(): void { this.view.refreshUsage(); }
+  onEscapeKey(event: KeyboardEvent): void { this.view.onEscapeKey(event); }
+  override close(): void { this.view.close(); }
+  dismiss(): void { this.view.dismiss(); }
+  override onClose(): void { this.view.dispose(); }
+}
+
+interface EditorSurface {
+  rootEl: HTMLElement;
+  titleEl: HTMLElement;
+  contentEl: HTMLElement;
+  close(): void;
+}
+
+/** The modal and a future tab can host the same canvas, commands, history and save flow. */
+export class EditorView {
   private readonly t: Strings = strings();
   private tool: ToolId = 'select';
   /** The Frames, their marks and the Undo history; null until the Screenshot is loaded. */
   private session: EditSession | null = null;
-  private selected: Item | null = null;
+  private guideControls?: GuideControls;
+  private guideMove: GuideMove = 0;
+  private selection: Item[] = [];
   private drag: Drag | null = null;
-  /** The mark being moved or resized from the keyboard: a run of arrow keys on it is undone in one step. */
-  private nudging: { mark: Item; gesture: Gesture } | null = null;
+  /** A run of arrow keys on the same selection is undone in one step. */
+  private nudging: Gesture | null = null;
   private draft: Item | null = null;
   private cropDraft: Rect | null = null;
   /** The pixelation areas already burned into the Original: moving or deleting one leaves the area coarse. */
   private burned = new Set<string>();
   private opened = false;
-  private closing = false;
   private saving = false;
   private readingImage = false;
   private addingNoteFrames = false;
@@ -165,22 +209,25 @@ export class ScreenshotEditor extends Modal {
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
   private ctx: CanvasRenderingContext2D | null = null;
-  private toolButtons = new Map<ToolId, HTMLButtonElement>();
+  private toolbar!: EditorToolbar;
   private styleDots = new Map<StyleTool, HTMLSpanElement>();
   private redactionFill = '#000000';
-  private stage!: HTMLDivElement;
+  private stage!: HTMLElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
   private usage?: Usage;
   private noTextAreaWarning!: HTMLDivElement;
   private noTextAreaText!: HTMLSpanElement;
   private unsavedBadge!: HTMLSpanElement;
-  private undoButton!: HTMLButtonElement;
-  private redoButton!: HTMLButtonElement;
-  private saveButton!: HTMLButtonElement;
   private filmstrip!: HTMLDivElement;
   private replaceButton!: HTMLButtonElement;
   private preview!: HTMLDivElement;
+  private previewText!: HTMLSpanElement;
+  private reviewLabel!: HTMLSpanElement;
+  private clipping!: HTMLDivElement;
+  private clippedText!: HTMLSpanElement;
+  private fitButton!: HTMLButtonElement;
+  private selectPasted!: HTMLButtonElement;
   private review!: HTMLLabelElement;
   private reviewed!: HTMLInputElement;
   private intervalSetting!: HTMLLabelElement;
@@ -188,55 +235,58 @@ export class ScreenshotEditor extends Modal {
   /** The Frame being dragged to a new place in the filmstrip. */
   private dragged: number | null = null;
 
-  constructor(app: App, private readonly host: EditorHost) {
-    super(app);
-  }
+  constructor(private readonly app: App, private readonly host: EditorHost, private readonly surface: EditorSurface) {}
 
-  override onOpen(): void {
+  mount(): void {
     const { t } = this;
+    const { titleEl, contentEl, rootEl } = this.surface;
     this.opened = true;
-    this.modalEl.addClass('editable-screenshots-modal');
-    this.titleEl.setText(t.editorTitle(this.host.name));
-    this.unsavedBadge = this.titleEl.createSpan({ cls: 'editable-screenshots-unsaved', text: t.unsavedBadge });
-    const { contentEl } = this;
-    // The tools and Undo, which work on the image, on the left; Cancel and Save, which end the editing, on the right.
-    // Shortcuts are in the tooltips, so the labels stay short.
-    const toolbar = contentEl.createDiv({ cls: 'editable-screenshots-toolbar' });
-    const button = (parent: HTMLElement, label: string,
-      { icon, keys, ariaKeys, cls = '', text = label }: { icon?: string; keys?: string | null; ariaKeys?: string | null; cls?: string; text?: string }) => {
-      const element = parent.createEl('button', { cls: `editable-screenshots-button ${cls}`.trim(), attr: { type: 'button' } });
-      if (icon) setIcon(element.createSpan({ cls: 'editable-screenshots-icon', attr: { 'aria-hidden': 'true' } }), icon);
-      element.createSpan({ text });
-      if (keys) setTooltip(element, `${label} (${keys})`, { placement: 'bottom' });
-      if (ariaKeys) element.setAttribute('aria-keyshortcuts', ariaKeys);
-      return element;
-    };
-    const toolGroup = toolbar.createDiv({ cls: 'editable-screenshots-tools', attr: { role: 'toolbar', 'aria-label': t.tools } });
-    for (const tool of this.tools()) {
-      const element = button(toolGroup, tool.label(t), {
-        icon: tool.icon, keys: toolKeys(t, tool), ariaKeys: toolAriaKeys(tool), cls: 'editable-screenshots-tool', text: tool.buttonText?.(t),
+    titleEl.setText(t.editorTitle(this.host.name));
+    this.unsavedBadge = titleEl.createSpan({ cls: 'editable-screenshots-unsaved', text: t.unsavedBadge });
+    if (this.host.guide) {
+      this.guideControls = new GuideControls(contentEl, t, this.host.guide.item, 'editing', (action) => {
+        if (!this.state || this.drag || this.addingNoteFrames || this.readingImage || this.saving) return;
+        if (action === 'saveNext') void this.save(1);
+        else this.leave(action === 'previous' ? -1 : 1, action === 'skip');
       });
-      element.setAttribute('aria-pressed', 'false');
-      element.addEventListener('click', () => {
-        this.setTool(tool.id);
-        this.stage.focus();
-      });
-      this.toolButtons.set(tool.id, element);
-      if (tool.id === 'step' || tool.id === 'redact' || isLineTool(tool.id)) this.setUpStyleButton(tool.id, element);
     }
-    this.undoButton = button(toolbar, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode), ariaKeys: ariaShortcut(undoCode) });
-    this.redoButton = button(toolbar, t.redo, {
-      icon: 'redo-2', keys: shortcutLabel(t, undoCode, true), ariaKeys: ariaShortcut(undoCode, true),
+    this.toolbar = new EditorToolbar(contentEl, t, this.host.preferences, this.tools(), {
+      choose: (id) => this.chooseTool(id),
+      setupTool: (id, element) => {
+        if (isStyleTool(id)) this.setUpStyleButton(id, element);
+      },
+      style: () => {
+        if (isStyledMark(this.single)) return this.selectionMenu();
+        return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
+      },
+      selectAll: () => this.selectAll(),
+      canPasteMarks: () => this.host.markClipboard.available,
+      pasteMarks: () => this.pasteMarks(),
+      duplicate: () => this.duplicateSelected(),
+      remove: () => { this.deleteSelected(); this.stage.focus(); },
+      resetCrop: () => { this.applyCrop(fullCrop(this.image)); this.stage.focus(); },
+      undo: () => this.undo(),
+      redo: () => this.redo(),
+      cancel: () => this.close(),
+      save: () => void this.save(),
     });
-    this.redoButton.addEventListener('click', () => this.redo());
-    const actions = toolbar.createDiv({ cls: 'editable-screenshots-actions' });
-    this.undoButton.addEventListener('click', () => this.undo());
-    button(actions, t.cancel, {}).addEventListener('click', () => this.close());
-    this.saveButton = button(actions, t.save, { keys: shortcutLabel(t, saveCode), ariaKeys: ariaShortcut(saveCode), cls: 'mod-cta' });
-    this.saveButton.addEventListener('click', () => void this.save());
-
-    this.stage = contentEl.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
+    this.stage = this.toolbar.stage;
     this.canvas = this.stage.createEl('canvas', { attr: { role: 'img', 'aria-label': t.imageLabel(this.host.name) } });
+    this.clipping = contentEl.createDiv({ cls: 'editable-screenshots-clipping' });
+    const warning = this.clipping.createDiv({ cls: 'editable-screenshots-warning' });
+    setIcon(warning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
+    this.clippedText = warning.createSpan({ attr: { role: 'status' } });
+    this.fitButton = this.clipping.createEl('button', { text: t.fitSelection, attr: { type: 'button' } });
+    this.fitButton.addEventListener('click', () => this.fitSelected());
+    this.selectPasted = this.clipping.createEl('button', { text: t.selectPasted, attr: { type: 'button' } });
+    this.selectPasted.addEventListener('click', () => {
+      if (!this.session || this.drag) return;
+      this.selection = this.session.pastedItems;
+      this.setTool('select');
+      this.stage.focus();
+    });
+    this.clipping.hide();
+    this.createReview(contentEl);
     this.createFilmstrip(contentEl);
     this.noTextAreaWarning = contentEl.createDiv({ cls: 'editable-screenshots-warning editable-screenshots-editor-warning' });
     setIcon(this.noTextAreaWarning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
@@ -245,9 +295,9 @@ export class ScreenshotEditor extends Modal {
     const footer = contentEl.createDiv({ cls: 'editable-screenshots-footer' });
     this.status = footer.createDiv({ cls: 'editable-screenshots-status', attr: { 'aria-live': 'polite' } });
     if (this.host.usage) this.usage = new Usage(footer, t, this.host.usage);
-    this.modalEl.addEventListener('paste', this.onPaste);
-
-    this.modalEl.addEventListener('keydown', this.onKey);
+    rootEl.addEventListener('copy', this.onCopy);
+    rootEl.addEventListener('paste', this.onPaste);
+    rootEl.addEventListener('keydown', this.onKey);
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerleave', () => { delete this.stage.dataset.hover; });
@@ -280,17 +330,26 @@ export class ScreenshotEditor extends Modal {
       return;
     }
     this.session = new EditSession(shots, (shot) => this.host.copyFrame(shot));
+    // A hidden Originals folder may keep the sequence record out of the command palette's file index.
+    if (this.host.initialAction === 'replace' && !this.session.canReplace) {
+      new Notice(this.t.replaceStillOnly);
+      this.dismiss();
+      return;
+    }
     this.ctx = this.canvas.getContext('2d');
     this.showFrame(0);
-    const ready = this.tools().some(({ id }) => id === lastDrawingTool) ? lastDrawingTool : 'highlight';
+    const ready = this.host.preferences.drawingTool(this.host.textAreas());
     this.setTool(this.state?.marks.length ? 'select' : ready);
     this.updateControls();
     this.stage.focus();
+    if ((this.host.guide?.replace || this.host.initialAction === 'replace') && this.session.canReplace) this.replaceButton.click();
+    else if (this.host.initialAction === 'frame') this.chooseFrameSource();
   }
 
   // The Text area tool only while Image text recognition is on.
   private tools(): typeof tools {
-    return this.host.textAreas() ? tools : tools.filter(({ id }) => id !== 'text');
+    const configured = this.host.preferences.tools;
+    return this.host.textAreas() ? configured : configured.filter(({ id }) => id !== 'text');
   }
 
   // The Text areas the editor shows and lets the user pick: none while recognition is off, though they are kept.
@@ -347,7 +406,7 @@ export class ScreenshotEditor extends Modal {
     this.session!.show(index);
     const { shot } = this.session!.frame;
     this.burned = new Set(shot.burnedAreas ? shot.burnedAreas.split(';') : []);
-    this.selected = null;
+    this.selection = [];
     this.drag = null;
     this.draft = null;
     this.cropDraft = null;
@@ -362,14 +421,18 @@ export class ScreenshotEditor extends Modal {
     return this.session?.firstStep() ?? 1;
   }
 
-  private setTool(id: ToolId): void {
+  private chooseTool(id: ToolId): void {
+    this.setTool(id, true);
+    this.stage.focus();
+  }
+
+  private setTool(id: ToolId, remember = false): void {
     this.tool = id;
     this.settle();
-    if (id !== 'select' && id !== 'crop') lastDrawingTool = id;
     this.draft = null;
     this.cropDraft = null;
-    if (id !== 'select' && id !== 'step') this.selected = null;
-    for (const [tool, element] of this.toolButtons) element.setAttribute('aria-pressed', String(tool === id));
+    if (id !== 'select' && (id !== 'step' || !this.single)) this.selection = [];
+    this.toolbar.setActive(id, remember);
     this.stage.dataset.tool = id;
     this.showHint();
     this.render();
@@ -384,19 +447,30 @@ export class ScreenshotEditor extends Modal {
     else if (tool.id !== 'crop') hint += ` ${t.placeKeysHint}`;
     if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
     const frame = this.frames.length > 1 ? `${t.frameLabel(this.current + 1, this.frames.length)} · ` : '';
+    if (this.selection.length > 1) {
+      const key = this.host.preferences.duplicateShortcut;
+      this.status.setText(frame + t.selectionHint(this.selection.length, key ? shortcutLabel(t, key) : t.duplicateMarks));
+      return;
+    }
     this.status.setText(`${frame}${tool.label(t)}: ${hint}`);
   }
 
   private updateControls(): void {
     // A run of arrow keys becomes an Undo step when it ends, and ends what Redo could bring back.
-    this.undoButton.disabled = !this.session?.canUndo && !this.nudging;
-    this.redoButton.disabled = !this.session?.canRedo || Boolean(this.nudging);
+    this.toolbar.undo.disabled = !this.session?.canUndo && !this.nudging;
+    this.toolbar.redo.disabled = !this.session?.canRedo || Boolean(this.nudging);
     this.replaceButton.toggle(Boolean(this.session?.canReplace));
-    this.preview.toggle(Boolean(this.session?.preview));
-    const confirmed = this.session?.preview?.confirmed(this.session.frame.state);
+    const review = this.session?.preview;
+    this.preview.toggle(Boolean(review));
+    if (review) {
+      const replacing = this.session!.replacing;
+      this.previewText.toggle(replacing);
+      this.reviewLabel.setText(replacing ? this.t.reviewRedactions : this.t.pastedRedactions);
+    }
+    const confirmed = review?.confirmed(this.session!.frame.state);
     this.review.toggle(confirmed != null);
     this.reviewed.checked = confirmed === true;
-    this.saveButton.disabled = !this.state || this.saving || this.addingNoteFrames || this.readingImage;
+    this.toolbar.save.disabled = !this.state || this.saving || this.addingNoteFrames || this.readingImage;
     this.unsavedBadge.toggle(this.isDirty());
     this.showTextAreaWarning();
   }
@@ -429,7 +503,9 @@ export class ScreenshotEditor extends Modal {
   private settle(): void {
     const nudging = this.nudging;
     this.nudging = null;
-    if (nudging?.gesture.end()) this.updateControls();
+    if (!nudging) return;
+    if (nudging.end()) this.updateFilmstrip();
+    this.updateControls();
   }
 
   private changed(): void {
@@ -451,38 +527,76 @@ export class ScreenshotEditor extends Modal {
     if (this.session.redo()) this.showFrame(this.session.current);
   }
 
-  private deleteSelected(): void {
-    const mark = this.selected;
-    if (!mark || !this.state) return;
-    const area = mark.type === 'pixelate' ? pixelationArea(mark) : null;
-    this.commit(() => {
-      if (mark.type === 'text') this.state!.textAreas.splice(this.state!.textAreas.indexOf(mark), 1);
-      else this.state!.marks.splice(this.state!.marks.indexOf(mark), 1);
-      this.selected = null;
-    });
-    this.noteBurnedArea(area);
+  // Only a single selected item has resize handles and a style menu.
+  private get single(): Item | null {
+    return this.selection.length === 1 ? this.selection[0]! : null;
   }
 
-  // Moving or deleting a pixelation that is burned into the Original cannot bring back the clear pixels it covered.
-  private noteBurnedArea(area: string | null): void {
-    if (area && this.burned.has(area)) this.status.setText(this.t.burnedAreaStays);
+  private selectAll(): void {
+    if (!this.state || this.drag) return;
+    const crop = cropOf(this.state, this.image);
+    // Text recognition areas are editor guides. Only include one when explicitly picked.
+    this.selection = this.state.marks.filter((mark) => markVisible(mark, crop));
+    this.setTool('select');
+    this.stage.focus();
+  }
+
+  private duplicateSelected(): void {
+    if (!this.session || this.drag || !this.selection.length) return;
+    this.settle();
+    this.selection = this.session.duplicate(this.selection, this.view());
+    this.changed();
+    this.setTool('select');
+    this.stage.focus();
+  }
+
+  private fitSelected(): void {
+    if (!this.session || this.drag || !this.selection.length) return;
+    this.settle();
+    const gesture = this.session.begin();
+    fitSelection(this.selection, this.view());
+    if (gesture.end()) this.changed();
+    this.stage.focus();
+  }
+
+  private deleteSelected(): void {
+    const state = this.state;
+    if (!state || this.drag || !this.selection.length) return;
+    const burned = this.hasBurnedPixelation();
+    const selected = new Set(this.selection);
+    this.commit(() => {
+      state.marks = state.marks.filter((mark) => !selected.has(mark));
+      state.textAreas = state.textAreas.filter((area) => !selected.has(area));
+      this.selection = [];
+    });
+    if (burned) this.status.setText(this.t.burnedAreaStays);
+  }
+
+  private hasBurnedPixelation(): boolean {
+    return this.selection.some((mark) => mark.type === 'pixelate' && this.burned.has(pixelationArea(mark)));
   }
 
   private onKey = (event: KeyboardEvent): void => {
-    if (event.isComposing || !this.state) return;
-    // Keys typed into the interval belong to it; Enter applies the value.
-    if (event.target === this.intervalInput) {
-      if (event.key === 'Enter') {
+    if (event.defaultPrevented || event.isComposing || !this.state || this.drag) return;
+    if (isInputTarget(event.target)) {
+      // Enter commits the Frame interval without saving the Screenshot.
+      if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
         this.intervalInput.blur();
         this.stage.focus();
         event.preventDefault();
       }
       return;
     }
+    // Let the panel scroll with Page Up/Down and keep its controls out of guide navigation.
+    if (this.toolbar.inPanel(event.target as Node) && !isMod(event)) return;
+    if (this.guideControls?.handle(event)) return;
     if (isMod(event) && !event.altKey) {
       const tool = this.tools().find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
-      if (tool) this.setTool(tool.id);
-      else if (event.code === undoCode && !event.shiftKey) this.undo();
+      if (tool) this.chooseTool(tool.id);
+      else if (event.code === selectAllCode && !event.shiftKey) this.selectAll();
+      else if (event.code === this.host.preferences.duplicateShortcut && !event.shiftKey) {
+        if (!event.repeat) this.duplicateSelected();
+      } else if (event.code === undoCode && !event.shiftKey) this.undo();
       else if ((event.code === undoCode && event.shiftKey) || (event.code === redoCode && !event.shiftKey)) this.redo();
       else if (event.code === saveCode && !event.shiftKey) void this.save();
       else return;
@@ -496,14 +610,14 @@ export class ScreenshotEditor extends Modal {
       return;
     }
     const target = event.target as HTMLElement | null;
-    if (isMenuKey(event) && this.tool !== 'crop' && isStyledMark(this.selected) && target?.tagName !== 'BUTTON') {
-      this.openMarkMenuAtMark(this.selected);
+    if (isMenuKey(event) && this.tool !== 'crop' && this.selection.length && target?.tagName !== 'BUTTON') {
+      this.openSelectionMenuAt(this.selection.at(-1)!);
       event.preventDefault();
       event.stopPropagation();
       return;
     }
     if (hasOtherModifier(event)) return;
-    if (deleteKeys.includes(event.key) && this.selected) this.deleteSelected();
+    if (deleteKeys.includes(event.key) && this.selection.length) this.deleteSelected();
     else if (event.key === 'Enter' && target?.tagName !== 'BUTTON') void this.save();
     else return;
     event.preventDefault();
@@ -514,10 +628,14 @@ export class ScreenshotEditor extends Modal {
   private onStageKey(event: KeyboardEvent): boolean {
     const { ctrlKey, metaKey, altKey, shiftKey } = event;
     if (ctrlKey || metaKey) return false;
-    if (event.key === 'Tab' && !altKey) return this.selectNext(shiftKey ? -1 : 1);
+    if (event.key === 'Tab' && !altKey && this.tool !== 'crop') return this.selectNext(shiftKey ? -1 : 1);
     const step = arrowSteps[event.key];
-    if (step && this.selected) {
-      this.nudge(this.selected, step[0], step[1], altKey, shiftKey);
+    if (step && this.selection.length) {
+      this.nudge(step[0], step[1], altKey, shiftKey);
+      return true;
+    }
+    if (event.key === ' ' && !altKey && shiftKey && this.tool === 'select') {
+      this.selectNext(1, true);
       return true;
     }
     if (event.key === ' ' && !altKey && !shiftKey) return this.place();
@@ -526,35 +644,40 @@ export class ScreenshotEditor extends Modal {
 
   // Tab and Shift+Tab walk through the visible marks in the order they were made, then the Text areas; past the last
   // one, focus leaves the image.
-  private selectNext(direction: 1 | -1): boolean {
+  private selectNext(direction: 1 | -1, extend = false): boolean {
     const crop = cropOf(this.state!, this.image);
     const marks: Item[] = [...this.state!.marks, ...this.textAreas()].filter((mark) => markVisible(mark, crop));
-    const current = this.selected ? marks.indexOf(this.selected) : -1;
+    const last = this.selection.at(-1);
+    const current = last ? marks.indexOf(last) : -1;
     const next = current === -1 ? (direction === 1 ? 0 : marks.length - 1) : current + direction;
-    const mark = marks[next];
-    this.selected = mark ?? null;
+    const mark = extend ? [...marks.slice(next), ...marks.slice(0, next)].find((item) => !this.selection.includes(item)) : marks[next];
     this.settle();
+    // Keep the selection when Tab leaves the Canvas so its toolbar actions remain available.
+    if (!mark) return false;
+    this.selection = extend ? [...this.selection, mark] : [mark];
     this.render();
-    if (!mark) {
-      this.showHint();
-      return false;
-    }
-    this.status.setText(this.t.markSelected(this.markLabel(mark), next + 1, marks.length));
+    if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length));
+    else this.showHint();
     return true;
   }
 
-  private nudge(mark: Item, dx: number, dy: number, resize: boolean, far: boolean): void {
-    if (mark.type === 'step' && resize) return;
-    if (this.nudging?.mark !== mark) {
-      this.settle();
-      this.nudging = { mark, gesture: this.session!.begin() };
+  private nudge(dx: number, dy: number, resize: boolean, far: boolean): void {
+    const mark = this.single;
+    if (resize && (!mark || mark.type === 'step')) return;
+    const gesture = this.nudging ?? this.session!.begin();
+    const burned = this.hasBurnedPixelation();
+    const distance = Math.round((far ? 10 : 1) * this.unit());
+    if (resize && mark) {
+      resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
+      roundMark(mark);
+    } else {
+      const delta = moveSelection(this.selection, this.view(), dx * distance, dy * distance);
+      if (!delta.x && !delta.y) return;
     }
-    const distance = (far ? 10 : 1) * this.unit();
-    if (resize) resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
-    else moveMark(mark, dx * distance, dy * distance);
-    roundMark(mark);
+    this.nudging = gesture;
     this.updateControls();
     this.render();
+    if (burned) this.status.setText(this.t.burnedAreaStays);
   }
 
   // Space places a mark of the current tool in the middle of the image and selects it, ready for the arrow keys.
@@ -564,7 +687,7 @@ export class ScreenshotEditor extends Modal {
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), this.host.stepStyle(), lineStyle);
     if (mark.type === 'redact') mark.fill = this.redactionFill;
     this.commit(() => this.add(mark));
-    this.selected = mark;
+    this.selection = [mark];
     this.render();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
     return true;
@@ -585,28 +708,39 @@ export class ScreenshotEditor extends Modal {
     this.settle();
     this.stage.focus();
     const point = this.point(event);
+    if (event.shiftKey && this.tool === 'select') {
+      // Test marks before resize handles so Shift-click can also remove a selected rectangle.
+      const hit = this.hit(point);
+      if (hit) {
+        this.selection = this.selection.includes(hit) ? this.selection.filter((mark) => mark !== hit) : [...this.selection, hit];
+        this.showHint();
+        this.render();
+      }
+      return;
+    }
     const reach = 7 * this.unit();
     // The selected mark's handles work in every tool but Crop, so a mark placed with Space can be resized right away.
-    const markHandle = this.tool !== 'crop' && this.selected ? handleAt(markHandles(this.selected), point, reach) : null;
+    const markHandle = this.tool !== 'crop' && this.single ? handleAt(markHandles(this.single), point, reach) : null;
     const cropHandle = this.tool === 'crop' ? handleAt(rectHandles(cropOf(this.state, this.image)), point, reach) : null;
-    if (markHandle && this.selected) {
-      const from = this.selected.type === 'pixelate' ? pixelationArea(this.selected) : null;
-      this.drag = { kind: 'resize', mark: this.selected, handle: markHandle, gesture: this.session!.begin(), from, moved: false };
+    if (markHandle && this.single) {
+      this.drag = { kind: 'resize', mark: this.single, handle: markHandle, gesture: this.session!.begin(),
+        burned: this.hasBurnedPixelation(), moved: false };
     } else if (cropHandle) {
       this.drag = { kind: 'crop', handle: cropHandle, from: cropOf(this.state, this.image) };
     } else if (this.tool === 'select' || this.tool === 'step') {
       const hit = this.hit(point);
       if (hit && (this.tool === 'select' || hit.type === 'step')) {
-        this.selected = hit;
-        const from = hit.type === 'pixelate' ? pixelationArea(hit) : null;
-        this.drag = { kind: 'move', mark: hit, last: point, gesture: this.session!.begin(), from, moved: false };
+        if (!this.selection.includes(hit)) this.selection = [hit];
+        this.drag = { kind: 'move', mark: hit, last: point, gesture: this.session!.begin(),
+          burned: this.hasBurnedPixelation(), moved: false };
       } else if (this.tool === 'select') {
-        this.selected = null;
+        this.selection = [];
       } else {
         const mark: Mark = { type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() };
         this.commit(() => this.state!.marks.push(mark));
-        this.selected = mark;
+        this.selection = [mark];
       }
+      this.showHint();
     } else {
       this.drag = { kind: 'draw', start: point };
     }
@@ -627,9 +761,11 @@ export class ScreenshotEditor extends Modal {
     } else if (drag.kind === 'crop') {
       this.cropDraft = clampRect(resizeRect(drag.from, drag.handle, point, 8 * this.unit()), this.image);
     } else if (drag.kind === 'move') {
-      moveMark(drag.mark, point.x - drag.last.x, point.y - drag.last.y);
-      drag.last = point;
-      drag.moved = true;
+      const dx = point.x - drag.last.x, dy = point.y - drag.last.y;
+      if (Math.round(dx) || Math.round(dy)) drag.moved = true;
+      const delta = moveSelection(this.selection, this.view(), dx, dy);
+      drag.last.x += delta.x;
+      drag.last.y += delta.y;
     } else {
       const shape = this.shape(drag.start, point);
       if (shape.type === 'crop') this.cropDraft = shape;
@@ -644,10 +780,17 @@ export class ScreenshotEditor extends Modal {
     this.drag = null;
     if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
     if (drag.kind === 'move' || drag.kind === 'resize') {
-      if (drag.moved) roundMark(drag.mark);
+      if (drag.kind === 'resize' && drag.moved) roundMark(drag.mark);
       if (drag.gesture.end()) {
         this.changed();
-        if (drag.mark.type === 'pixelate' && pixelationArea(drag.mark) !== drag.from) this.noteBurnedArea(drag.from);
+        if (drag.burned) this.status.setText(this.t.burnedAreaStays);
+      } else {
+        if (drag.kind === 'move' && !drag.moved && this.selection.length > 1) {
+          // A click picks one member. A drag on that same member moves the whole selection.
+          this.selection = [drag.mark];
+          this.showHint();
+        }
+        this.render();
       }
       return;
     }
@@ -683,36 +826,49 @@ export class ScreenshotEditor extends Modal {
     }
     this.draft = null;
     this.cropDraft = null;
-    this.selected = null;
+    this.selection = [];
+    this.showHint();
     this.render();
   };
 
-  // The topmost styled mark under the pointer gets the menu, with any tool but Crop.
+  // Right-clicking a member keeps the selection intact.
   private onContextMenu = (event: MouseEvent): void => {
     if (!this.state || this.drag || this.tool === 'crop') return;
-    const crop = cropOf(this.state, this.image);
-    const hit = hitMark(this.state.marks.filter((mark) => markVisible(mark, crop)), this.point(event), this.unit());
-    if (!isStyledMark(hit)) return;
+    const hit = this.hit(this.point(event));
+    if (!hit) return;
     event.preventDefault();
-    this.selected = hit;
+    this.settle();
+    if (!this.selection.includes(hit)) this.selection = [hit];
     this.stage.focus();
+    this.showHint();
     this.render();
-    this.markMenu(hit).showAtMouseEvent(event);
+    this.selectionMenu().showAtMouseEvent(event);
   };
 
-  private openMarkMenuAtMark(mark: StyledMark): void {
+  private openSelectionMenuAt(mark: Item): void {
     const rect = this.canvas.getBoundingClientRect();
     const view = this.view();
     const bounds = markBounds(mark, this.unit());
     const anchor = { x: bounds.x + bounds.w / 2, y: bounds.y + (mark.type === 'highlight' ? 0 : bounds.h / 2) };
     const x = rect.left + (anchor.x - view.x) * (rect.width / view.w);
     const y = rect.top + (anchor.y - view.y) * (rect.height / view.h);
-    this.markMenu(mark).showAtPosition({ x, y }, this.canvas.ownerDocument);
+    this.selectionMenu().showAtPosition({ x, y }, this.canvas.ownerDocument);
   }
 
-  private markMenu(mark: StyledMark): Menu {
+  private selectionMenu(): Menu {
     const { t } = this;
     const menu = new Menu();
+    if (isStyledMark(this.single)) {
+      this.addMarkStyle(menu, this.single);
+      menu.addSeparator();
+    }
+    menu.addItem((item) => item.setTitle(t.copyMarks).setIcon('copy').onClick(() => void this.copyFromMenu()));
+    menu.addItem((item) => item.setTitle(t.duplicateMarks).setIcon('copy-plus').onClick(() => this.duplicateSelected()));
+    menu.addItem((item) => item.setTitle(t.deleteMark).setIcon('trash-2').setWarning(true).onClick(() => this.deleteSelected()));
+    return menu;
+  }
+
+  private addMarkStyle(menu: Menu, mark: StyledMark): void {
     if (mark.type === 'redact') {
       this.addRedactionColours(menu, mark.fill, (fill) => this.restyle([mark], { fill }, (a, b) => a.fill === b.fill));
     } else if (mark.type === 'step') {
@@ -731,12 +887,6 @@ export class ScreenshotEditor extends Modal {
         () => this.restyle(lines, lineStyleOf(mark), sameLineStyle),
         () => this.setDefaultLineStyle(mark.type, lineStyleOf(mark)));
     }
-    menu.addSeparator();
-    menu.addItem((item) => item.setTitle(t.deleteMark).setIcon('trash-2').setWarning(true).onClick(() => {
-      this.selected = mark;
-      this.deleteSelected();
-    }));
-    return menu;
   }
 
   private addStyleActions(menu: Menu, tool: Exclude<StyleTool, 'redact'>, allMatch: boolean, defaultMatches: boolean,
@@ -830,7 +980,7 @@ export class ScreenshotEditor extends Modal {
   private setUpStyleButton(tool: StyleTool, element: HTMLButtonElement): void {
     this.styleDots.set(tool, element.createSpan({ cls: 'editable-screenshots-style-dot', attr: { 'aria-hidden': 'true' } }));
     this.updateStyleDot(tool);
-    setTooltip(element, this.t.styleButtonTip[tool]);
+    element.setAttribute('aria-description', this.t.styleButtonTip[tool]);
     element.addEventListener('contextmenu', (event) => {
       if (!this.state) return;
       event.preventDefault();
@@ -846,7 +996,7 @@ export class ScreenshotEditor extends Modal {
   }
 
   private defaultStyleMenu(tool: StyleTool): Menu {
-    this.setTool(tool);
+    this.setTool(tool, true);
     const menu = new Menu();
     if (tool === 'redact') {
       this.addRedactionColours(menu, this.redactionFill, (fill) => {
@@ -890,7 +1040,7 @@ export class ScreenshotEditor extends Modal {
       const handle = handleAt(rectHandles(cropOf(this.state, this.image)), point, reach);
       hover = handle ? handleCursors[handle] : null;
     } else {
-      const handle = this.selected ? handleAt(markHandles(this.selected), point, reach) : null;
+      const handle = this.single ? handleAt(markHandles(this.single), point, reach) : null;
       const grabs = this.tool === 'select' || this.tool === 'step';
       const hit = handle || !grabs ? null : this.hit(point);
       if (handle) hover = handleCursors[handle];
@@ -922,6 +1072,18 @@ export class ScreenshotEditor extends Modal {
     if (hidden) new Notice(this.t.hiddenMarks(hidden));
   }
 
+  private createReview(parent: HTMLElement): void {
+    this.preview = parent.createDiv({ cls: 'editable-screenshots-replacement' });
+    this.previewText = this.preview.createSpan({ text: this.t.replacementPreview, attr: { role: 'status' } });
+    this.review = this.preview.createEl('label');
+    this.reviewed = this.review.createEl('input', { attr: { type: 'checkbox' } });
+    this.reviewLabel = this.review.createSpan();
+    this.reviewed.addEventListener('change', () => {
+      this.session?.preview?.confirm(this.session.frame.state, this.reviewed.checked);
+      this.showHint();
+    });
+  }
+
   // Beneath the image: a thumbnail per Frame, the button that adds one, and how long each Frame shows.
   private createFilmstrip(parent: HTMLElement): void {
     const { t } = this;
@@ -940,15 +1102,6 @@ export class ScreenshotEditor extends Modal {
       this.replacementPicker = new ReplacementPicker(this.app, t, this.host.replacementImages,
         (source) => void this.readImage('replace', source));
       this.replacementPicker.show(this.replaceButton);
-    });
-    this.preview = parent.createDiv({ cls: 'editable-screenshots-replacement' });
-    this.preview.createSpan({ text: t.replacementPreview, attr: { role: 'status' } });
-    this.review = this.preview.createEl('label');
-    this.reviewed = this.review.createEl('input', { attr: { type: 'checkbox' } });
-    this.review.createSpan({ text: t.reviewRedactions });
-    this.reviewed.addEventListener('change', () => {
-      this.session?.preview?.confirm(this.session.frame.state, this.reviewed.checked);
-      this.showHint();
     });
     this.intervalSetting = row.createEl('label', { cls: 'editable-screenshots-interval' });
     this.intervalSetting.createSpan({ text: t.intervalLabel });
@@ -1079,14 +1232,55 @@ export class ScreenshotEditor extends Modal {
     if (this.session.deleteFrame(index)) this.showFrame(this.session.current);
   }
 
-  // Pasting an image anywhere in the editor adds it as the Frame after the current one.
+  private async copyFromMenu(): Promise<void> {
+    if (!this.state || !this.selection.length || this.drag || this.saving) return;
+    this.stage.focus();
+    const count = this.selection.length;
+    try {
+      await this.host.markClipboard.copyFromMenu(this.state, this.selection, navigator.clipboard);
+      if (this.opened) this.status.setText(this.t.copiedMarks(count, shortcutLabel(this.t, 'KeyV')));
+    } catch {
+      if (this.opened) this.status.setText(this.t.copyWithKeys(shortcutLabel(this.t, 'KeyC')));
+    }
+  }
+
+  private onCopy = (event: ClipboardEvent): void => {
+    if (event.defaultPrevented || isInputTarget(event.target) || !event.clipboardData || !this.state ||
+        !this.selection.length || this.drag || this.saving) return;
+    this.host.markClipboard.copy(this.state, this.selection, event.clipboardData);
+    event.preventDefault();
+    event.stopPropagation();
+    this.status.setText(this.t.copiedMarks(this.selection.length, shortcutLabel(this.t, 'KeyV')));
+  };
+
+  // An image always adds a Frame, even if marks were copied earlier in this editor.
   private onPaste = (event: ClipboardEvent): void => {
-    if (!this.state || this.saving || this.addingNoteFrames) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.tagName === 'INPUT') return;
+    if (event.defaultPrevented || !this.state || this.drag || this.saving || this.readingImage ||
+        this.addingNoteFrames || isInputTarget(event.target)) return;
     const image = takePastedImage(event, 'frame');
     if (image) void this.addFrame(image.blob);
+    else if (this.host.markClipboard.matches(event.clipboardData)) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.pasteMarks();
+    }
   };
+
+  private pasteMarks(): void {
+    if (!this.session || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    const items = this.host.markClipboard.read(this.session.frame.state.crop);
+    if (!items.length) return;
+    if (!this.host.textAreas() && items.some((item) => item.type === 'text')) {
+      this.status.setText(this.t.enableTextForPaste);
+      return;
+    }
+    this.settle();
+    this.session.paste(items);
+    this.selection = items;
+    this.setTool('select');
+    this.changed();
+    this.stage.focus();
+  }
 
   private chooseFrameSource(): void {
     if (!this.state || this.saving || this.addingNoteFrames || this.framePicker) return;
@@ -1127,7 +1321,7 @@ export class ScreenshotEditor extends Modal {
     if (action === 'replace' && !session.canReplace) return;
     this.settle();
     this.readingImage = true;
-    this.contentEl.inert = true;
+    this.surface.contentEl.inert = true;
     this.updateControls();
     try {
       let capture;
@@ -1146,7 +1340,7 @@ export class ScreenshotEditor extends Modal {
       if (!this.opened) return;
       const shot = await this.decodeFrame(capture.bytes, capture.type);
       if (!shot) return;
-      if (await this.placeReplacement(session, shot)) this.showReplacement(0);
+      if (await this.placeReplacement(session, shot)) this.showForReview(0);
     } catch (error) {
       if (!this.opened) return;
       if (error instanceof CurrentScreenshot) new Notice(this.t.currentScreenshot);
@@ -1157,14 +1351,14 @@ export class ScreenshotEditor extends Modal {
     } finally {
       this.readingImage = false;
       if (this.opened) {
-        this.contentEl.inert = false;
+        this.surface.contentEl.inert = false;
         this.updateControls();
         this.stage.focus();
       }
     }
   }
 
-  private showReplacement(index: number): void {
+  private showForReview(index: number): void {
     this.showFrame(index);
     this.setTool(redactionOutsideCrop(this.state!) ? 'crop' : 'select');
   }
@@ -1213,13 +1407,34 @@ export class ScreenshotEditor extends Modal {
     this.settle();
     this.session.insertFrames(shots);
     this.showFrame(this.session.current);
-    this.setTool(lastDrawingTool);
+    this.setTool(this.host.preferences.drawingTool(this.host.textAreas()));
     this.stage.focus();
     return true;
   }
 
+  private showClipping(): void {
+    // A wholly hidden paste must remain reachable after deselection, Undo or a change of Frame.
+    const view = cropOf(this.state!, this.image);
+    let clipped = clippedItems(this.selection, view);
+    const selected = clipped.size > 0;
+    if (!selected) clipped = clippedItems(this.session!.pastedItems, view);
+    this.clipping.toggle(clipped.size > 0);
+    if (clipped.size) {
+      const items = [...clipped].map(([kind, count]) => `${this.t.outsideKinds[kind]} × ${count}`);
+      const message = this.t.clippedSelection(items.join(', '));
+      if (this.clippedText.textContent !== message) this.clippedText.setText(message);
+      this.fitButton.toggle(selected);
+      this.selectPasted.toggle(!selected);
+    }
+  }
+
   private render(): void {
-    if (!this.state || this.frame) return;
+    if (!this.state) return;
+    // Keep the canvas still while a pointer gesture is in progress.
+    if (!this.drag) this.showClipping();
+    const style = isStyledMark(this.single) ? 'selection' : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
+    this.toolbar.context(style, this.selection.length > 0, this.tool === 'crop', !!this.state.crop);
+    if (this.frame) return;
     const win = this.canvas.ownerDocument.defaultView ?? window;
     this.frame = win.requestAnimationFrame(() => {
       this.frame = 0;
@@ -1236,25 +1451,25 @@ export class ScreenshotEditor extends Modal {
     }
     const cropping = this.tool === 'crop';
     drawShot(this.ctx, this.image, this.state, this.host.style(), {
-      view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selected, firstStep: this.firstStep(),
+      view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selection, firstStep: this.firstStep(),
       textAreas: this.host.textAreas(),
     });
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
   }
 
-  private async save(): Promise<void> {
+  private async save(move: GuideMove = 0): Promise<void> {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
     if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return;
     this.settle();
     const unchecked = this.session.uncheckedFrame;
     if (unchecked !== -1) {
-      this.showReplacement(unchecked);
+      this.showForReview(unchecked);
       this.status.setText(this.t.reviewRequired);
       this.reviewed.focus();
       return;
     }
     this.saving = true;
-    this.contentEl.inert = true;
+    this.surface.contentEl.inert = true;
     this.updateControls();
     try {
       const unchanged = !this.isDirty();
@@ -1276,7 +1491,7 @@ export class ScreenshotEditor extends Modal {
       }
       this.status.setText(this.t.saving);
       await this.host.save(this.session.edited(), unchanged, scope);
-      this.dismiss();
+      this.dismiss(move);
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
       const reason = error instanceof EmbedChanged ? this.t.usageAmbiguous
@@ -1289,7 +1504,7 @@ export class ScreenshotEditor extends Modal {
     } finally {
       this.saving = false;
       if (this.opened) {
-        this.contentEl.inert = false;
+        this.surface.contentEl.inert = false;
         this.updateControls();
         this.stage.focus();
       }
@@ -1299,42 +1514,54 @@ export class ScreenshotEditor extends Modal {
   // Obsidian calls this for Escape instead of close(): Escape first ends a drag, then leaves the tool, and only then
   // closes. The ✕, a click beside the dialog and Cancel go straight to close().
   onEscapeKey(event: KeyboardEvent): void {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing) return;
     event.preventDefault();
-    if (this.state && this.drag) this.onPointerCancel();
-    else if (this.state && this.tool !== 'select') this.setTool('select');
+    if (this.toolbar.inPanel(event.target as Node)) this.toolbar.closePanel();
+    else if (this.state && this.drag) this.onPointerCancel();
+    else if (this.selection.length > 1) {
+      this.selection = [];
+      this.setTool('select');
+    } else if (this.state && this.tool !== 'select') this.setTool('select');
     else this.close();
   }
 
   // Every way out of the editor except Save lands here, and asks before discarding unsaved changes.
-  override close(): void {
-    if (this.closing || !this.state) {
-      super.close();
+  close(): void {
+    this.leave(0);
+  }
+
+  private leave(move: GuideMove, skipping = false): void {
+    if (!this.state) {
+      this.surface.close();
       return;
     }
     if (this.saving || this.readingImage || this.unsavedPrompt) return;
     if (this.drag) this.onPointerCancel();
     if (!this.isDirty()) {
-      super.close();
+      this.guideMove = move;
+      this.surface.close();
       return;
     }
     this.unsavedPrompt = new UnsavedModal(this.app, this.t, this.host.name, (choice) => {
       this.unsavedPrompt = null;
       if (!this.opened) return;
-      if (choice === 'save') void this.save();
-      else if (choice === 'discard') this.dismiss();
+      if (choice === 'save') void this.save(move);
+      else if (choice === 'discard') this.dismiss(move);
       else this.stage.focus();
-    });
+    }, skipping);
     this.unsavedPrompt.open();
   }
 
-  dismiss(): void {
-    this.closing = true;
-    this.close();
+  dismiss(move: GuideMove = 0): void {
+    this.guideMove = move;
+    this.surface.close();
   }
 
-  override onClose(): void {
+  dispose(): void {
     this.opened = false;
+    this.surface.rootEl.removeEventListener('copy', this.onCopy);
+    this.surface.rootEl.removeEventListener('paste', this.onPaste);
+    this.surface.rootEl.removeEventListener('keydown', this.onKey);
     this.framePicker?.close();
     this.replacementPicker?.close();
     this.alignment?.close();
@@ -1342,8 +1569,9 @@ export class ScreenshotEditor extends Modal {
     this.scopePrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
     this.session?.dispose();
-    this.contentEl.empty();
+    this.surface.contentEl.empty();
     this.host.onClosed();
+    this.host.guide?.done(this.guideMove);
   }
 }
 

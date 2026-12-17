@@ -73,6 +73,24 @@ it('draws each line mark in its own colour and scales its stroke without moving 
   expect(calls).toContain('lineTo(94.6,30)');
 });
 
+it('outlines each selected mark, only shows handles for one and keeps the saved image clear of selection UI', () => {
+  const { ctx, calls } = fakeContext(fakeCanvas());
+  const view = { x: 0, y: 0, w: 400, h: 300 };
+  const marks = [highlight, { ...highlight, x: 30, y: 20 }];
+  const shot = state(marks);
+  drawShot(ctx, image, shot, style, { view, selected: marks });
+  expect(calls).toContain('strokeRect(196,96,88,58)');
+  expect(calls).toContain('strokeRect(26,16,88,58)');
+  expect(calls.some((call) => call.startsWith('rect('))).toBe(false);
+  calls.length = 0;
+  drawShot(ctx, image, shot, style, { view, selected: [highlight] });
+  expect(calls.some((call) => call.startsWith('rect('))).toBe(true);
+  expect(calls).not.toContain('strokeRect(26,16,88,58)');
+  calls.length = 0;
+  drawShot(ctx, image, shot, style, { view });
+  expect(calls.filter((call) => call.startsWith('strokeRect'))).toEqual(['strokeRect(200,100,80,50)', 'strokeRect(30,20,80,50)']);
+});
+
 describe('drawing a pixelated area', () => {
   beforeEach(() => {
     vi.stubGlobal('createEl', () => fakeCanvas());
