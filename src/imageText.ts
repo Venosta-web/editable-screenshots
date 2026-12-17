@@ -1,6 +1,8 @@
 // Image text sections in a note's Markdown (ADR 0008): finding the embedded Screenshots, reading the sections the
 // plugin wrote, and writing them again beneath their embeds. Nothing here touches Obsidian.
 
+import type { NoteEmbed } from './notes';
+
 export const calloutType = 'image-text';
 
 /**
@@ -198,13 +200,12 @@ interface Embed {
   path: string;
 }
 
-// The Screenshots a note embeds, each with the first line that embeds it.
-function embeds(lines: string[], resolve: Resolve): Embed[] {
-  const seen = new Set<string>();
-  const found: Embed[] = [];
+/** Source positions for live editor text, before Obsidian updates its metadata. */
+export function noteEmbeds(lines: readonly string[]): NoteEmbed[] {
+  const found: NoteEmbed[] = [];
   let fenced: string | null = null;
-  lines.forEach((line, index) => {
-    const marker = fence.exec(line)?.[1];
+  lines.forEach((text, line) => {
+    const marker = fence.exec(text)?.[1];
     if (fenced) {
       if (marker && marker[0] === fenced[0] && marker.length >= fenced.length) fenced = null;
       return;
@@ -213,14 +214,24 @@ function embeds(lines: string[], resolve: Resolve): Embed[] {
       fenced = marker;
       return;
     }
-    if (containerPrefix(line) === null) return;
-    for (const link of embedLinks(line)) {
-      const path = resolve(link);
-      if (!path || seen.has(path)) continue;
-      seen.add(path);
-      found.push({ line: index, path });
+    for (const { link, at, end } of embedLinksAt(text)) {
+      found.push({ line, ch: at, original: text.slice(at, end), link });
     }
   });
+  return found;
+}
+
+// Usage includes table cells. Only the Image text writer needs a place for a section below the line.
+function embeds(lines: string[], resolve: Resolve): Embed[] {
+  const seen = new Set<string>();
+  const found: Embed[] = [];
+  for (const { line, link } of noteEmbeds(lines)) {
+    if (containerPrefix(lines[line] ?? '') === null) continue;
+    const path = resolve(link);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    found.push({ line, path });
+  }
   return found;
 }
 

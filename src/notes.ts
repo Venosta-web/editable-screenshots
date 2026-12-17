@@ -4,7 +4,10 @@
 /** An embed as a note's metadata lists it: the link as written, and where it starts in the note. */
 export interface NoteEmbed {
   link: string;
-  offset: number;
+  original: string;
+  /** Zero-based source position of the exclamation mark. */
+  line: number;
+  ch: number;
 }
 
 export interface NotesPort {

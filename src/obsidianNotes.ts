@@ -11,7 +11,9 @@ export class ObsidianNotes implements NotesPort {
   }
 
   embedsIn(note: string): NoteEmbed[] {
-    return (this.app.metadataCache.getCache(note)?.embeds ?? []).map(({ link, position }) => ({ link, offset: position.start.offset }));
+    return (this.app.metadataCache.getCache(note)?.embeds ?? []).map(({ link, original, position }) => ({
+      link, original, line: position.start.line, ch: position.start.col,
+    }));
   }
 
   resolve(link: string, from: string): string | null {
@@ -32,10 +34,18 @@ export class ObsidianNotes implements NotesPort {
     return this.app.vault.cachedRead(file);
   }
 
-  async process(note: string, change: (text: string) => string): Promise<boolean> {
-    const view = this.app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view)
+  private sourceView(note: string): MarkdownView | undefined {
+    return this.app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view)
       .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.file?.path === note
         && candidate.getMode() === 'source');
+  }
+
+  liveText(note: string): string | undefined {
+    return this.sourceView(note)?.editor.getValue();
+  }
+
+  async process(note: string, change: (text: string) => string): Promise<boolean> {
+    const view = this.sourceView(note);
     if (view) {
       const { editor } = view;
       const current = editor.getValue();

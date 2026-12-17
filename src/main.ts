@@ -1,11 +1,12 @@
 import {
-  Menu, Modal, Notice, Plugin, Setting, TFile, getLanguage, type App, type Editor, type MarkdownFileInfo,
+  MarkdownView, Menu, Modal, Notice, Plugin, Setting, TFile, getLanguage, type App, type Editor, type MarkdownFileInfo,
   type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { draftScreenshot, takePastedImage } from './draft';
 import { ScreenshotEditor, type EditorHost, type NoteImage, type NoteImageGroup } from './editor';
-import { Embeds, refreshImages } from './embeds';
+import { EmbedLocations } from './embedLocation';
+import { Embeds, refreshImages, type EmbedTarget } from './embeds';
 import { ObsidianNotes } from './obsidianNotes';
 import { framePickerNotes, listOnce } from './noteImages';
 import { baseName, pastedImageName, screenshotBaseName } from './files';
@@ -65,12 +66,6 @@ class OutsideEditModal extends Modal {
   }
 }
 
-interface EditContext {
-  /** The note the image was opened from, for naming a pasted image. */
-  notePath?: string;
-  line?: number;
-}
-
 export default class EditableScreenshots extends Plugin implements SettingsHost {
   override settings!: Settings;
   private editor: ScreenshotEditor | null = null;
@@ -87,6 +82,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private pairing!: OriginalPairing;
   /** Which notes embed a Screenshot, and which Screenshots a note embeds. */
   private embeds!: Embeds;
+  private notes!: ObsidianNotes;
+  private readonly locations = new EmbedLocations();
+  private menuShot: EmbeddedScreenshot | null = null;
   private imageText!: ImageTextIndexer;
   /** Index embedded images, Stop, Remove image text, Language data and whether this device indexes. */
   indexing!: IndexingRun;
@@ -101,8 +99,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       stepFallback: defaultStepStyleOf(this.settings),
       legacyLineColour: this.settings.markColour,
     }));
-    const notes = new ObsidianNotes(this.app);
-    this.embeds = new Embeds(notes, (path) => this.store.isScreenshot(path));
+    this.notes = new ObsidianNotes(this.app);
+    this.embeds = new Embeds(this.notes, (path) => this.store.isScreenshot(path));
     const clock: Clock = {
       now: () => Date.now(),
       setTimeout: (run, delay) => window.setTimeout(run, delay),
@@ -117,7 +115,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const t = strings();
     this.imageText = new ImageTextIndexer({
       store: this.store,
-      notes,
+      notes: this.notes,
       embeds: this.embeds,
       clock,
       indexing: () => this.settings.imageText && this.indexing.here(),
@@ -148,22 +146,29 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     });
     this.addCommand({ id: 'remove-image-text', name: t.removeImageText, callback: () => void this.indexing.remove() });
     this.addCommand({ id: 'import-language-data', name: t.importLanguageData, callback: () => void this.indexing.importLanguageData() });
+    this.registerMarkdownPostProcessor((el, context) => this.locations.register(el, context));
+    this.registerEvent(this.app.metadataCache.on('resolved', () => this.editor?.refreshUsage()));
     this.registerEvent(this.app.metadataCache.on('changed', (file) => this.imageText.noteChanged(file.path)));
 
     this.addCommand({
       id: 'edit-screenshot',
       name: t.editScreenshot,
       editorCheckCallback: (checking, editor, info) => {
-        const file = info.file ? this.screenshotAtCursor(editor, info.file) : null;
-        if (checking) return Boolean(file);
-        if (file) this.editScreenshot(file, { notePath: info.file?.path, line: editor.getCursor().line });
+        const cursor = editor.getCursor();
+        if (!info.file || !editor.getLine(cursor.line).includes('![')) return false;
+        const shot = this.embeds.atCursor(info.file.path, editor.getValue(), cursor);
+        if (!shot) return false;
+        if (checking) return true;
+        const file = this.app.vault.getFileByPath(shot.path);
+        if (file) this.editScreenshot(file, shot.target);
         return true;
       },
     });
 
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
       if (this.isScreenshot(file)) {
-        menu.addItem((item) => item.setTitle(t.editScreenshot).setIcon('pencil').onClick(() => this.editScreenshot(file)));
+        const target = this.menuShot?.file === file ? this.menuShot.target : undefined;
+        menu.addItem((item) => item.setTitle(t.editScreenshot).setIcon('pencil').onClick(() => this.editScreenshot(file, target?.())));
       }
     }));
     this.registerEvent(this.app.workspace.on('editor-paste', (event, editor, info) => this.handlePaste(event, editor, info)));
@@ -228,11 +233,20 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private watchWindow(doc: Document): void {
     if (this.editButtons.has(doc)) return;
     this.updateImageTextVisibility(doc);
+    // Obsidian can handle the event first and fire file-menu with just the file. Capture the clicked embed
+    // for that event only, so a subsequent file-explorer menu never inherits a note selection.
+    this.registerDomEvent(doc, 'contextmenu', (event) => {
+      const node = event.target as Node | null;
+      const embed = node?.nodeType === Node.ELEMENT_NODE
+        ? (node as Element).closest<HTMLElement>('.internal-embed.image-embed') : null;
+      this.menuShot = embed ? this.screenshotForEmbed(embed) : null;
+      window.setTimeout(() => { this.menuShot = null; }, 0);
+    }, { capture: true });
     this.registerDomEvent(doc, 'contextmenu', (event) => this.handleImageMenu(event));
     const button = new EditButton(doc, {
       enabled: () => this.settings.editButton && !this.editor,
       screenshotFor: (embed) => this.screenshotForEmbed(embed),
-      open: ({ file, notePath }) => this.editScreenshot(file, { notePath }),
+      open: ({ file, target }) => this.editScreenshot(file, target?.()),
       label: () => strings().editScreenshot,
     });
     this.editButtons.set(doc, button);
@@ -275,7 +289,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     if (this.app.vault.getFileByPath(path)) void this.imageText.screenshotChanged(path);
   }
 
-  editScreenshot(file: TFile, context: EditContext = {}): void {
+  editScreenshot(file: TFile, target?: EmbedTarget): void {
     if (this.editor || this.preparing) return;
     this.preparing = true;
     this.prepare(file)
@@ -284,8 +298,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           name: file.name,
           draft: false,
           load: () => this.store.load(file.path),
-          save: (edited, unchanged) => this.saveScreenshot(file, edited, unchanged, context),
-          noteImages: () => this.noteFrameImages(file, context.notePath),
+          save: (edited, unchanged) => this.saveScreenshot(file, edited, unchanged, target),
+          noteImages: () => this.noteFrameImages(file, target?.note),
+          usage: () => this.usageFor(file, target),
         });
       })
       .catch((error: unknown) => {
@@ -323,7 +338,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return new Promise((resolve) => new OutsideEditModal(this.app, strings(), file.name, restoreFrom, resolve).open());
   }
 
-  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages'>): void {
+  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),
@@ -413,56 +428,54 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   // Right-click on an embedded image in reading view or live preview.
   private handleImageMenu(event: MouseEvent): void {
-    if (event.defaultPrevented) return;
-    // Checked by node type rather than instanceof, which misses an Element of a popout window before Obsidian 1.16.
-    const node = event.target as Node | null;
-    const target = node?.nodeType === Node.ELEMENT_NODE ? node as Element : null;
-    const embed = target?.closest('.internal-embed.image-embed');
-    const shot = embed ? this.screenshotForEmbed(embed) : null;
-    if (!shot) return;
-    const { file, notePath } = shot;
+    if (event.defaultPrevented || !this.menuShot) return;
+    const { file, target } = this.menuShot;
     event.preventDefault();
     new Menu()
       .addItem((item) => item.setTitle(strings().editScreenshot).setIcon('pencil')
-        .onClick(() => this.editScreenshot(file, { notePath })))
+        .onClick(() => this.editScreenshot(file, target?.())))
       .showAtMouseEvent(event);
   }
 
   // The Screenshot an image embed shows, resolved from the note whose view holds the embed.
-  private screenshotForEmbed(embed: Element): EmbeddedScreenshot | null {
+  private screenshotForEmbed(embed: HTMLElement): EmbeddedScreenshot | null {
     const link = embed.getAttribute('src');
     if (!link) return null;
     const view = this.app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view)
-      .find((candidate) => candidate.containerEl.contains(embed));
-    const notePath = (view as { file?: TFile | null } | undefined)?.file?.path ?? '';
-    const path = this.embeds.screenshotFor(link, notePath);
+      .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.containerEl.contains(embed));
+    const note = view?.file?.path;
+    const path = this.embeds.screenshotFor(link, note ?? '');
     const file = path ? this.app.vault.getFileByPath(path) : null;
-    return file ? { file, notePath } : null;
+    if (!file) return null;
+    if (!view || !note) return { file };
+    const location = this.locations.locate(embed, view.editor, note, (src) => this.embeds.screenshotFor(src, note) === path);
+    const text = view.getViewData();
+    return { file, target: () => this.embeds.rendered(note, text, file.path, location) };
   }
 
-  private screenshotAtCursor(editor: Editor, note: TFile): TFile | null {
-    const cursor = editor.getCursor();
-    const path = this.embeds.screenshotAt(note.path, editor.getLine(cursor.line), cursor.ch);
-    return path ? this.app.vault.getFileByPath(path) : null;
+  private usageFor(file: TFile, target?: EmbedTarget) {
+    return this.embeds.usage(file.path, target, target && this.notes.liveText(target.note));
   }
 
-  private async saveScreenshot(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, context: EditContext): Promise<void> {
+  private async saveScreenshot(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, target?: EmbedTarget): Promise<void> {
     if (unchanged) return;
     const { path } = await this.store.save(file.path, edited);
     // The modify event can arrive before the marks record, particularly on an area-only edit.
     await this.imageText.screenshotChanged(path);
-    await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, context);
+    await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, target);
   }
 
   // An image Obsidian pasted as `Pasted image …` gets its note and heading name when it is first saved.
-  private async renamePastedImage(file: TFile, { notePath, line }: EditContext): Promise<void> {
+  private async renamePastedImage(file: TFile, selection?: EmbedTarget): Promise<void> {
     if (!this.settings.renamePasted || !pastedImageName.test(file.basename)) return;
     const { vault, fileManager } = this.app;
-    const embeddedIn = this.embeds.notesEmbedding(file.path)[0];
-    const note = vault.getFileByPath(notePath ?? '') ?? vault.getFileByPath(embeddedIn ?? '');
+    const usage = this.usageFor(file, selection);
+    if (usage.ambiguous) return;
+    const path = selection?.note ?? usage.notes[0]?.note;
+    const note = path && vault.getFileByPath(path);
     if (!note) return;
-    const markdown = await vault.cachedRead(note);
-    const at = line ?? markdown.split('\n').findIndex((text) => text.includes(`[[${file.name}`) || text.includes(`[[${file.path}`));
+    const markdown = this.notes.liveText(note.path) ?? await vault.cachedRead(note);
+    const at = usage.selected?.line ?? usage.notes[0]?.occurrences[0]?.line ?? -1;
     const base = screenshotBaseName(note.basename, markdown, at);
     const folder = file.parent && !file.parent.isRoot() ? `${file.parent.path}/` : '';
     let target = `${folder}${base}.${file.extension}`;

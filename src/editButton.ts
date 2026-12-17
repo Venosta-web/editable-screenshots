@@ -1,16 +1,18 @@
 import { setIcon, setTooltip, type TFile } from 'obsidian';
+import type { EmbedTarget } from './embeds';
 import { editButtonPlace, embedActionsSelector, keepsEditButton } from './editButtonPlace';
 
 /** A Screenshot found behind an embed, and the note it is embedded in. */
 export interface EmbeddedScreenshot {
   file: TFile;
-  notePath: string;
+  /** Resolve the captured position only when the author actually opens the editor. */
+  target?: () => EmbedTarget;
 }
 
 export interface EditButtonHost {
   enabled(): boolean;
   /** The Screenshot an embed shows, or null when the editor cannot open it. */
-  screenshotFor(embed: Element): EmbeddedScreenshot | null;
+  screenshotFor(embed: HTMLElement): EmbeddedScreenshot | null;
   open(shot: EmbeddedScreenshot): void;
   label(): string;
 }
@@ -84,7 +86,7 @@ export class EditButton {
 
   private screenshotUnder(image: HTMLImageElement): EmbeddedScreenshot | null {
     if (!this.host.enabled()) return null;
-    const embed = image.closest(embedSelector);
+    const embed = image.closest<HTMLElement>(embedSelector);
     if (!embed || !embed.closest(viewSelector) || embed.closest(excludedSelector)) return null;
     return this.host.screenshotFor(embed);
   }
