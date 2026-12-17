@@ -210,6 +210,53 @@
   margin-block: var(--size-4-3);
 }
 
+.editable-screenshots-export .modal-content {
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-export-files {
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.editable-screenshots-export-files div {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-export-files > div:first-child {
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-export-files > :not(:first-child),
+.editable-screenshots-export-files details div {
+  margin-inline-start: var(--size-4-5);
+  margin-top: var(--size-4-1);
+}
+
+.editable-screenshots-export-files summary {
+  cursor: pointer;
+}
+
+.editable-screenshots-export-files details,
+.editable-screenshots-export-warnings {
+  font-size: var(--font-ui-small);
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+.editable-screenshots-export-warnings {
+  border-inline-start: 3px solid var(--text-warning);
+  padding-inline-start: var(--size-4-3);
+  margin-bottom: var(--size-4-3);
+}
+
+.editable-screenshots-export-warnings ul {
+  margin-block: var(--size-4-1) var(--size-4-2);
+}
+
 /* Keep the selection in view while the author corrects a command. */
 .editable-screenshots-extract {
   flex-basis: 22rem;

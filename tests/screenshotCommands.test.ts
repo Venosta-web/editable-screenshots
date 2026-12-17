@@ -1,13 +1,16 @@
 import type { App, Command, Editor, MarkdownFileInfo, PluginManifest } from 'obsidian';
 import { describe, expect, it, vi } from 'vitest';
+import { ExportModal } from '../src/exportModal';
 import EditableScreenshots from '../src/main';
 
 // Register the actual command callbacks without starting the OCR worker or watching a window.
 vi.mock('../src/ocr/indexer', () => ({ ImageTextIndexer: class {} }));
 vi.mock('../src/editButton', () => ({ EditButton: class {} }));
+vi.mock('../src/exportModal', () => ({ ExportModal: vi.fn(class { open() {} }) }));
 vi.mock('obsidian', () => ({
   getLanguage: () => 'en',
   getLinkpath: (path: string) => path,
+  MarkdownView: class {},
   Modal: class {},
   FuzzySuggestModal: class {},
   PluginSettingTab: class {},
@@ -26,11 +29,13 @@ async function setup() {
   const files = new Set(['a.png', 'b.webp', '_originals/b.frames/sequence.json', '_originals/a.png']);
   const file = (path: string) => files.has(path) ? { path } : null;
   const doc = { body: { classList: { toggle() {} } }, defaultView: {} };
+  const active = vi.fn<() => object | null>(() => null);
+  const readBinary = vi.fn(async () => new ArrayBuffer(0));
   const app = {
     loadLocalStorage: () => null,
-    vault: { on() {}, getFileByPath: file },
+    vault: { on() {}, getFileByPath: file, readBinary },
     metadataCache: { on() {}, getFirstLinkpathDest: file },
-    workspace: { on() {}, onLayoutReady() {}, containerEl: { doc } },
+    workspace: { on() {}, onLayoutReady() {}, containerEl: { doc }, getActiveViewOfType: active },
   } as unknown as App;
   const plugin = new EditableScreenshots(app, {} as PluginManifest);
   const commands = vi.spyOn(plugin, 'addCommand');
@@ -43,8 +48,29 @@ async function setup() {
     } as unknown as Editor;
     return registered.get(id)!.editorCheckCallback!(checking, editor, { file: { path: 'Guide.md' } } as MarkdownFileInfo);
   };
-  return { registered, open, run };
+  return { registered, open, run, active, readBinary };
 }
+
+it('plans an export from the active editor and reads finished attachments only on demand', async () => {
+  const { registered, active, readBinary } = await setup();
+  const command = registered.get('export-documentation')!.checkCallback!;
+  expect(command(true)).toBe(false);
+  const getValue = vi.fn(() => 'Unsaved ![[a.png]] ![[_originals/a.png]] ![[gone.jpg]]');
+  active.mockReturnValue({ file: { path: 'Guide.md' }, getMode: () => 'source', editor: { getValue } });
+  expect(command(true)).toBe(true);
+  expect(ExportModal).not.toHaveBeenCalled();
+  expect(command(false)).toBe(true);
+  expect(command(true)).toBe(false);
+  const host = vi.mocked(ExportModal).mock.calls[0]![2];
+  const exportPlan = await host.plan();
+  expect(exportPlan.markdown).toBe('Unsaved ![a.png](images/a.png) (Attachment excluded) (Missing attachment)');
+  expect(exportPlan.images).toEqual([{ name: 'a.png', source: 'a.png' }]);
+  expect(readBinary).not.toHaveBeenCalled();
+  await host.read(exportPlan.images[0]!.source);
+  expect(readBinary).toHaveBeenCalledExactlyOnceWith({ path: 'a.png' });
+  host.closed();
+  expect(command(true)).toBe(true);
+});
 
 describe('Screenshot commands at the cursor', () => {
   it('offers the guide preview only for embedded screenshots and leaves the image editor closed when checking', async () => {
