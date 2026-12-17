@@ -3,13 +3,12 @@ import {
   type TAbstractFile,
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
-import { ScreenshotEditor, type NoteImage, type NoteImageGroup } from './editor';
+import { draftScreenshot, takePastedImage } from './draft';
+import { ScreenshotEditor, type EditorHost, type NoteImage, type NoteImageGroup } from './editor';
 import { Embeds, refreshImages } from './embeds';
 import { ObsidianNotes } from './obsidianNotes';
 import { framePickerNotes, listOnce } from './noteImages';
-import {
-  baseName, parentPath, pastedExtensions, pastedImageBaseName, pastedImageName, screenshotBaseName,
-  } from './files';
+import { baseName, pastedImageName, screenshotBaseName } from './files';
 import { fingerprintOf } from './fingerprint';
 import { strings, type Strings } from './i18n';
 import { ImageTextIndexer } from './ocr/indexer';
@@ -17,9 +16,10 @@ import { IndexingRun } from './ocr/indexingRun';
 import { obsidianIndexingUi } from './ocr/ui';
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
+import { isSequenceRecord, originalForMarks, screenshotForFrames, screenshotForOriginal } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { OriginalPairing, type Clock } from './store/pairing';
-import { ScreenshotStore, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
+import { ScreenshotStore, StoreError, type EditedFrame, type RestoreSource, type ScreenshotFrames } from './store/store';
 import { isAnimatedImage } from './webp';
 import {
   SettingsTab, defaultLineStyleOf, defaultStepStyleOf, readSettings, storedPixelation,
@@ -125,6 +125,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       secondLanguage: () => this.settings.imageTextLanguage,
       appLanguage: () => getLanguage(),
       areasOnly: () => this.settings.textAreasOnly,
+      onCleanupFailed: (note) => new Notice(strings().imageTextCleanupFailed(note)),
     });
     this.indexing = new IndexingRun({
       indexer: this.imageText,
@@ -181,10 +182,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     // Obsidian does not redraw an embedded image when its file changes, so a saved Screenshot would keep
     // its old pixels in every open note. The event comes after the file's mtime is updated.
     this.registerEvent(this.app.vault.on('modify', (file) => {
+      this.recordChanged(file);
       if (!this.isScreenshot(file)) return;
       refreshImages(this.editButtons.keys(), this.app.vault.getResourcePath(file));
       // Saved in the editor, changed outside it, or arrived through sync: its text may have changed too.
-      this.imageText.screenshotChanged(file.path);
+      void this.imageText.screenshotChanged(file.path);
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
       if (file instanceof TFile) this.pairing.deleted(file.path);
@@ -194,9 +196,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.app.workspace.iterateAllLeaves((leaf) => this.watchWindow(leaf.view.containerEl.doc));
       // Obsidian reports every file as created while the vault loads, so only later ones count.
       this.registerEvent(this.app.vault.on('create', (file) => {
+        this.recordChanged(file);
         if (!this.isScreenshot(file)) return;
         this.pairing.created(file.path);
-        this.imageText.screenshotChanged(file.path);
+        void this.imageText.screenshotChanged(file.path);
       }));
       if (storedPixelation(data) === null) void this.choosePixelation();
       this.imageText.learnEmbeds();
@@ -257,14 +260,37 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return file instanceof TFile && this.store.isScreenshot(file.path);
   }
 
+  // Sync may deliver only the changed Text recognition areas, with identical Screenshot bytes.
+  private recordChanged(file: TAbstractFile): void {
+    if (!(file instanceof TFile) || file.extension !== 'json' || !file.parent) return;
+    const folder = this.settings.originalsFolder;
+    let path: string;
+    if (file.parent.name === folder) {
+      const original = originalForMarks(file.path, file.parent.children.map((child) => child.path));
+      if (!original) return;
+      path = screenshotForOriginal(original);
+    } else if (file.parent.parent?.name === folder && isSequenceRecord(file.path)) {
+      path = screenshotForFrames(file.path);
+    } else return;
+    if (this.app.vault.getFileByPath(path)) void this.imageText.screenshotChanged(path);
+  }
+
   editScreenshot(file: TFile, context: EditContext = {}): void {
     if (this.editor || this.preparing) return;
     this.preparing = true;
     this.prepare(file)
-      .then((open) => { if (open) this.openEditor(file, context); })
+      .then((open) => {
+        if (open) this.openEditor({
+          name: file.name,
+          draft: false,
+          load: () => this.store.load(file.path),
+          save: (edited, unchanged) => this.saveScreenshot(file, edited, unchanged, context),
+          noteImages: () => this.noteFrameImages(file, context.notePath),
+        });
+      })
       .catch((error: unknown) => {
         console.error('Editable Screenshots: the screenshot could not be prepared', error);
-        new Notice(strings().openFailed);
+        new Notice(error instanceof StoreError && error.kind === 'unsupported' ? strings().unsupportedFormat : strings().openFailed);
       })
       .finally(() => { this.preparing = false; });
   }
@@ -282,6 +308,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       }
       opened = await this.store.keep(file.path, opened.restoreFrom);
     }
+    if (opened.kind === 'unsupported') {
+      new Notice(strings().unsupportedFormat);
+      return false;
+    }
     if (opened.kind === 'animated') {
       new Notice(strings().animatedRefused);
       return false;
@@ -293,11 +323,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return new Promise((resolve) => new OutsideEditModal(this.app, strings(), file.name, restoreFrom, resolve).open());
   }
 
-  private openEditor(file: TFile, context: EditContext): void {
-    this.editor = new ScreenshotEditor(this.app, file, {
-      load: (image) => this.store.load(image.path),
-      save: (image, edited, unchanged) => this.saveScreenshot(image, edited, unchanged, context),
-      noteImages: () => this.noteFrameImages(file, context.notePath),
+  private openEditor(source: Pick<EditorHost, 'name' | 'draft' | 'load' | 'save' | 'noteImages'>): void {
+    this.editor = new ScreenshotEditor(this.app, {
+      ...source,
       noteFrame: ({ file: image, fingerprint }) => this.store.frameFromNoteImage(image.path, fingerprint),
       frameFromBytes: (bytes, type) => this.store.frameFromBytes(bytes, type),
       copyFrame: (shot) => this.store.copyOf(shot),
@@ -322,10 +350,10 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   // The Note images the Add Frame picker offers for `current`, by note; see framePickerNotes for which notes.
-  private async noteFrameImages(current: TFile, openedFrom?: string): Promise<NoteImageGroup[]> {
+  private async noteFrameImages(current: TFile | null, openedFrom?: string): Promise<NoteImageGroup[]> {
     const { vault, workspace } = this.app;
     const opened = openedFrom ? vault.getFileByPath(openedFrom) : null;
-    const embedding = opened ? [] : this.embeds.notesEmbedding(current.path);
+    const embedding = opened || !current ? [] : this.embeds.notesEmbedding(current.path);
     const paths = framePickerNotes(opened?.path ?? null, workspace.getActiveFile()?.path ?? null, embedding);
     const notes = paths.flatMap((path) => vault.getFileByPath(path) ?? []);
     const groups: NoteImageGroup[] = [];
@@ -333,12 +361,12 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return listOnce(groups, ({ file }) => file.path);
   }
 
-  private async noteImagesIn(note: TFile, current: TFile): Promise<NoteImage[]> {
+  private async noteImagesIn(note: TFile, current: TFile | null): Promise<NoteImage[]> {
     const { vault } = this.app;
     const images: NoteImage[] = [];
     for (const path of this.embeds.screenshotsIn(note.path)) {
       const file = vault.getFileByPath(path);
-      if (!file || path === current.path) continue;
+      if (!file || path === current?.path) continue;
       try {
         // A Frame must be a still image. Inspect the displayed file, including for plugin-made sequences.
         const bytes = await vault.readBinary(file);
@@ -350,38 +378,37 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     return images;
   }
 
-  // Pasting a single image saves it as an attachment and opens the editor. Everything else keeps Obsidian's paste.
+  // Review a single pasted image in memory. Everything else keeps Obsidian's paste.
   private handlePaste(event: ClipboardEvent, editor: Editor, info: MarkdownFileInfo): void {
     const note = info.file;
-    if (event.defaultPrevented || !this.settings.openOnPaste || !note) return;
-    const files = [...(event.clipboardData?.files ?? [])];
-    const extension = files.length === 1 && files[0] ? pastedExtensions.get(files[0].type) : undefined;
-    if (!extension || !files[0]) return;
-    event.preventDefault();
-    void this.pasteScreenshot(files[0], extension, editor, note);
-  }
-
-  private async pasteScreenshot(blob: Blob, extension: string, editor: Editor, note: TFile): Promise<void> {
-    const { vault, fileManager } = this.app;
-    const line = editor.getCursor('from').line;
-    let file: TFile;
-    try {
-      const base = this.settings.renamePasted
-        ? screenshotBaseName(note.basename, editor.getValue(), line)
-        : pastedImageBaseName(new Date());
-      const path = await fileManager.getAvailablePathForAttachment(`${base}.${extension}`, note.path);
-      const folder = parentPath(path);
-      if (folder && !vault.getFolderByPath(folder)) await vault.createFolder(folder);
-      file = await vault.createBinary(path, await blob.arrayBuffer());
-      this.pastedFiles.add(file.path);
-    } catch (error) {
-      console.error('Editable Screenshots: the screenshot could not be pasted', error);
+    if (!note) return;
+    const image = takePastedImage(event, this.settings.openOnPaste ? 'draft' : 'ordinary');
+    if (!image) return;
+    if (this.editor || this.preparing) {
       new Notice(strings().pasteFailed);
       return;
     }
-    const link = fileManager.generateMarkdownLink(file, note.path);
-    editor.replaceSelection(link.startsWith('!') ? link : `!${link}`);
-    this.editScreenshot(file, { notePath: note.path, line });
+    const { vault, fileManager } = this.app;
+    const notePath = note.path;
+    const viewEditor = info.editor;
+    const draft = draftScreenshot(image.blob, image.extension, this.settings.renamePasted ? note.basename : null, this.store, {
+      editor,
+      current: () => info.file === note && (!viewEditor || info.editor === editor) && vault.getFileByPath(notePath) === note,
+      availablePath: (name) => fileManager.getAvailablePathForAttachment(name, notePath),
+      ensureFolder: async (folder) => {
+        if (!vault.getFolderByPath(folder)) await vault.createFolder(folder);
+      },
+      link: (path) => {
+        const file = vault.getFileByPath(path);
+        if (!file) throw new Error('The saved attachment could not be found');
+        return fileManager.generateMarkdownLink(file, notePath);
+      },
+    });
+    this.openEditor({
+      ...draft,
+      save: async (edited) => { this.pastedFiles.add(await draft.save(edited)); },
+      noteImages: () => this.noteFrameImages(null, notePath),
+    });
   }
 
   // Right-click on an embedded image in reading view or live preview.
@@ -422,6 +449,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   private async saveScreenshot(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean, context: EditContext): Promise<void> {
     if (unchanged) return;
     const { path } = await this.store.save(file.path, edited);
+    // The modify event can arrive before the marks record, particularly on an area-only edit.
+    await this.imageText.screenshotChanged(path);
     await this.renamePastedImage(this.app.vault.getFileByPath(path) ?? file, context);
   }
 

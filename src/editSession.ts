@@ -28,6 +28,8 @@ export class EditSession {
   private future: string[] = [];
   /** Every Shot the session has held, by key, so a snapshot can name it. */
   private readonly held = new Map<number, Shot>();
+  // Redacting on Save can replace a bitmap still shared by a duplicate or held for Undo.
+  private readonly images = new Set<ImageBitmap>();
   private readonly keys = new WeakMap<Shot, number>();
   private readonly initial: string;
   private disposed = false;
@@ -181,14 +183,17 @@ export class EditSession {
 
   /** What saving writes: the Frames in order and the interval. */
   edited(): ScreenshotFrames<EditedFrame> {
-    return { frames: [...this.list], interval: this.wait };
+    for (const { shot } of this.list) this.images.add(shot.image);
+    return { frames: this.list.map(({ shot, state }) => ({ shot, state: structuredClone(state) })), interval: this.wait };
   }
 
   /** Closes every image the session held, once each: a duplicate shares its image. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const image of new Set([...this.held.values()].map((shot) => shot.image))) image.close();
+    for (const shot of this.held.values()) this.images.add(shot.image);
+    for (const image of this.images) image.close();
+    this.images.clear();
   }
 
   private hold(shot: Shot): Shot {

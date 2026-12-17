@@ -4,7 +4,7 @@ import {
   type Annotations, type HandlePoint, type Item, type LineMark, type Mark, type Rect, type TextArea,
 } from './marks';
 import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
-import type { StepColours } from './stepStyle';
+import { isColour, type StepColours } from './stepStyle';
 
 export interface MarkStyle {
   font: string;
@@ -41,7 +41,13 @@ function drawHandles(ctx: Canvas2D, handles: HandlePoint[], unit: number): void 
 
 function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: number, number: number | undefined, style: MarkStyle) {
   ctx.save();
-  if (mark.type === 'pixelate') {
+  if (mark.type === 'redact') {
+    // Cover every touched source pixel. Fractional edges would blend in the very pixels being removed.
+    const x = Math.floor(mark.x);
+    const y = Math.floor(mark.y);
+    ctx.fillStyle = isColour(mark.fill) ? mark.fill : '#000000';
+    ctx.fillRect(x, y, Math.ceil(mark.x + mark.w) - x, Math.ceil(mark.y + mark.h) - y);
+  } else if (mark.type === 'pixelate') {
     const block = Math.max(8, Math.round(10 * unit));
     const { x, y, w, h } = mark;
     if (w >= 1 && h >= 1) {
@@ -248,13 +254,14 @@ export async function reencode(image: ImageBitmap, type: string, failure: string
   return encode(canvas, type, failure);
 }
 
-// The Original with every pixelation burned in, uncropped and without the other marks (Secure pixelation).
+// The Original with every pixelation burned in, uncropped. Preserve solid Redactions even across block boundaries.
 // Blocks are sized for the crop, as in the Screenshot, so both show the same coarse pixels.
 export async function burnPixelation(image: ImageBitmap, state: Annotations, style: MarkStyle, type: string, failure: string): Promise<ArrayBuffer> {
   const { canvas, ctx } = newCanvas(image.width, image.height, failure);
   const unit = shotUnit(cropOf(state, image).w);
   ctx.drawImage(image, 0, 0);
   for (const mark of state.marks) if (mark.type === 'pixelate') drawMark(ctx, image, mark, unit, undefined, style);
+  for (const mark of state.marks) if (mark.type === 'redact') drawMark(ctx, image, mark, unit, undefined, style);
   return encode(canvas, type, failure);
 }
 

@@ -12,9 +12,10 @@ export interface StepMark extends StepStyle { type: 'step'; x: number; y: number
 export interface ArrowMark extends LineStyle { type: 'arrow'; x1: number; y1: number; x2: number; y2: number }
 export interface HighlightMark extends Rect, LineStyle { type: 'highlight' }
 export type LineMark = ArrowMark | HighlightMark;
-export type StyledMark = StepMark | LineMark;
+export interface RedactionMark extends Rect { type: 'redact'; fill: string }
+export type StyledMark = StepMark | LineMark | RedactionMark;
 export interface PixelateMark extends Rect { type: 'pixelate' }
-export type Mark = StepMark | ArrowMark | HighlightMark | PixelateMark;
+export type Mark = StyledMark | PixelateMark;
 export type MarkType = Mark['type'];
 
 // A Text area limits Recognized text to what the Screenshot shows inside it (ADR 0012). It is not a Mark: the
@@ -23,21 +24,25 @@ export interface TextArea extends Rect { type: 'text' }
 // Anything the editor can select, move and resize.
 export type Item = Mark | TextArea;
 
+// Stills and sequences share the Editing format (ADR 25).
+export const editingFormatVersion = 2;
+
 export interface Annotations {
-  version: 1;
+  version: 1 | typeof editingFormatVersion;
   crop: Rect | null;
   marks: Mark[];
   textAreas: TextArea[];
 }
 
-// Marks are drawn in this order, so steps and arrows always sit on top of highlights and pixelation.
-export const markOrder: MarkType[] = ['pixelate', 'highlight', 'arrow', 'step'];
+// A Redaction covers everything underneath it, including other marks.
+export const markOrder: MarkType[] = ['pixelate', 'highlight', 'arrow', 'step', 'redact'];
 
 export const markFields: Record<MarkType, string[]> = {
   step: ['x', 'y'],
   arrow: ['x1', 'y1', 'x2', 'y2'],
   highlight: ['x', 'y', 'w', 'h'],
   pixelate: ['x', 'y', 'w', 'h'],
+  redact: ['x', 'y', 'w', 'h'],
 };
 
 // A screenshot rarely shows wider than a reading column. Marks are sized for that width, so they look the
@@ -51,6 +56,15 @@ export function stepRadius(mark: StepMark, unit: number): number {
 
 export function emptyAnnotations(): Annotations {
   return { version: 1, crop: null, marks: [], textAreas: [] };
+}
+
+export function redactions(state: Annotations): RedactionMark[] {
+  return state.marks.filter((mark): mark is RedactionMark => mark.type === 'redact');
+}
+
+// Keep ordinary edits compatible with the original format.
+export function formatFor(state: Annotations): Annotations['version'] {
+  return state.marks.some((mark) => mark.type === 'redact') ? editingFormatVersion : 1;
 }
 
 export function shotUnit(width: number): number {
@@ -83,11 +97,23 @@ export function clampRect(rect: Rect, image: Size): Rect {
 }
 
 function isMarkType(value: unknown): value is MarkType {
-  return typeof value === 'string' && value in markFields;
+  return typeof value === 'string' && Object.hasOwn(markFields, value);
 }
 
-// Reads the JSON beside an Original. Anything it does not understand is dropped instead of failing,
-// so a damaged file still opens with the marks that survived. Older marks inherit their legacy size and colours.
+// Check the raw record before the tolerant reader discards anything. Missing versions are legacy records,
+// including individual Frames under the sequence's version. Missing fields on a known mark remain repairable.
+export function supportsAnnotations(record: unknown): boolean {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+  const { version, marks } = record as { version?: unknown; marks?: unknown };
+  if (version !== undefined) {
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || version > editingFormatVersion) return false;
+  }
+  if (marks === undefined) return true;
+  return Array.isArray(marks) && marks.every((mark: unknown) => isMarkType((mark as { type?: unknown } | null)?.type));
+}
+
+// Reads the JSON beside an Original, salvaging intact marks from damaged records. This is safe for editing
+// only after checking the Editing format. Older marks inherit their legacy size and colours.
 export function readAnnotations(text: string, image: Size, stepFallback = defaultStepStyle, legacyLineColour = defaultLineStyle.colour): Annotations {
   const state = emptyAnnotations();
   let data: unknown;
@@ -115,6 +141,8 @@ export function readAnnotations(text: string, image: Size, stepFallback = defaul
       read.size = isStepSize(values.size) ? values.size : stepFallback.size;
       read.fill = isColour(values.fill) ? values.fill : stepFallback.fill;
       read.ink = isColour(values.ink) ? values.ink : stepFallback.ink;
+    } else if (read.type === 'redact') {
+      read.fill = isColour(values.fill) ? values.fill : '#000000';
     } else if (read.type === 'highlight' || read.type === 'arrow') {
       read.size = isStepSize(values.size) ? values.size : defaultLineStyle.size;
       read.colour = isColour(values.colour) ? values.colour : legacyLineColour;
@@ -151,11 +179,11 @@ export function readRecord(text: string): MarksRecord {
 }
 
 export function serializeAnnotations(state: Annotations, record?: MarksRecord): string {
-  const { version, crop, marks, textAreas } = state;
+  const { crop, marks, textAreas } = state;
   // Without Text areas the file stays as plugin versions before them wrote it.
   const areas = textAreas.map(({ x, y, w, h }) => ({ x, y, w, h }));
   const data = {
-    version, crop, marks,
+    version: formatFor(state), crop, marks,
     ...(areas.length ? { textAreas: areas } : {}),
     ...(record?.fingerprint ? { fingerprint: record.fingerprint } : {}),
     ...(record?.burned ? { burned: true } : {}),
@@ -276,7 +304,7 @@ export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null 
       // A highlight is picked at its outline, so the steps inside it stay clickable.
       if (mark.type === 'highlight' && onOutline(mark, point, reach)) return mark;
       const inside = point.x >= mark.x && point.x <= mark.x + mark.w && point.y >= mark.y && point.y <= mark.y + mark.h;
-      if (mark.type === 'pixelate' && inside) return mark;
+      if ((mark.type === 'pixelate' || mark.type === 'redact') && inside) return mark;
     }
   }
   return null;
@@ -359,6 +387,7 @@ export function placedMark(type: Item['type'], view: Rect, stepStyle = defaultSt
   const w = Math.round(view.w * 0.2);
   const h = Math.round(view.h * 0.12);
   const rect = { x: cx - Math.round(w / 2), y: cy - Math.round(h / 2), w, h };
+  if (type === 'redact') return { type, ...rect, fill: '#000000' };
   return type === 'highlight' ? { type, ...rect, ...lineStyle } : { type, ...rect };
 }
 

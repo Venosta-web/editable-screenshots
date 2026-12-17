@@ -51,6 +51,7 @@ const t = stringsFor('en');
 const stale = `![[image.png]]\n\n> [!image-text]- Image text\n> <!-- fingerprint: deadbeef languages: eng -->\n`
   + `> <!-- recognition: ${recognitionVersion} -->\n> Saved text\n\n`;
 const older = stale.replace(`recognition: ${recognitionVersion}`, `recognition: ${recognitionVersion - 1}`);
+const pending = `![[image.png]]\n\n<!-- image-text-pending: ${recognitionVersion} screenshot: image.png -->\n\n`;
 
 /** Notices, dialogs, a status line and per-device storage, recording what the user would see. */
 class FakeUi implements IndexingUi {
@@ -217,7 +218,7 @@ describe('the Indexing run', () => {
     expect(unheard).toEqual([]);
   });
 
-  it('stops between notes when asked, leaving the notes it didn’t reach', async () => {
+  it('stops between notes, leaving stale text for the same Screenshot pending in the next note', async () => {
     const { run, ui, notes } = setup({ 'notes/a.md': stale, 'notes/b.md': stale.replace('Saved text', 'Other') });
     recognize.mockImplementationOnce(async () => {
       run.stop();
@@ -227,7 +228,7 @@ describe('the Indexing run', () => {
     await run.start();
 
     expect(notes.text('notes/a.md')).toContain('> Fresh text');
-    expect(notes.text('notes/b.md')).toBe(stale.replace('Saved text', 'Other'));
+    expect(notes.text('notes/b.md')).toBe(pending);
     expect(ui.notices).toEqual([t.indexStopped]);
     expect(ui.lines[0]!.removed).toBe(true);
     expect(run.state).toBeNull();
@@ -260,8 +261,9 @@ describe('the Indexing run', () => {
     await run.start();
 
     expect(recognize).not.toHaveBeenCalled();
-    expect(notes.text('notes/a.md')).toBe(stale);
-    expect(ui.notices).toEqual([t.indexDone(0), t.languageDownloadFailed('English')]);
+    expect(notes.text('notes/a.md')).toBe(pending);
+    expect(notes.text('notes/b.md')).toBe(pending);
+    expect(ui.notices).toEqual([t.indexDone(2), t.languageDownloadFailed('English')]);
     expect(ui.lines[0]!.removed).toBe(true);
     expect(run.state).toBeNull();
   });

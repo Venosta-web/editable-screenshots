@@ -53,6 +53,8 @@ function signal() {
  * through the real store and Embeds. `areas` are the Screenshot's Text areas, kept with its Original's marks.
  */
 function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage = 'none', areasOnly = false) {
+  const cleanupFailed = vi.fn();
+  const indexing = vi.fn(() => true);
   const storage = new MemoryStorage();
   storage.put(screenshot, new Uint8Array(image));
   if (areas) {
@@ -70,7 +72,8 @@ function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage
     notes,
     embeds: new Embeds(notes, (path) => store.isScreenshot(path)),
     clock,
-    indexing: () => true,
+    indexing,
+    onCleanupFailed: cleanupFailed,
     indexedFolders: () => ['notes'],
     secondLanguage: () => secondLanguage,
     appLanguage: () => 'en',
@@ -78,6 +81,8 @@ function vaultWith(markdown: string, areas: Rect[] | null = null, secondLanguage
   });
   return {
     indexer,
+    cleanupFailed,
+    indexing,
     notes,
     storage,
     store,
@@ -321,22 +326,25 @@ describe('Background indexing', () => {
 });
 
 describe('The indexer on the store and the notes port', () => {
-  it('updates only the Embedding notes in Indexed folders of a changed Screenshot, once its author pauses', async () => {
+  it('clears stale words immediately in all Embedding notes, then reads only for Indexed folders', async () => {
     const stale = section('deadbeef', recognitionVersion);
+    const pending = embed + `\n<!-- image-text-pending: ${recognitionVersion} screenshot: image.png -->\n\n`;
     const { indexer, notes, contents, clock } = vaultWith(stale);
     notes.note('notes/links.md', 'See [[image.png]].\n').note('elsewhere/note.md', stale);
     try {
-      indexer.screenshotChanged(screenshot);
+      await indexer.screenshotChanged(screenshot);
       clock.advance(2999);
       await settled(indexer);
-      expect(contents()).toBe(stale);
+      expect(contents()).toBe(pending);
+      expect(notes.text('elsewhere/note.md')).toBe(pending);
+      expect(recognize).not.toHaveBeenCalled();
 
       clock.advance(1);
       await settled(indexer);
       expect(contents()).toBe(section(await fingerprintOf(image), recognitionVersion, 'eng', 'Fresh text'));
-      expect(notes.text('elsewhere/note.md')).toBe(stale);
+      expect(notes.text('elsewhere/note.md')).toBe(pending);
       expect(notes.reads).not.toContain('notes/links.md');
-      expect(notes.reads).not.toContain('elsewhere/note.md');
+      expect(recognize).toHaveBeenCalledTimes(1);
     } finally {
       await indexer.destroy();
     }
@@ -427,6 +435,198 @@ describe('The indexer on the store and the notes port', () => {
       clock.advance(1000);
       expect(terminate).toHaveBeenCalledTimes(1);
     } finally {
+      await indexer.destroy();
+    }
+  });
+});
+
+describe('Clearing stale Image text before OCR (ADR 0021)', () => {
+  it('clears the archived copy too when indexing discovers the last required Text area was removed', async () => {
+    const previous = section(await fingerprintOf(image), recognitionVersion);
+    const { indexer, notes, contents } = vaultWith(previous, [], 'none', true);
+    notes.note('archive/note.md', 'Keep this\n' + previous);
+    try {
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 0 });
+      expect(contents()).not.toContain('Saved text');
+      expect(notes.text('archive/note.md')).toBe('Keep this\n' + embed);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('cannot revive a redacted value when the first read of the saved image fails', async () => {
+    const raw = fakeImage('account');
+    const initial = section(await fingerprintOf(raw.buffer), recognitionVersion, 'eng', 'employee-273');
+    const { indexer, store, contents, replaceScreenshot, clock } = vaultWith('Written by the author\n' + initial);
+    replaceScreenshot(raw.buffer);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { frames: [shot], interval } = await store.load(screenshot);
+      const state = emptyAnnotations();
+      state.marks.push({ type: 'redact', x: 1, y: 1, w: 30, h: 12, fill: '#000000' });
+      await store.save(screenshot, { frames: [{ shot: shot!, state }], interval });
+      recognize.mockRejectedValueOnce(new Error('Read interrupted'));
+      await indexer.screenshotChanged(screenshot);
+      expect(contents()).not.toContain('employee-273');
+      clock.advance(3000);
+      await settled(indexer);
+      expect(recognize).toHaveBeenCalledOnce();
+      expect(contents()).toContain('Written by the author');
+      expect(contents()).toContain('image-text-pending');
+      expect(contents()).not.toContain('employee-273');
+    } finally {
+      errors.mockRestore();
+      await indexer.destroy();
+    }
+  });
+
+  it('only retries a marker it just created when the image and a pending section sync together', async () => {
+    const pending = embed + `\n<!-- image-text-pending: ${recognitionVersion} screenshot: image.png -->\n\n`;
+    const { indexer, notes, contents, clock } = vaultWith(pending);
+    notes.note('notes/second.md', section('deadbeef', recognitionVersion));
+    try {
+      await indexer.screenshotChanged(screenshot);
+      clock.advance(3000);
+      await settled(indexer);
+      expect(contents()).toBe(pending);
+      expect(notes.text('notes/second.md')).toContain('> Fresh text');
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('clears stale words in other notes before reading a new embed', async () => {
+    const { indexer, notes } = vaultWith(embed);
+    notes.note('archive/note.md', section('deadbeef', recognitionVersion));
+    let beforeOcr = '';
+    try {
+      await indexer.update([note], () => {}, async () => { beforeOcr = notes.text('archive/note.md'); });
+      expect(beforeOcr).toContain('image-text-pending');
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('clears the same Screenshot in two notes before a manual read begins and leaves other text alone', async () => {
+    const stale = section('deadbeef', recognitionVersion);
+    const other = section(await fingerprintOf(image), recognitionVersion, 'eng', 'Still current').replace('image.png', 'other.png');
+    const { indexer, notes, storage, contents } = vaultWith('Authored text\n' + stale + other);
+    storage.put('other.png', new Uint8Array(image));
+    notes.note('notes/second.md', stale);
+    const started = signal();
+    const finish = signal();
+    recognize.mockImplementationOnce(async () => {
+      started.release();
+      await finish.wait;
+      return 'Updated';
+    });
+    const updating = indexer.update([note, 'notes/second.md'], () => {});
+    try {
+      await started.wait;
+      expect(contents()).toMatch(/^Authored text\n/);
+      expect(contents()).toContain(other);
+      for (const path of [note, 'notes/second.md']) {
+        expect(notes.text(path)).toContain('image-text-pending');
+        expect(notes.text(path)).not.toContain('Saved text');
+      }
+      finish.release();
+      expect(await updating).toEqual({ changed: 2, failed: 0 });
+      expect(notes.text('notes/second.md')).toContain('> Updated');
+      expect(contents()).toContain('> Updated');
+      expect(recognize).toHaveBeenCalledTimes(1);
+    } finally {
+      finish.release();
+      await updating;
+      await indexer.destroy();
+    }
+  });
+
+  it('leaves a narrowed area pending on failure, then recognises it on retry', async () => {
+    const previous = section(await fingerprintOf(image), recognitionVersion - 1);
+    const area = { x: 0, y: 1, w: 42, h: 12 };
+    const { indexer, contents } = vaultWith(previous, [area]);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    recognize.mockRejectedValueOnce(new Error('Engine failed'));
+    try {
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 1 });
+      expect(contents()).toBe(embed + `\n<!-- image-text-pending: ${recognitionVersion - 1} screenshot: image.png -->\n\n`);
+      expect(await indexer.notesToUpdate()).toEqual([note]);
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 0 });
+      expect(contents()).toContain('> Fresh text');
+      expect(contents()).not.toContain('image-text-pending');
+      expect(recognize).toHaveBeenLastCalledWith(expect.anything(), ['eng'], expect.any(Function), [area]);
+    } finally {
+      errors.mockRestore();
+      await indexer.destroy();
+    }
+  });
+
+  it('cleans archived notes with indexing off without touching unrelated sections, embeds or prose', async () => {
+    const stale = section('deadbeef', recognitionVersion);
+    const other = section('beef', recognitionVersion, 'deu', 'Archive').replace('image.png', 'other.png');
+    const { indexer, notes, storage, clock, indexing } = vaultWith(embed);
+    storage.put('other.png', new Uint8Array(image));
+    indexing.mockReturnValue(false);
+    const preserved = other + 'A callout below\n\n> [!image-text] A manual callout\n> Keep me\n';
+    notes.note('archive/note.md', (stale + preserved).replaceAll('\n', '\r\n'));
+    try {
+      await indexer.screenshotChanged(screenshot);
+      clock.advance(3000);
+      await settled(indexer);
+      const expected = embed + `\n<!-- image-text-pending: ${recognitionVersion} screenshot: image.png -->\n\n` + preserved;
+      expect(notes.text('archive/note.md')).toBe(expected.replaceAll('\n', '\r\n'));
+      expect(notes.text(note)).toBe(embed);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
+  it('reports an unwritable note while still cleaning the other notes', async () => {
+    const stale = section('deadbeef', recognitionVersion);
+    const { indexer, notes, contents, cleanupFailed } = vaultWith(stale);
+    notes.note('archive/locked.md', stale);
+    const process = notes.process.bind(notes);
+    vi.spyOn(notes, 'process').mockImplementation(async (path, change) => {
+      if (path === 'archive/locked.md') throw new Error('Locked');
+      return process(path, change);
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await indexer.screenshotChanged(screenshot);
+      expect(contents()).not.toContain('Saved text');
+      expect(cleanupFailed).toHaveBeenCalledWith('archive/locked.md');
+    } finally {
+      errors.mockRestore();
+      await indexer.destroy();
+    }
+  });
+
+  it('clears changed text despite an in-flight read and never publishes its superseded result', async () => {
+    const { indexer, notes, contents, replaceScreenshot } = vaultWith(embed);
+    const started = signal();
+    const finish = signal();
+    recognize.mockImplementationOnce(async () => {
+      started.release();
+      await finish.wait;
+      return 'Superseded';
+    });
+    const updating = indexer.update([note], () => {});
+    try {
+      await started.wait;
+      notes.note(note, section(await fingerprintOf(image), recognitionVersion));
+      replaceScreenshot(new Uint8Array([9, 8, 7]).buffer);
+      await indexer.screenshotChanged(screenshot);
+      expect(contents()).toContain('image-text-pending');
+      finish.release();
+      await updating;
+      expect(contents()).toContain('image-text-pending');
+      expect(contents()).not.toContain('Superseded');
+    } finally {
+      finish.release();
+      await updating;
       await indexer.destroy();
     }
   });

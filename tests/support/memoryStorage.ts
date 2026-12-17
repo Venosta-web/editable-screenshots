@@ -6,7 +6,7 @@ const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'),
 
 export type Operation =
   | 'read' | 'readBinary' | 'write' | 'writeBinary' | 'mkdir' | 'rename' | 'copy' | 'remove' | 'removeFolder' | 'trash'
-  | 'modifyScreenshot' | 'renameScreenshot';
+  | 'createScreenshot' | 'modifyScreenshot' | 'renameScreenshot';
 
 export class MemoryStorage implements Storage {
   readonly skippedFolders = new Set(['.obsidian']);
@@ -164,6 +164,19 @@ export class MemoryStorage implements Storage {
 
   async readScreenshot(path: string): Promise<ArrayBuffer> {
     return this.readBinary(path);
+  }
+
+  async createScreenshot(path: string, bytes: ArrayBuffer, insert: () => void): Promise<void> {
+    this.check('createScreenshot', path);
+    this.needFolder(path);
+    if (await this.exists(path)) throw new Error(`EEXIST ${path}`);
+    this.put(path, new Uint8Array(bytes));
+    try {
+      insert();
+    } catch (error) {
+      this.files.delete(path);
+      throw error;
+    }
   }
 
   async modifyScreenshot(path: string, bytes: ArrayBuffer): Promise<void> {

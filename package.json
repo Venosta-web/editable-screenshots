@@ -8,6 +8,7 @@
     "dev": "node esbuild.config.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs production",
     "test": "vitest run",
+    "test:redaction": "node scripts/check-redaction.mjs",
     "benchmark:ocr": "esbuild scripts/ocr-benchmark.mjs scripts/ocr-bundled-worker.mjs --bundle --platform=node --format=esm --packages=external --outdir=ocr-benchmark/bin --out-extension:.js=.mjs --log-level=warning && node ocr-benchmark/bin/ocr-benchmark.mjs --quality",
     "benchmark:ocr:limits": "npm run benchmark:ocr -- --only dense-full --check-limits && npm run benchmark:ocr -- --only dense-dark --check-limits",
     "benchmark:ocr:compare": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/ocr-compare.mjs",

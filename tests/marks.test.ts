@@ -12,6 +12,26 @@ const step = (x: number, y: number, style: Partial<StepStyle> = {}): StepMark =>
 
 const image = { width: 1000, height: 800 };
 
+describe('Redaction', () => {
+  it('places an opaque black rectangle above overlapping marks and supports a custom fill', () => {
+    const mask = placedMark('redact', { x: 0, y: 0, w: 500, h: 300 });
+    expect(mask.fill).toBe('#000000');
+    const state = emptyAnnotations();
+    state.marks.push(mask, step(250, 150));
+    expect(hitMark(state.marks, { x: 250, y: 150 }, 1)).toBe(mask);
+    mask.fill = '#19Ae32';
+    const record = serializeAnnotations(state);
+    expect(JSON.parse(record)).toMatchObject({ version: 2 });
+    expect(readAnnotations(record, image)).toEqual(state);
+  });
+
+  it.each(['#00000000', 'transparent', 'rgba(0,0,0,0.2)', null])('rejects a non-opaque fill (%s)', (fill) => {
+    const mark = { type: 'redact', x: 0, y: 1, w: 5, h: 12, fill };
+    const state = readAnnotations(JSON.stringify({ marks: [mark] }), image);
+    expect(state.marks).toEqual([{ ...mark, fill: '#000000' }]);
+  });
+});
+
 describe('readAnnotations', () => {
   it('reads the format the Troubleshooting Atlas editor wrote', () => {
     const text = JSON.stringify({

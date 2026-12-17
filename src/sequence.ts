@@ -1,6 +1,9 @@
 // A Screenshot sequence: its Frames, their order and the interval, kept in `sequence.json` in the sequence's own
 // folder beside the Originals (ADR 0014). Nothing here touches Obsidian or the DOM.
-import { clampRect, readAnnotations, screenshotTextAreas, type Annotations, type Point, type Rect, type Size } from './marks';
+import {
+  clampRect, formatFor, readAnnotations, screenshotTextAreas, supportsAnnotations,
+  type Annotations, type Point, type Rect, type Size,
+} from './marks';
 import { defaultStepStyle, type StepStyle } from './stepStyle';
 
 /** How long each Frame shows, in milliseconds. */
@@ -38,6 +41,19 @@ export function clampInterval(value: number): number {
 
 // No crop is clamped yet: the Frame's image size is unknown until its Original is read.
 const unbounded = { width: Infinity, height: Infinity };
+
+/** A still or a whole sequence is protected if any Frame would lose an unfamiliar mark on save (ADR 25). */
+export function supportsEditingFormat(text: string): boolean {
+  let record: unknown;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!supportsAnnotations(record)) return false;
+  const { frames } = record as { frames?: unknown };
+  return frames === undefined || (Array.isArray(frames) && frames.every(supportsAnnotations));
+}
 
 /**
  * Reads `sequence.json`. Frames it does not understand are dropped instead of failing, as with the marks of a
@@ -77,7 +93,7 @@ function isFingerprint(value: unknown): value is string {
 
 export function serializeSequence(sequence: SequenceRecord): string {
   const data = {
-    version: 1,
+    version: Math.max(1, ...sequence.frames.map(({ state }) => formatFor(state))),
     interval: sequence.interval,
     ...(sequence.fingerprint ? { fingerprint: sequence.fingerprint } : {}),
     frames: sequence.frames.map(({ id, original, state, burned, source }) => ({
