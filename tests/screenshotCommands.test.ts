@@ -54,6 +54,7 @@ describe('Screenshot commands at the cursor', () => {
     for (const [command, initialAction] of [
       ['edit-screenshot', undefined], ['replace-screenshot', 'replace'], ['add-frame-to-screenshot', 'frame'],
       ['write-screenshot-instructions', 'instructions'], ['write-screenshot-caption', 'caption'],
+      ['extract-screenshot-text', 'extract'],
     ] as const) {
       expect(registered.get(command)?.hotkeys).toBeUndefined();
       expect(run(command, 'Just text', true)).toBe(false);

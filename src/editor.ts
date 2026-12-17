@@ -42,7 +42,8 @@ import type { ScreenshotUsage } from './embeds';
 import { editScopes, EmbedChanged, type EditScope } from './editScope';
 import { ScopeModal, Usage } from './usage';
 import { FramePicker } from './framePicker';
-import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
+import { drawCropFrame, drawLineMark, drawShot, drawStep, selectionPixels, type MarkStyle } from './render';
+import type { Pixels } from './ocr/prepare';
 import { EditSession, type Gesture } from './editSession';
 import { clampInterval, defaultInterval, maxInterval, minInterval } from './sequence';
 import { StoreError, type EditedFrame, type EditedScreenshot, type LoadedScreenshot, type Shot } from './store/store';
@@ -71,7 +72,9 @@ export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
   readonly guide?: GuideEdit;
-  readonly initialAction?: 'replace' | 'frame' | 'instructions' | 'caption';
+  readonly initialAction?: 'replace' | 'frame' | 'instructions' | 'caption' | 'extract';
+  readonly sourcePath?: string;
+  extract(pixels: Pixels, signal: AbortSignal): Promise<string>;
   readonly instructionFormat?: InstructionFormat;
   readonly caption?: CaptionDestination;
   suggestStep?: () => Promise<StepSuggestion | null>;
@@ -118,7 +121,7 @@ const handleCursors: Record<Handle, string> = {
   nw: 'nwse', se: 'nwse', ne: 'nesw', sw: 'nesw', n: 'ns', s: 'ns', e: 'ew', w: 'ew', start: 'move', end: 'move',
 };
 
-type Shape = Item | ({ type: 'crop' } & Rect);
+type Shape = Item | ({ type: 'crop' } & Rect) | ({ type: 'extract' } & Rect);
 type StyleTool = StyledMark['type'];
 
 function isLineTool(tool: ToolId): tool is LineTool {
@@ -192,6 +195,7 @@ export class ScreenshotEditor extends Modal {
   }
 
   refreshUsage(): void { this.view.refreshUsage(); }
+  sourceChanged(path: string): void { this.view.sourceChanged(path); }
   onEscapeKey(event: KeyboardEvent): void { this.view.onEscapeKey(event); }
   override close(): void { this.view.close(); }
   dismiss(): void { this.view.dismiss(); }
@@ -296,6 +300,8 @@ export class EditorView {
       margins: () => this.openMargins(),
       stepNumbering: () => this.openStepNumbering(),
       showSteps: () => this.openSteps(),
+      readSelection: (area, preview, signal) =>
+        this.host.extract(selectionPixels(this.image, this.state!, this.host.style(), this.firstStep(), area, preview), signal),
       instructions: {
         destination: this.host.caption,
         format: this.host.initialAction === 'caption' ? 'caption' : this.host.instructionFormat,
@@ -405,10 +411,17 @@ export class EditorView {
     this.stage.focus();
     if ((this.host.guide?.replace || this.host.initialAction === 'replace') && this.session.canReplace) this.replaceButton.click();
     else if (this.host.initialAction === 'frame') this.chooseFrameSource();
+    else if (this.host.initialAction === 'extract') this.setTool('extract');
     else if (this.host.initialAction === 'instructions' || this.host.initialAction === 'caption') this.toolbar.toggleInstructions();
   }
 
-  // The Text area tool only while Image text recognition is on.
+  sourceChanged(path: string): void {
+    if (!this.opened || path !== this.host.sourcePath) return;
+    this.toolbar.extraction.sourceChanged();
+    if (this.tool === 'extract') this.render();
+  }
+
+  // The persistent Text area tool only while indexing is enabled. Extract text is always available.
   private tools(): typeof tools {
     const configured = this.host.preferences.tools;
     return this.host.textAreas() ? configured : configured.filter(({ id }) => id !== 'text');
@@ -468,6 +481,7 @@ export class EditorView {
   // Makes a Frame the one being edited, and draws everything again. Undo history and unsaved changes span every Frame.
   private showFrame(index: number): void {
     this.settle();
+    if (this.tool === 'extract') this.toolbar.extraction.reset();
     this.session!.show(index);
     const { shot } = this.session!.frame;
     this.burned = new Set(shot.burnedAreas ? shot.burnedAreas.split(';') : []);
@@ -692,7 +706,7 @@ export class EditorView {
     const tool = tools.find(({ id }) => id === this.tool)!;
     let hint = tool.id === 'step' ? t.toolStepHint(this.firstStep() + stepNumbers(this.state.marks).size) : tool.hint(t);
     if (tool.id === 'select') hint += ` ${t.selectKeysHint}`;
-    else if (tool.id !== 'crop') hint += ` ${t.placeKeysHint}`;
+    else if (tool.id !== 'crop' && tool.id !== 'extract') hint += ` ${t.placeKeysHint}`;
     if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
     const frame = this.frames.length > 1 ? `${t.frameLabel(this.current + 1, this.frames.length)} · ` : '';
     if (this.single?.type === 'magnifier') {
@@ -767,6 +781,7 @@ export class EditorView {
   }
 
   private changed(): void {
+    if (this.tool === 'extract') this.toolbar.extraction.reset();
     this.updateFilmstrip();
     this.updateControls();
     this.showHint();
@@ -897,6 +912,14 @@ export class EditorView {
   private onStageKey(event: KeyboardEvent): boolean {
     const { ctrlKey, metaKey, altKey, shiftKey } = event;
     if (ctrlKey || metaKey) return false;
+    if (this.tool === 'extract') {
+      if (altKey || shiftKey || event.key !== ' ') return false;
+      if (!event.repeat) {
+        void this.toolbar.extraction.select(this.view());
+        this.render();
+      }
+      return true;
+    }
     if (event.key === 'F2' && !altKey && !shiftKey) {
       const mark = this.single;
       if (mark?.type === 'label') this.openLabel(mark);
@@ -982,7 +1005,7 @@ export class EditorView {
 
   // Space places a mark of the current tool in the middle of the image and selects it, ready for the arrow keys.
   private place(): boolean {
-    if (this.tool === 'select' || this.tool === 'crop') return false;
+    if (this.tool === 'select' || this.tool === 'crop' || this.tool === 'extract') return false;
     if (this.tool === 'label') {
       this.openLabel();
       return true;
@@ -1033,6 +1056,7 @@ export class EditorView {
     this.settle();
     this.stage.focus();
     const point = this.point(event);
+    if (this.tool === 'extract') this.toolbar.extraction.reset();
     if (this.tool === 'label') {
       event.preventDefault();
       const hit = this.hit(point);
@@ -1110,7 +1134,7 @@ export class EditorView {
       drag.last.y += delta.y;
     } else {
       const shape = this.shape(drag.start, point);
-      if (shape.type === 'crop') this.cropDraft = shape;
+      if (shape.type === 'crop' || shape.type === 'extract') this.cropDraft = shape;
       else {
         this.position([shape]);
         this.draft = shape;
@@ -1159,7 +1183,10 @@ export class EditorView {
       this.status.setText(shape.type === 'arrow' ? this.t.tooShort : this.t.tooSmall);
       return;
     }
-    if (shape.type === 'crop') this.applyCrop(shape);
+    if (shape.type === 'extract') {
+      void this.toolbar.extraction.select(shape);
+      this.render();
+    } else if (shape.type === 'crop') this.applyCrop(shape);
     else if (shape.type === 'magnifier') this.addMagnifier(shape);
     else this.commit(() => this.add(shape));
   };
@@ -1180,7 +1207,7 @@ export class EditorView {
 
   // Right-clicking a member keeps the selection intact.
   private onContextMenu = (event: MouseEvent): void => {
-    if (!this.state || this.drag || this.tool === 'crop') return;
+    if (!this.state || this.drag || this.tool === 'crop' || this.tool === 'extract') return;
     const hit = this.hit(this.point(event));
     if (!hit) return;
     event.preventDefault();
@@ -1426,6 +1453,7 @@ export class EditorView {
       return { type: 'arrow', x1: Math.round(start.x), y1: Math.round(start.y), x2: Math.round(end.x), y2: Math.round(end.y), ...this.host.lineStyle('arrow') };
     }
     const bounds = rectBetween(start, end);
+    if (this.tool === 'extract') return { type: 'extract', ...bounds };
     if (this.tool === 'highlight') return { type: 'highlight', ...bounds, ...this.host.lineStyle('highlight') };
     if (this.tool === 'crop') return { type: 'crop', ...clampRect(bounds, this.image) };
     const crop = cropOf(this.state!, this.image);
@@ -1878,9 +1906,11 @@ export class EditorView {
     drawShot(this.ctx, this.image, this.state, this.host.style(), {
       view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selection, firstStep: this.firstStep(),
       spotlightGuides: this.tool === 'spotlight',
-      textAreas: this.host.textAreas(),
+      textAreas: this.tool !== 'extract' && this.host.textAreas(),
     });
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
+    const area = this.cropDraft ?? this.toolbar.extraction.area;
+    if (this.tool === 'extract' && area) drawCropFrame(this.ctx, view, area, this.unit(), false);
   }
 
   private async save(move: GuideMove = 0, caption?: Caption): Promise<void> {
@@ -1999,6 +2029,7 @@ export class EditorView {
 
   dispose(): void {
     this.opened = false;
+    this.toolbar.extraction.reset();
     this.surface.rootEl.removeEventListener('copy', this.onCopy);
     this.surface.rootEl.removeEventListener('paste', this.onPaste);
     this.surface.rootEl.removeEventListener('keydown', this.onKey);

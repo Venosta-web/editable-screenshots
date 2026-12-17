@@ -164,6 +164,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       ['edit-screenshot', t.editScreenshot, undefined],
       ['write-screenshot-caption', t.writeCaption, 'caption'],
       ['write-screenshot-instructions', t.writeInstructions, 'instructions'],
+      ['extract-screenshot-text', t.extractCommand, 'extract'],
       ['replace-screenshot', t.replaceScreenshot, 'replace'],
       ['add-frame-to-screenshot', t.addFrameToScreenshot, 'frame'],
     ] as const) {
@@ -222,6 +223,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.editButtons.delete(win.doc);
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+      this.editor?.sourceChanged(oldPath);
       if (file instanceof TFile) this.imageText.noteRenamed(oldPath, file.path);
       if (this.isScreenshot(file)) this.imageText.screenshotRenamed(oldPath, file.path);
       if (file instanceof TFile) this.pairing.renamed(oldPath, file.path);
@@ -229,6 +231,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     // Obsidian does not redraw an embedded image when its file changes, so a saved Screenshot would keep
     // its old pixels in every open note. The event comes after the file's mtime is updated.
     this.registerEvent(this.app.vault.on('modify', (file) => {
+      this.editor?.sourceChanged(file.path);
       this.recordChanged(file);
       if (!this.isScreenshot(file)) return;
       refreshImages(this.editButtons.keys(), this.app.vault.getResourcePath(file));
@@ -236,6 +239,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       void this.imageText.screenshotChanged(file.path);
     }));
     this.registerEvent(this.app.vault.on('delete', (file) => {
+      this.editor?.sourceChanged(file.path);
       if (file instanceof TFile) this.pairing.deleted(file.path);
     }));
     this.app.workspace.onLayoutReady(() => {
@@ -329,6 +333,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     } else if (file.parent.parent?.name === folder && isSequenceRecord(file.path)) {
       path = screenshotForFrames(file.path);
     } else return;
+    this.editor?.sourceChanged(path);
     if (this.app.vault.getFileByPath(path)) void this.imageText.screenshotChanged(path);
   }
 
@@ -339,6 +344,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       .then((open) => {
         if (open && (!guide || this.guide)) this.openEditor({
           name: file.name,
+          sourcePath: file.path,
           draft: false,
           guide,
           initialAction,
@@ -399,10 +405,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private openEditor(source: Pick<EditorHost,
-    'name' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction' | 'suggestStep' | 'caption'>): void {
+    'name' | 'sourcePath' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction' | 'suggestStep' | 'caption'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       instructionFormat: this.settings.instructionFormat,
+      extract: (pixels, signal) => this.imageText.extract(pixels, signal),
       preferences: this.preferences,
       markClipboard: this.markClipboard,
       presets: {

@@ -210,6 +210,57 @@
   margin-block: var(--size-4-3);
 }
 
+/* Keep the selection in view while the author corrects a command. */
+.editable-screenshots-extract {
+  flex-basis: 22rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-extract label {
+  display: block;
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-extract-source {
+  overflow: auto;
+  max-height: 8rem;
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+}
+
+.editable-screenshots-extract-source:has(canvas[width="0"]) {
+  display: none;
+}
+
+.editable-screenshots-extract-source canvas {
+  display: block;
+  max-width: none;
+}
+
+.editable-screenshots-extract textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-2);
+  min-height: 5rem;
+  padding: var(--size-4-2);
+  font: var(--font-ui-small)/1.5 var(--font-monospace);
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
+
+.editable-screenshots-extract .editable-screenshots-actions {
+  flex-wrap: wrap;
+}
+
+.editable-screenshots-extract .editable-screenshots-actions button {
+  flex: 1;
+  height: auto;
+  min-height: var(--input-height);
+  white-space: normal;
+}
+
 /* Instructions and the step list share the toolbar panel's space. */
 .editable-screenshots-instructions {
   flex-basis: 23rem;
@@ -359,6 +410,7 @@
   padding: var(--size-4-1);
 }
 
+.editable-screenshots-extract-status,
 .editable-screenshots-step-hint {
   color: var(--text-muted);
   margin-block: var(--size-4-2);
@@ -479,17 +531,22 @@
     flex-basis: 42%;
   }
 
-  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open) {
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open, .editable-screenshots-extract.is-open) {
     flex: 1 0 auto;
   }
 
-  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open) .editable-screenshots-stage {
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open, .editable-screenshots-extract.is-open) .editable-screenshots-stage {
     flex: 1 0 9rem;
   }
 
+  .editable-screenshots-extract,
   .editable-screenshots-instructions {
     flex-basis: auto;
     padding: var(--size-4-2);
+  }
+
+  .editable-screenshots-extract textarea {
+    height: 7rem;
   }
 
   .editable-screenshots-caption-preview {

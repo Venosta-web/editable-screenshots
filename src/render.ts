@@ -1,6 +1,6 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
 import {
-  canvasOf, cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
+  canvasOf, clampRect, cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
   type Annotations, type HandlePoint, type Item, type LineMark, type Mark, type Rect, type TextArea,
 } from './marks';
 import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
@@ -354,6 +354,21 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
   const { canvas, ctx } = newCanvas(view.w, view.h, failure);
   drawShot(ctx, image, state, style, { view, firstStep });
   return encode(canvas, type, failure);
+}
+
+/** Render just the selection, in Original coordinates, with the same layers as a saved Screenshot.
+ * The editor canvas can contain the uncropped Original, handles and guides. Never sample it for OCR. */
+export function selectionPixels(image: ImageBitmap, state: Annotations, style: MarkStyle, firstStep: number, area: Rect,
+  preview: HTMLCanvasElement): ImageData {
+  const view = canvasOf(state, image);
+  const part = clampRect({ x: area.x - view.x, y: area.y - view.y, w: area.w, h: area.h }, { width: view.w, height: view.h });
+  if (part.w < 1 || part.h < 1) throw new Error('Empty extraction area');
+  preview.width = part.w;
+  preview.height = part.h;
+  const ctx = preview.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Could not render the selection');
+  drawShot(ctx, image, state, style, { view: { ...part, x: view.x + part.x, y: view.y + part.y }, firstStep });
+  return ctx.getImageData(0, 0, part.w, part.h);
 }
 
 /**

@@ -10,6 +10,7 @@ import type { Clock } from '../store/pairing';
 import type { ScreenshotStore, ScreenshotToRead } from '../store/store';
 import { demuxFrames, isAnimatedWebp } from '../webp';
 import { OcrEngine } from './engine';
+import type { Pixels } from './prepare';
 import { LanguageStore } from './languageStore';
 import { languagesToRead, type SecondLanguage } from './languages';
 import { inIndexedFolders } from './scope';
@@ -89,6 +90,8 @@ export class ImageTextIndexer {
   private readonly knownEmbeds = new Map<string, string>();
   private queue: Promise<void> = Promise.resolve();
   private idleTimer: number | null = null;
+  private readers = 0;
+  private destroyed = false;
   private cancelled = false;
 
   constructor(private readonly host: IndexerHost) {}
@@ -117,6 +120,11 @@ export class ImageTextIndexer {
   async prepareLanguages(): Promise<void> {
     if (await this.engine.usesWindows(this.languages())) return;
     for (const code of this.languages()) await this.store.get(code);
+  }
+
+  /** Share the local engine and language files only. No indexing, cache or note access (ADR 0024). */
+  extract(pixels: Pixels, signal: AbortSignal): Promise<string> {
+    return this.withEngine(() => this.engine.extract(pixels, this.languages(), (code) => this.store.get(code), signal));
   }
 
   /**
@@ -284,6 +292,7 @@ export class ImageTextIndexer {
   }
 
   async destroy(): Promise<void> {
+    this.destroyed = true;
     this.cancelled = true;
     for (const { timer } of this.waiting.values()) this.host.clock.clearTimeout(timer);
     this.waiting.clear();
@@ -466,10 +475,8 @@ export class ImageTextIndexer {
     const key = `${fingerprint}|${codes.join('+')}|${framesTextAreaKey(areas)}`;
     const known = this.recognized.get(key);
     if (known !== undefined) return known;
-    const { clock } = this.host;
-    if (this.idleTimer !== null) clock.clearTimeout(this.idleTimer);
     const read = (image: Blob, frameAreas: Rect[] | null) => this.engine.recognize(image, codes, (code) => this.store.get(code), frameAreas);
-    try {
+    return this.withEngine(async () => {
       const view = new Uint8Array(bytes);
       const text = isAnimatedWebp(view)
         ? joinFrameTexts(await Promise.all(demuxFrames(view).map((frame, index) =>
@@ -477,8 +484,19 @@ export class ImageTextIndexer {
         : tidyText(await read(new Blob([bytes], { type }), areas[0] ?? null));
       this.recognized.set(key, text);
       return text;
+    });
+  }
+
+  // An extraction may queue while indexing a sequence. Release the worker only after both finish.
+  private async withEngine(read: () => Promise<string>): Promise<string> {
+    const { clock } = this.host;
+    if (this.idleTimer !== null) clock.clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    this.readers++;
+    try {
+      return await read();
     } finally {
-      this.idleTimer = clock.setTimeout(() => {
+      if (--this.readers === 0 && !this.destroyed) this.idleTimer = clock.setTimeout(() => {
         this.idleTimer = null;
         void this.engine.terminate();
       }, idleTimeout);

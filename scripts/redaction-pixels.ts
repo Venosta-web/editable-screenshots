@@ -3,8 +3,8 @@ import { saveLocalEdit } from '../src/editScope';
 import { EditSession } from '../src/editSession';
 import { Embeds } from '../src/embeds';
 import { defaultLineStyle } from '../src/lineStyle';
-import { canvasOf, emptyAnnotations, fullCrop, type Mark, type RedactionMark } from '../src/marks';
-import { drawShot } from '../src/render';
+import { canvasOf, emptyAnnotations, fullCrop, type Mark, type Rect, type RedactionMark } from '../src/marks';
+import { drawShot, selectionPixels } from '../src/render';
 import { readReplacementFile, transferAnnotations } from '../src/replacement';
 import { defaultStepStyle } from '../src/stepStyle';
 import { CanvasRenderer } from '../src/store/canvas';
@@ -445,7 +445,51 @@ async function checkSpotlight() {
   }
 }
 
+// Inspect exactly what the editor can pass to OCR, before the engine or any filters run.
+async function checkExtraction() {
+  const image = await createImageBitmap(new Blob([await pattern()]));
+  const style = { font: 'sans-serif' };
+  try {
+    const state = emptyAnnotations();
+    state.crop = { x: 8, y: 4, w: 48, h: 32 };
+    state.textAreas.push({ type: 'text', x: 9, y: 8, w: 26, h: 22 });
+    const mask = { type: 'redact' as const, x: 14, y: 8, w: 10, h: 10, fill: '#123456' };
+    state.marks.push({ type: 'pixelate', x: 30, y: 8, w: 16, h: 16 }, mask);
+    const preview = document.createElement('canvas');
+    const read = (area: Rect) => selectionPixels(image, state, style, 4, area, preview);
+    const cropped = read(fullCrop(image));
+    assert(cropped.width === 48 && cropped.height === 32, 'Extraction included pixels beyond the Crop');
+    const covered = read(mask);
+    assert(covered.data.every((byte, i) => byte === [18, 52, 86, 255][i % 4]), 'Extraction recovered redacted pixels');
+    const blocks = read({ x: 32, y: 10, w: 4, h: 4 });
+    assert(blocks.data.every((byte, i) => byte === blocks.data[i % 4]), 'Extraction recovered a pixelated pattern');
+    state.margins = { top: 4, left: 8, bottom: 4, right: 32, fill: null };
+    const margin = read({ x: 0, y: 0, w: 8, h: 40 });
+    assert(margin.data.every(byte => byte === 0), 'Extraction saw the hidden Original in a margin');
+    state.marks.push(
+      { type: 'magnifier', x: 60, y: 4, source: mask, zoom: 2, colour: '#2563eb', line: false, margin: true },
+      { type: 'spotlight', x: 12, y: 8, w: 12, h: 20, intensity: 50 },
+    );
+    const inset = read({ x: 64, y: 8, w: 12, h: 12 });
+    assert(inset.data.every((byte, i) => byte === [18, 52, 86, 255][i % 4]), 'Extracted a hidden Magnifier source');
+    const view = canvasOf(state, image);
+    const ctx = surface();
+    ctx.canvas.width = view.w;
+    ctx.canvas.height = view.h;
+    drawShot(ctx, image, state, style, { view, firstStep: 4 });
+    const area = { x: 5, y: 6, w: 75, h: 26 };
+    const visible = ctx.getImageData(area.x, area.y, area.w, area.h);
+    const result = read(area);
+    assert(preview.width === area.w && preview.height === area.h, 'The review showed the wrong area');
+    assert(result.width === area.w && result.height === area.h, 'Extracted pixels outside the selection');
+    assert(result.data.every((byte, i) => byte === visible.data[i]), 'Extraction included hidden pixels or editor guides');
+  } finally {
+    image.close();
+  }
+}
+
 async function run() {
+  await checkExtraction();
   await checkSpotlight();
   await checkMagnifiers();
   await checkLabels();
