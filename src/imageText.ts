@@ -257,6 +257,24 @@ function sectionsByScreenshot(sections: ParsedSection[], screenshots: Embed[], m
 }
 
 /**
+ * Replace only the generated section of this Screenshot, in place. Cleanup also applies to archived notes
+ * where rebuilding every section or normalizing the author's surrounding Markdown would be inappropriate.
+ */
+export function replaceImageTextSection(
+  markdown: string, resolve: Resolve, path: string, replace: (section: ImageText) => ImageText | null, movedPath?: Resolve,
+): string {
+  const newline = markdown.includes('\r\n') ? '\r\n' : '\n';
+  const source = markdown.split(newline);
+  const { lines, sections } = parse(source.join('\n'));
+  const section = sectionsByScreenshot(sections, embeds(lines, resolve), movedPath).get(path)?.section;
+  if (!section || (!section.content.fingerprint && !section.content.pending)) return markdown;
+  const next = replace(section.content);
+  if (next === section.content) return markdown;
+  source.splice(section.from, section.to - section.from, ...(next ? sectionLines(section.prefix, next, path) : []));
+  return source.join(newline);
+}
+
+/**
  * The note with exactly one Image text section beneath the first embed of each Screenshot that `sectionFor`
  * returns text for, and no other. Unchanged input comes back unchanged, character for character.
  */

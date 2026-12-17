@@ -29,6 +29,8 @@ export interface Storage {
   trash(path: string): Promise<void>;
   /** The bytes of a Screenshot as the note shows it. */
   readScreenshot(path: string): Promise<ArrayBuffer>;
+  /** Create without overwriting. If the synchronous embed fails, roll back the new attachment. */
+  createScreenshot(path: string, bytes: ArrayBuffer, insert: () => void): Promise<void>;
   /** Replaces the bytes of a Screenshot, so every note showing it redraws. */
   modifyScreenshot(path: string, bytes: ArrayBuffer): Promise<void>;
   /** Renames a Screenshot and updates the links to it in every note. */

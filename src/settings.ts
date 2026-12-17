@@ -375,13 +375,13 @@ export class SettingsTab extends PluginSettingTab {
         void plugin.store.clearOriginals().then((found) => {
           clear = found;
           const secure = settings.pixelation === 'secure';
-          if (secure && !found.count) return;
+          if (secure && !found.count && !found.skipped) return;
           setIcon(warning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
-          warning.createSpan({
-            text: secure ? t.clearOriginalsWarning(found.count) : t.reversibleWarning(settings.originalsFolder, found.count),
-          });
+          const description = secure ? (found.count ? t.clearOriginalsWarning(found.count) : '')
+            : t.reversibleWarning(settings.originalsFolder, found.count);
+          warning.createSpan({ text: [description, found.skipped ? t.skippedFormats(found.skipped) : ''].filter(Boolean).join(' ') });
           warning.show();
-          if (secure) burnIn?.show();
+          if (secure && found.count) burnIn?.show();
         });
       },
     };
@@ -579,8 +579,9 @@ export class SettingsTab extends PluginSettingTab {
       title: t.burnTitle, body: t.burnBody(clear.count), cancel: t.burnSkip, confirm: t.burnConfirm,
     });
     if (!burn) return;
-    const { burned, failed } = await this.plugin.store.burnIn(clear);
+    const { burned, failed, skipped } = await this.plugin.store.burnIn(clear);
     new Notice(t.burnDone(burned));
+    if (skipped) new Notice(t.skippedFormats(skipped));
     if (failed) new Notice(t.burnFailed);
     this.update();
   }

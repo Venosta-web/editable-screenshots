@@ -30,6 +30,14 @@ function sequence(): SequenceRecord {
 }
 
 describe('readSequence', () => {
+  it('uses the newer format for the entire sequence when only Frame 2 has a Redaction', () => {
+    const record = sequence();
+    record.frames[1]!.state.marks.push({ type: 'redact', x: 2, y: 1, w: 6, h: 8, fill: '#ffffff' });
+    const text = serializeSequence(record);
+    expect(JSON.parse(text)).toMatchObject({ version: 2 });
+    expect(readSequence(text)).toEqual(record);
+  });
+
   it('reads back what it wrote', () => {
     expect(readSequence(serializeSequence(sequence()))).toEqual(sequence());
   });

@@ -1,6 +1,6 @@
 # Editable Screenshots
 
-Mark up screenshots in Obsidian with **step markers**, **highlights**, **arrows** and **pixelation**, and crop them. The marks stay editable: open the image again later to move, delete or renumber a mark, or widen the crop, without taking the screenshot again.
+Mark up screenshots in Obsidian with **step markers**, **highlights**, **arrows**, **pixelation** and **redaction**. Open an image again later to move, delete or renumber marks or widen the crop. Saved redactions are permanent.
 
 The note embeds an ordinary image with the marks drawn in, so it looks the same on GitHub, in exports and on devices without the plugin.
 
@@ -16,7 +16,7 @@ Requires Obsidian 1.13 or later, on desktop.
 
 When you save an edited screenshot for the first time, the plugin keeps two files in a folder beside the image:
 
-- the **Original**: the image as it was before any mark or crop
+- the **Original** with the full uncropped image, permanent redactions and any Secure pixelation
 - a JSON file with the crop, the marks and a **fingerprint** of the saved image
 
 Both carry the image's name. A [Screenshot sequence](#screenshot-sequences) keeps a folder named `<image>.frames` there instead, with each Frame's Original and one `sequence.json` for all of them. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**). Removing every mark and the crop turns the Original back into the embedded image and deletes both files.
@@ -29,6 +29,12 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 
 > [!WARNING]
 > With **Reversible** pixelation, the Original still shows what the pixelation hides in the embedded image. Don't share, publish or sync the folder of Originals anywhere you wouldn't put the unpixelated screenshot. **Secure** pixelation, the default for new installations, burns the pixelation into the Original as well.
+
+### Upgrading a shared vault
+
+Before anyone saves new kinds of marks, update every device used to edit screenshots, restore Originals or run batch changes to a release with editing format checks. Versions through 0.7.4 can silently discard marks they don't understand. Then update the devices that need to create or edit the new marks to a release that supports them. Readers can keep viewing the finished images without upgrading.
+
+If a record uses an unfamiliar format or mark, the editor asks you to update. Editing, restoring and batch rewrites skip the affected screenshot, including the whole sequence if any one Frame is unsupported.
 
 ## Using it
 
@@ -43,6 +49,7 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 | Step marker | Ctrl/Cmd+I |
 | Arrow | Ctrl/Cmd+L |
 | Pixelate | Ctrl/Cmd+B |
+| Redact | Ctrl/Cmd+Shift+B |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
@@ -54,13 +61,19 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 | Place a mark with the current tool | Space |
 | Delete the selected mark | Delete or Backspace |
 | Back to Select, or close | Esc |
-| Size and colour of the selected step marker, highlight, or arrow | Shift+F10 or the Menu key |
+| Style of the selected step marker, highlight, arrow or redaction | Shift+F10 or the Menu key |
 
 Step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next; the dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
 
 Highlights and arrows also keep their own size and colour. Right-click a placed mark to edit it, apply its style to every mark of that kind on the screenshot, or use its style for new ones. Right-click the **Highlight** or **Arrow** button to edit that tool’s default. Size changes the thickness of a highlight outline or arrow shaft and the size of the arrowhead.
 
 While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
+
+With **Open editor after pasting an image** on, a single pasted screenshot stays in memory as a draft. **Save** creates the attachment even if you made no edits, inserts the embed and puts the cursor on the next line. **Discard** leaves the vault and note unchanged. Closing Obsidian before saving can lose the draft. Pasting on the editor canvas still adds a Frame.
+
+Use **Redact** for a password, account name or other sensitive area. Drag a rectangle, then right-click it or the tool button to choose black, white or a custom opaque colour. Check each Frame before saving. Save permanently replaces covered pixels in the screenshot and its full Original, even outside the crop and with Reversible pixelation on. Moving or removing a saved rectangle leaves the old area covered. A retry after a failed save also starts from the covered image.
+
+Redaction applies to the edited image or Frame. Check other copies, authored text, clipboard history, backups and earlier synced versions separately.
 
 PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
 
@@ -128,14 +141,16 @@ Windows OCR and Tesseract can give different results. When devices sync the same
 
 When Tesseract reads, the first time it reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the **Language data** release in this repository ([`language-data-4.0.0-best-int`](https://github.com/Venosta-web/editable-screenshots/releases/tag/language-data-4.0.0-best-int)). It checks the file against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. On a device without internet access, download the `.traineddata.gz` files from that release and use **Import language data file**.
 
-The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes and works on those in the Indexed folders. **Remove image text from all notes** reads every note to find its Image text sections. The plugin changes only those sections and the images you edit. Obsidian's automated review reports this listing as "Vault Enumeration".
+When a screenshot or its Text recognition areas change, the plugin clears outdated generated text in notes known to embed that image, including archived notes outside the Indexed folders. It leaves a pending marker until recognition succeeds. If a note can't be cleaned up, the plugin shows a notice. Check that note for old text. Cleanup also works when recognition is off. Only notes in scope get new recognition results.
+
+The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. The plugin changes only those sections and the images you edit. Obsidian's automated review reports this listing as "Vault Enumeration".
 
 ## Settings
 
 - **Folder for Originals**: the name of the folder created beside each edited image. The default is `_originals`. A name starting with a dot, such as `.original`, hides the folder in Obsidian, but **Obsidian Sync doesn't sync hidden folders**, so the marks wouldn't be editable on your other devices. When you change the name, the plugin offers to move the Originals you already have.
 - **Pixelation**: **Secure** burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, but the area it covered stays coarse. **Reversible** keeps the clear pixels in the Original, so a pixelation can be removed without a trace. New installations start with Secure; installations that already had Originals before 0.4 keep Reversible. Switching to Secure offers to burn in the pixelation of existing Originals, which can't be undone. The editor's Pixelate hint says which mode is on, and the status line says so when moving or deleting a burned-in pixelation leaves its area coarse.
 - **Show edit button on hover**: a pen appears on an embedded screenshot under the pointer and opens the editor. On by default. Screenshots smaller than 48 px on a side don't get one.
-- **Open editor after pasting an image**: pasting a single image into a note saves it as an attachment and opens the editor. Off by default.
+- **Open editor after pasting an image** opens a draft for review before saving an attachment. Off by default.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
 - **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
 - **Highlights** and **Arrows**: separate default sizes and colours for new marks.

@@ -26,11 +26,15 @@ To try your build, use a test vault, not your real one. Symlink or copy `main.js
 
 ## Before you open a pull request
 
+For planned work on IT guides, the [roadmap](docs/it-documentation-roadmap.md) links to the agreed
+workflows, suggested issues and acceptance checks. The [README](README.md) describes the current release.
+
 Run what CI runs:
 
 ```sh
 npm run lint
 npm test                     # vitest, tests/ folder
+npm run test:redaction       # decode every test write in headless Chrome or Edge (CHROME_PATH)
 npm run benchmark:ocr:limits  # one process per dense Screenshot
 npm run build                # type-check and production build
 ```

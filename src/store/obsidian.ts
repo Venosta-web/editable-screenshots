@@ -98,6 +98,21 @@ export class ObsidianStorage implements Storage {
     return this.app.vault.readBinary(this.screenshot(path));
   }
 
+  async createScreenshot(path: string, bytes: ArrayBuffer, insert: () => void): Promise<void> {
+    const vault = this.app.vault;
+    const file = await vault.createBinary(path, bytes);
+    try {
+      insert();
+    } catch (error) {
+      // Only remove the attachment this draft just created. Don't pair it as an outside rename.
+      if (vault.getFileByPath(path) === file) {
+        // A failed insertion must leave no draft in the vault's trash.
+        await this.renamingBoth(path, path, () => this.remove(path));
+      }
+      throw error;
+    }
+  }
+
   modifyScreenshot(path: string, bytes: ArrayBuffer): Promise<void> {
     return this.app.vault.modifyBinary(this.screenshot(path), bytes);
   }

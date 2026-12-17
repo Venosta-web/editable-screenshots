@@ -14,6 +14,7 @@ import {
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
 import { pastedExtensions } from './files';
+import { PasteDestinationChanged, takePastedImage } from './draft';
 import { FramePicker } from './framePicker';
 import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
 import { EditSession, type Gesture } from './editSession';
@@ -41,8 +42,10 @@ export interface NoteImageGroup {
 const thumbnailSize = 96;
 
 export interface EditorHost {
-  load(file: TFile): Promise<ScreenshotFrames>;
-  save(file: TFile, edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
+  readonly name: string;
+  readonly draft: boolean;
+  load(): Promise<ScreenshotFrames>;
+  save(edited: ScreenshotFrames<EditedFrame>, unchanged: boolean): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
   noteImages(): Promise<NoteImageGroup[]>;
   /** A new Frame made from a Note image, with its marks still editable where its Original allows. */
@@ -85,7 +88,7 @@ function isLineTool(tool: ToolId): tool is LineTool {
 }
 
 function isStyledMark(mark: Item | null): mark is StyledMark {
-  return mark?.type === 'step' || mark?.type === 'highlight' || mark?.type === 'arrow';
+  return mark?.type === 'step' || mark?.type === 'highlight' || mark?.type === 'arrow' || mark?.type === 'redact';
 }
 
 // The drawing tool chosen last, so an image without marks opens ready to mark, the way the last one was marked.
@@ -151,6 +154,7 @@ export class ScreenshotEditor extends Modal {
   private ctx: CanvasRenderingContext2D | null = null;
   private toolButtons = new Map<ToolId, HTMLButtonElement>();
   private styleDots = new Map<StyleTool, HTMLSpanElement>();
+  private redactionFill = '#000000';
   private stage!: HTMLDivElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
@@ -166,7 +170,7 @@ export class ScreenshotEditor extends Modal {
   /** The Frame being dragged to a new place in the filmstrip. */
   private dragged: number | null = null;
 
-  constructor(app: App, private readonly file: TFile, private readonly host: EditorHost) {
+  constructor(app: App, private readonly host: EditorHost) {
     super(app);
   }
 
@@ -174,7 +178,7 @@ export class ScreenshotEditor extends Modal {
     const { t } = this;
     this.opened = true;
     this.modalEl.addClass('editable-screenshots-modal');
-    this.titleEl.setText(t.editorTitle(this.file.name));
+    this.titleEl.setText(t.editorTitle(this.host.name));
     this.unsavedBadge = this.titleEl.createSpan({ cls: 'editable-screenshots-unsaved', text: t.unsavedBadge });
     const { contentEl } = this;
     // The tools and Undo, which work on the image, on the left; Cancel and Save, which end the editing, on the right.
@@ -200,7 +204,7 @@ export class ScreenshotEditor extends Modal {
         this.stage.focus();
       });
       this.toolButtons.set(tool.id, element);
-      if (tool.id === 'step' || isLineTool(tool.id)) this.setUpStyleButton(tool.id, element);
+      if (tool.id === 'step' || tool.id === 'redact' || isLineTool(tool.id)) this.setUpStyleButton(tool.id, element);
     }
     this.undoButton = button(toolbar, t.undo, { icon: 'undo-2', keys: shortcutLabel(t, undoCode), ariaKeys: ariaShortcut(undoCode) });
     this.redoButton = button(toolbar, t.redo, {
@@ -214,7 +218,7 @@ export class ScreenshotEditor extends Modal {
     this.saveButton.addEventListener('click', () => void this.save());
 
     this.stage = contentEl.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
-    this.canvas = this.stage.createEl('canvas', { attr: { role: 'img', 'aria-label': t.imageLabel(this.file.name) } });
+    this.canvas = this.stage.createEl('canvas', { attr: { role: 'img', 'aria-label': t.imageLabel(this.host.name) } });
     this.createFilmstrip(contentEl);
     this.noTextAreaWarning = contentEl.createDiv({ cls: 'editable-screenshots-warning editable-screenshots-editor-warning' });
     setIcon(this.noTextAreaWarning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
@@ -238,10 +242,11 @@ export class ScreenshotEditor extends Modal {
   private async start(): Promise<void> {
     let shots: ScreenshotFrames;
     try {
-      shots = await this.host.load(this.file);
+      shots = await this.host.load();
     } catch (error) {
       console.error('Editable Screenshots: the image could not be loaded', error);
-      new Notice(this.t.openFailed);
+      if (error instanceof StoreError && error.kind === 'animated') new Notice(this.t.animatedRefused);
+      else new Notice(error instanceof StoreError && error.kind === 'unsupported' ? this.t.unsupportedFormat : this.t.openFailed);
       this.dismiss();
       return;
     }
@@ -308,7 +313,8 @@ export class ScreenshotEditor extends Modal {
   }
 
   private isDirty(): boolean {
-    return this.session?.dirty ?? false;
+    // Saving a new capture creates the attachment even when the user placed no marks.
+    return this.session !== null && (this.host.draft || this.session.dirty);
   }
 
   // Makes a Frame the one being edited, and draws everything again. Undo history and unsaved changes span every Frame.
@@ -527,6 +533,7 @@ export class ScreenshotEditor extends Modal {
     if (this.tool === 'select' || this.tool === 'crop') return false;
     const lineStyle = isLineTool(this.tool) ? this.host.lineStyle(this.tool) : undefined;
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), this.host.stepStyle(), lineStyle);
+    if (mark.type === 'redact') mark.fill = this.redactionFill;
     this.commit(() => this.add(mark));
     this.selected = mark;
     this.render();
@@ -677,7 +684,9 @@ export class ScreenshotEditor extends Modal {
   private markMenu(mark: StyledMark): Menu {
     const { t } = this;
     const menu = new Menu();
-    if (mark.type === 'step') {
+    if (mark.type === 'redact') {
+      this.addRedactionColours(menu, mark.fill, (fill) => this.restyle([mark], { fill }, (a, b) => a.fill === b.fill));
+    } else if (mark.type === 'step') {
       const label = String(stepNumbers(this.state!.marks, this.firstStep()).get(mark) ?? '');
       this.addStepStyleItems(menu, mark, label, (change) => this.restyle([mark], change, sameStepStyle));
       const steps = this.state!.marks.filter((other): other is StepMark => other.type === 'step');
@@ -701,7 +710,7 @@ export class ScreenshotEditor extends Modal {
     return menu;
   }
 
-  private addStyleActions(menu: Menu, tool: StyleTool, allMatch: boolean, defaultMatches: boolean,
+  private addStyleActions(menu: Menu, tool: Exclude<StyleTool, 'redact'>, allMatch: boolean, defaultMatches: boolean,
     applyToAll: () => void, useForNew: () => Promise<void>): void {
     menu.addSeparator();
     menu.addItem((item) => item.setTitle(this.t.applyToAll[tool]).setIcon('copy-check')
@@ -716,6 +725,26 @@ export class ScreenshotEditor extends Modal {
     for (const size of stepSizes) {
       menu.addItem((item) => item.setTitle(t.stepSizeName[size]).setChecked(current === size).onClick(() => apply(size)));
     }
+  }
+
+  private addRedactionColours(menu: Menu, current: string, apply: (fill: string) => void): void {
+    const { t } = this;
+    const choices = [['#000000', t.paletteName.black], ['#ffffff', t.colourWhite]] as const;
+    for (const [fill, name] of choices) {
+      menu.addItem((item) => item.setTitle(swatchTitle(name, { fill })).setChecked(fill === current.toLowerCase())
+        .onClick(() => apply(fill)));
+    }
+    const custom = !choices.some(([fill]) => fill === current.toLowerCase());
+    menu.addItem((item) => item.setTitle(swatchTitle(t.colourCustom, custom ? { fill: current } : null))
+      .setChecked(custom).onClick(() => {
+        let fill = current;
+        new MarkColoursModal(this.app, t, t.redactionColour, [
+          { label: t.menuColour, value: current, change: (colour) => { fill = colour; } },
+        ], (ctx) => {
+          ctx.fillStyle = fill;
+          ctx.fillRect(22, 52, 132, 72);
+        }, () => apply(fill)).open();
+      }));
   }
 
   private addColourItems(menu: Menu, current: { fill: string; ink?: string }, chosen: PaletteId | null,
@@ -790,7 +819,12 @@ export class ScreenshotEditor extends Modal {
   private defaultStyleMenu(tool: StyleTool): Menu {
     this.setTool(tool);
     const menu = new Menu();
-    if (tool === 'step') {
+    if (tool === 'redact') {
+      this.addRedactionColours(menu, this.redactionFill, (fill) => {
+        this.redactionFill = fill;
+        this.updateStyleDot(tool);
+      });
+    } else if (tool === 'step') {
       const next = String(this.firstStep() + stepNumbers(this.state!.marks).size);
       this.addStepStyleItems(menu, this.host.stepStyle(), next,
         (change) => void this.setDefaultStepStyle({ ...this.host.stepStyle(), ...change }));
@@ -812,7 +846,8 @@ export class ScreenshotEditor extends Modal {
   }
 
   private updateStyleDot(tool: StyleTool): void {
-    const colours = tool === 'step' ? this.host.stepStyle() : { fill: this.host.lineStyle(tool).colour };
+    const colours = tool === 'step' ? this.host.stepStyle()
+      : { fill: tool === 'redact' ? this.redactionFill : this.host.lineStyle(tool).colour };
     const dot = this.styleDots.get(tool);
     if (dot) setSwatchColours(dot, colours);
   }
@@ -844,6 +879,7 @@ export class ScreenshotEditor extends Modal {
     if (this.tool === 'crop') return { type: 'crop', ...rect };
     if (this.tool === 'text') return { type: 'text', ...rect };
     if (this.tool === 'pixelate') return { type: 'pixelate', ...rect };
+    if (this.tool === 'redact') return { type: 'redact', ...rect, fill: this.redactionFill };
     return { type: 'highlight', ...rect, ...this.host.lineStyle('highlight') };
   }
 
@@ -1001,11 +1037,8 @@ export class ScreenshotEditor extends Modal {
     if (!this.state || this.saving || this.addingNoteFrames) return;
     const target = event.target as HTMLElement | null;
     if (target?.tagName === 'INPUT') return;
-    const file = [...(event.clipboardData?.files ?? [])].find((item) => pastedExtensions.has(item.type));
-    if (!file) return;
-    event.preventDefault();
-    event.stopPropagation();
-    void this.addFrame(file);
+    const image = takePastedImage(event, 'frame');
+    if (image) void this.addFrame(image.blob);
   };
 
   private chooseFrameSource(): void {
@@ -1107,21 +1140,29 @@ export class ScreenshotEditor extends Modal {
   }
 
   private async save(): Promise<void> {
-    if (!this.session || this.saving || this.addingNoteFrames) return;
+    // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
+    if (!this.session || this.drag || this.saving || this.addingNoteFrames) return;
     this.settle();
     this.saving = true;
+    this.contentEl.inert = true;
     this.updateControls();
     this.status.setText(this.t.saving);
     try {
-      await this.host.save(this.file, this.session.edited(), !this.isDirty());
+      await this.host.save(this.session.edited(), !this.isDirty());
       this.dismiss();
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
-      this.status.setText(this.t.saveFailedStatus);
-      new Notice(this.t.saveFailed);
+      const reason = error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
+        : error instanceof StoreError && error.kind === 'unsupported' ? this.t.unsupportedFormat : null;
+      this.status.setText(reason ?? this.t.saveFailedStatus);
+      new Notice(reason ?? this.t.saveFailed);
     } finally {
       this.saving = false;
-      if (this.opened) this.updateControls();
+      if (this.opened) {
+        this.contentEl.inert = false;
+        this.updateControls();
+        this.stage.focus();
+      }
     }
   }
 
@@ -1147,7 +1188,7 @@ export class ScreenshotEditor extends Modal {
       super.close();
       return;
     }
-    this.unsavedPrompt = new UnsavedModal(this.app, this.t, this.file.name, (choice) => {
+    this.unsavedPrompt = new UnsavedModal(this.app, this.t, this.host.name, (choice) => {
       this.unsavedPrompt = null;
       if (!this.opened) return;
       if (choice === 'save') void this.save();

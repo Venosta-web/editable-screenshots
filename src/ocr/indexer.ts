@@ -3,7 +3,7 @@ import type { Embeds } from '../embeds';
 import { framesTextAreaKey, type Rect } from '../marks';
 import {
   countImageText, embeddedScreenshots, imageTextSections, joinFrameTexts, recognitionVersion, tidyText, withImageText,
-  withoutImageText, type ImageText, type Resolve,
+  replaceImageTextSection, withoutImageText, type ImageText, type Resolve,
 } from '../imageText';
 import type { NotesPort } from '../notes';
 import type { Clock } from '../store/pairing';
@@ -30,6 +30,8 @@ export interface IndexerHost {
   appLanguage(): string;
   /** Text-area-only recognition is on: only text inside Text areas is read (ADR 0018). */
   areasOnly(): boolean;
+  /** A note may still expose stale Recognized text. */
+  onCleanupFailed?(note: string): void;
 }
 
 /**
@@ -59,6 +61,13 @@ function sameSource(first: RecognitionSource, second: RecognitionSource): boolea
   return first.fingerprint === second.fingerprint && first.areas === second.areas;
 }
 
+// Pending recognition keeps the previous minimum version, including one this device cannot read yet.
+function validSection(section: ImageText, source: RecognitionSource | null): ImageText | null {
+  if (!source) return null;
+  if (section.pending || sameSource(section, source)) return section;
+  return { fingerprint: '', languages: '', areas: '', recognition: section.recognition, text: '', pending: true };
+}
+
 // Whether two `+`-joined language lists name the same languages. A section is not read again in the background for
 // the order alone; the reading order of version 3 waits for Index embedded images (ADR 0010, ADR 0015).
 function sameLanguages(a: string, b: string): boolean {
@@ -71,7 +80,9 @@ export class ImageTextIndexer {
   private readonly store = new LanguageStore();
   // Recognized text by Fingerprint, languages and Text areas, so a Screenshot embedded in several notes is read once.
   private readonly recognized = new Map<string, string>();
-  private readonly waiting = new Map<string, number>();
+  private readonly waiting = new Map<string, { timer: number; changed: Set<string> }>();
+  // Cleanup must never wait for the OCR worker (ADR 0021). Background OCR waits for cleanup instead.
+  private cleanup = Promise.resolve();
   // Screenshots renamed lately, from their old path to their newest one, for Pending recognition that names them.
   private readonly movedScreenshots = new Map<string, string>();
   // The Screenshots each note embeds, as last seen, so an edit that leaves them alone changes nothing.
@@ -144,19 +155,17 @@ export class ImageTextIndexer {
     notes: string[], onProgress: (progress: Progress) => void, prepareRecognition?: () => Promise<void>,
   ): Promise<{ changed: number; failed: number }> {
     this.cancelled = false;
-    let changed = 0;
+    const changed = new Set<string>();
     let failed = 0;
     let preparation: Promise<void> | undefined;
     const prepare = prepareRecognition && (() => preparation ??= prepareRecognition());
     for (const [index, note] of notes.entries()) {
       if (this.cancelled) break;
       onProgress({ done: index, total: notes.length });
-      const result = await this.enqueue(() => this.updateNote(note, true, prepare));
-      if (result.changed) changed++;
-      failed += result.failed;
+      failed += await this.enqueue(() => this.updateNote(note, true, changed, prepare));
     }
     onProgress({ done: notes.length, total: notes.length });
-    return { changed, failed };
+    return { changed: notes.filter((note) => changed.has(note)).length, failed };
   }
 
   cancel(): void {
@@ -171,7 +180,7 @@ export class ImageTextIndexer {
   /** Removes every Image text section from these notes. */
   async remove(notes: string[]): Promise<number> {
     // An update waiting to run would put sections back.
-    for (const timer of this.waiting.values()) this.host.clock.clearTimeout(timer);
+    for (const { timer } of this.waiting.values()) this.host.clock.clearTimeout(timer);
     this.waiting.clear();
     this.cancel();
     return this.enqueue(async () => {
@@ -183,11 +192,48 @@ export class ImageTextIndexer {
     });
   }
 
-  /** A Screenshot changed or appeared: the notes in Indexed folders that embed it get their sections updated. */
-  screenshotChanged(screenshot: string): void {
-    if (!this.host.indexing() || !this.host.store.isScreenshot(screenshot)) return;
-    for (const note of this.host.embeds.notesEmbedding(screenshot)) {
-      if (this.inScope(note)) this.schedule(note);
+  /** Clear stale sections immediately, even outside Indexed folders. Only recognition waits for typing to settle. */
+  screenshotChanged(screenshot: string): Promise<void> {
+    if (!this.host.store.isScreenshot(screenshot)) return Promise.resolve();
+    const notes = this.host.embeds.notesEmbedding(screenshot);
+    if (!notes.length) return Promise.resolve();
+    const scheduled = new Map<string, Set<string>>();
+    for (const note of notes) {
+      if (this.host.indexing() && this.inScope(note)) scheduled.set(note, this.schedule(note));
+    }
+    this.cleanup = this.cleanup.then(async () => {
+      const shot = await this.host.store.screenshotToRead(screenshot);
+      const areas = shot && this.textAreas(shot);
+      const source = shot && areas ? { fingerprint: shot.fingerprint, areas: framesTextAreaKey(areas) } : null;
+      // Only a marker written by this change may be retried automatically. A marker received
+      // through sync still waits for Index embedded images (ADR 0010).
+      await this.clearStale(screenshot, source, notes, (note) => scheduled.get(note)?.add(screenshot));
+    }).catch((error: unknown) => {
+      for (const note of notes) this.cleanupFailed(note, error);
+    });
+    return this.cleanup;
+  }
+
+  private cleanupFailed(note: string, error: unknown): void {
+    console.error(`Editable Screenshots: stale image text could not be cleared in ${note}`, error);
+    this.host.onCleanupFailed?.(note);
+  }
+
+  private async clearStale(
+    path: string, source: RecognitionSource | null, notes: string[], onChanged: (note: string) => void,
+  ): Promise<void> {
+    for (const note of notes) {
+      const resolve = this.resolverFor(note);
+      const clear = (text: string) => replaceImageTextSection(
+        text, resolve, path, (section) => validSection(section, source), this.movedPath,
+      );
+      try {
+        const text = await this.host.notes.read(note);
+        // Avoid processing an unchanged file. Recheck the latest section inside the atomic write.
+        if (clear(text) !== text && await this.host.notes.process(note, clear)) onChanged(note);
+      } catch (error) {
+        this.cleanupFailed(note, error);
+      }
     }
   }
 
@@ -234,26 +280,32 @@ export class ImageTextIndexer {
 
   async destroy(): Promise<void> {
     this.cancelled = true;
-    for (const timer of this.waiting.values()) this.host.clock.clearTimeout(timer);
+    for (const { timer } of this.waiting.values()) this.host.clock.clearTimeout(timer);
     this.waiting.clear();
     if (this.idleTimer !== null) this.host.clock.clearTimeout(this.idleTimer);
     await this.engine.terminate();
   }
 
-  private schedule(note: string): void {
+  private schedule(note: string): Set<string> {
     const { clock } = this.host;
     const previous = this.waiting.get(note);
-    if (previous !== undefined) clock.clearTimeout(previous);
-    this.waiting.set(note, clock.setTimeout(() => {
+    if (previous) clock.clearTimeout(previous.timer);
+    const changed = previous?.changed ?? new Set<string>();
+    const timer = clock.setTimeout(() => {
       this.waiting.delete(note);
       void this.enqueue(async () => {
         try {
-          if (await this.needsUpdate(note, false)) await this.updateNote(note, false);
+          await this.cleanup;
+          if (this.host.indexing() && this.inScope(note) && await this.needsUpdate(note, false, changed)) {
+            await this.updateNote(note, false, new Set(), undefined, changed);
+          }
         } catch (error) {
           console.error(`Editable Screenshots: the image text of ${note} could not be updated`, error);
         }
       });
-    }, settleDelay));
+    }, settleDelay);
+    this.waiting.set(note, { timer, changed });
+    return changed;
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -268,21 +320,18 @@ export class ImageTextIndexer {
 
   // The section to write without OCR. An undefined result means the Screenshot needs to be read.
   private sectionWithoutRecognition(
-    section: ImageText | undefined, source: RecognitionSource, languages: string, refreshOlder: boolean,
+    section: ImageText | undefined, source: RecognitionSource, languages: string, refreshOlder: boolean, retryPending = false,
   ): ImageText | undefined {
     if (!section) return undefined;
-    if (section.pending) return !refreshOlder || section.recognition > recognitionVersion ? section : undefined;
-    if (section.recognition > recognitionVersion) {
-      if (sameSource(section, source)) return section;
-      return { fingerprint: '', languages: '', areas: '', recognition: section.recognition, text: '', pending: true };
-    }
+    if (section.recognition > recognitionVersion) return validSection(section, source) ?? undefined;
+    if (section.pending) return refreshOlder || retryPending ? undefined : section;
     if (sameSource(section, source) && sameLanguages(section.languages, languages)
       && (!refreshOlder || section.recognition === recognitionVersion)) return section;
     return undefined;
   }
 
   // Whether the note's sections differ from what its embeds call for, counting unread text as different.
-  private async needsUpdate(note: string, refreshOlder: boolean): Promise<boolean> {
+  private async needsUpdate(note: string, refreshOlder: boolean, retryPending?: Set<string>): Promise<boolean> {
     const text = await this.host.notes.read(note);
     const resolve = this.resolverFor(note);
     const existing = imageTextSections(text, resolve, this.movedPath);
@@ -305,15 +354,17 @@ export class ImageTextIndexer {
       }
       if (!section) continue;
       const areas = framesTextAreaKey(textAreas);
-      const retained = this.sectionWithoutRecognition(section, { fingerprint, areas }, languages, refreshOlder);
+      const retained = this.sectionWithoutRecognition(section, { fingerprint, areas }, languages, refreshOlder, retryPending?.has(path));
       if (retained) current.set(path, retained);
     }
     return withImageText(text, resolve, (path) => (current.has(path) ? current.get(path)! : unread), this.movedPath) !== text;
   }
 
   private async updateNote(
-    note: string, refreshOlder: boolean, prepareRecognition?: () => Promise<void>,
-  ): Promise<{ changed: boolean; failed: number }> {
+    note: string, refreshOlder: boolean, changed: Set<string>, prepareRecognition?: () => Promise<void>, retryPending = new Set<string>(),
+  ): Promise<number> {
+    await this.cleanup;
+    if (!this.host.indexing() || !this.inScope(note)) return 0;
     const { store, notes } = this.host;
     const text = await notes.read(note);
     const resolve = this.resolverFor(note);
@@ -329,20 +380,27 @@ export class ImageTextIndexer {
     let read = false;
     for (const path of embeddedScreenshots(text, resolve)) {
       const shot = await store.screenshotToRead(path);
-      if (!shot) {
-        unreadable.add(path);
+      const textAreas = shot && this.textAreas(shot);
+      const source = shot && textAreas ? { fingerprint: shot.fingerprint, areas: framesTextAreaKey(textAreas) } : null;
+      const section = existing.get(path);
+      // Manual indexing can discover a changed Screenshot without a vault event. Clear it everywhere
+      // before waiting for Language data or OCR, including when several notes share the same image.
+      if (!source || !section || (!section.pending && !sameSource(section, source))) {
+        const affected = new Set(this.host.embeds.notesEmbedding(path));
+        if (section) affected.add(note);
+        else affected.delete(note);
+        await this.clearStale(path, source, [...affected], (affectedNote) => {
+          changed.add(affectedNote);
+          if (affectedNote === note) retryPending.add(path);
+        });
+      }
+      if (!shot || !textAreas || !source) {
+        (shot ? skipped : unreadable).add(path);
         continue;
       }
       const { bytes, type, fingerprint } = shot;
-      const textAreas = this.textAreas(shot);
-      if (!textAreas) {
-        skipped.add(path);
-        continue;
-      }
-      const source = { fingerprint, areas: framesTextAreaKey(textAreas) };
       observed.set(path, source);
-      const section = existing.get(path);
-      const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder);
+      const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder, retryPending.has(path));
       if (retained) {
         contents.set(path, retained);
         continue;
@@ -350,16 +408,15 @@ export class ImageTextIndexer {
       try {
         read = true;
         await prepareRecognition?.();
+        if (!this.host.indexing() || !this.inScope(note)) return failed;
         const recognized = await this.recognize(bytes, type, fingerprint, codes, textAreas);
         contents.set(path, { ...source, languages, recognition: recognitionVersion, text: recognized });
       } catch (error) {
         failed++;
         console.error(`Editable Screenshots: the text of ${path} could not be recognized`, error);
-        // Old text is better than none until the Screenshot can be read again.
-        if (section) contents.set(path, section);
       }
     }
-    if (!read && withImageText(text, resolve, (path) => contents.get(path) ?? null, this.movedPath) === text) return { changed: false, failed };
+    if (!read && withImageText(text, resolve, (path) => contents.get(path) ?? null, this.movedPath) === text) return failed;
     // Recognition can take long enough for both the Screenshot and note to change. Check the image bytes again
     // before comparing them with the latest section inside the write. A Screenshot with nothing to read stays so
     // only while it still has nothing to read, and one that can't be read loses its text only while it still can't.
@@ -373,20 +430,23 @@ export class ImageTextIndexer {
       const textAreas = this.textAreas(shot);
       sources.set(path, textAreas && { fingerprint: shot.fingerprint, areas: framesTextAreaKey(textAreas) });
     }
-    const changed = await notes.process(note, (current) => {
+    if (!this.host.indexing() || !this.inScope(note)) return failed;
+    const written = await notes.process(note, (current) => {
       const latest = imageTextSections(current, resolve, this.movedPath);
       return withImageText(current, resolve, (path) => {
         const section = latest.get(path);
         const source = sources.get(path);
         if (source === null) return null;
         if (!source) return section ?? null;
-        const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder);
+        const retained = this.sectionWithoutRecognition(section, source, languages, refreshOlder, retryPending.has(path));
         if (retained) return retained;
         const before = observed.get(path);
-        return (before && sameSource(before, source) ? contents.get(path) : undefined) ?? section ?? null;
+        const fresh = before && sameSource(before, source) ? contents.get(path) : undefined;
+        return fresh ?? (section && validSection(section, source)) ?? null;
       }, this.movedPath);
     });
-    return { changed, failed };
+    if (written) changed.add(note);
+    return failed;
   }
 
   // The Text areas to read a Screenshot within, or null when it has nothing to read.

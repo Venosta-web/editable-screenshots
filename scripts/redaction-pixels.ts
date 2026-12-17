@@ -1,0 +1,149 @@
+// Run through check-redaction.mjs. Only the vault is simulated. Real canvas, WebP mux and store code run here.
+import { defaultLineStyle } from '../src/lineStyle';
+import { emptyAnnotations, type RedactionMark } from '../src/marks';
+import { defaultStepStyle } from '../src/stepStyle';
+import { CanvasRenderer } from '../src/store/canvas';
+import { ScreenshotStore, type EditedFrame } from '../src/store/store';
+import { demuxFrames, isAnimatedImage } from '../src/webp';
+import { MemoryStorage } from '../tests/support/memoryStorage';
+
+Object.assign(globalThis, { createEl: (tag: string) => document.createElement(tag) });
+const renderer = new CanvasRenderer(() => ({ font: 'sans-serif' }));
+
+function assert(condition: unknown, failure: string): asserts condition {
+  if (!condition) throw new Error(failure);
+}
+
+function surface() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 40;
+  return canvas.getContext('2d')!;
+}
+
+async function pattern(type = 'image/png') {
+  const ctx = surface();
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 64; x++) {
+    ctx.fillStyle = (x + y) % 2 ? '#ee2277' : '#22ee88';
+    ctx.fillRect(x, y, 1, 1);
+  }
+  const blob = await new Promise<Blob>((done) => ctx.canvas.toBlob((result) => done(result!), type));
+  return blob.arrayBuffer();
+}
+
+let checked = 0;
+async function checkPixels(path: string, bytes: ArrayBuffer, original: boolean, secure: boolean) {
+  const frames = isAnimatedImage(new Uint8Array(bytes)) ? demuxFrames(new Uint8Array(bytes)).map((f) => f.image.buffer) : [bytes];
+  for (const frame of frames) {
+    const bitmap = await createImageBitmap(new Blob([frame]));
+    const ctx = surface();
+    ctx.drawImage(bitmap, 0, 0);
+    const pixel = (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data].join(',');
+    // The crop hides the right-hand mask. A highlight, a pixelation block and a second fill overlap the first.
+    for (let y = 4; y < 20; y++) for (let x = 4; x < 28; x++) {
+      const expected = x >= 18 && y >= 12 ? '255,255,255,255' : '0,0,0,255';
+      assert(pixel(x, y) === expected, path + ' leaked a covered pixel at ' + [x, y] + ' (' + pixel(x, y) + ')');
+    }
+    if (bitmap.width === 64) {
+      assert(pixel(58, 12) === '20,85,155,255', path + ' lost a mask outside the crop');
+    } else assert(bitmap.width === 48 && !original, path + ' has an unexpected crop');
+    if (original) {
+      const unchanged = pixel(34, 8) === '34,238,136,255' && pixel(35, 8) === '238,34,119,255';
+      assert(unchanged === !secure, path + ' ignored the pixelation mode');
+    }
+    checked++;
+    bitmap.close();
+  }
+}
+
+async function exercise(secure: boolean, count: number) {
+  const storage = new MemoryStorage();
+  const store = new ScreenshotStore(storage, renderer, () => ({
+    originalsFolder: '_originals', pixelation: secure ? 'secure' : 'reversible',
+    stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+  }));
+  const path = count === 1 ? 'guide.png' : 'guide.webp';
+  const frames: EditedFrame[] = [];
+  const mask: RedactionMark = { type: 'redact', x: 4, y: 4, w: 24, h: 16, fill: '#000000' };
+  const raw = await pattern();
+  for (let i = 0; i < count; i++) {
+    const shot = await store.frameFromBytes(raw, 'image/png');
+    const state = emptyAnnotations();
+    state.crop = { x: 0, y: 0, w: 48, h: 40 };
+    state.marks.push(mask, { ...mask, x: 18, y: 12, fill: '#ffffff' },
+      { ...mask, x: 54, w: 10, fill: '#14559b' },
+      { type: 'pixelate', x: 0, y: 0, w: 40, h: 20 },
+      { type: 'highlight', x: 8, y: 8, w: 6, h: 6, ...defaultLineStyle });
+    frames.push({ shot, state });
+  }
+  const edited = { frames, interval: 1000 };
+  // Inspect the arguments of every binary write, even writes later rolled back.
+  const writes: [string, ArrayBuffer, boolean][] = [];
+  for (const key of ['createScreenshot', 'modifyScreenshot', 'writeBinary'] as const) {
+    const write = storage[key].bind(storage);
+    storage[key] = async (target: string, data: ArrayBuffer, insert?: () => void) => {
+      writes.push([target, data.slice(0), key === 'writeBinary']);
+      await write(target, data, insert!);
+    };
+  }
+  const failure = new Error('note changed');
+  try {
+    await store.saveDraft(path, edited, () => { throw failure; });
+    throw new Error('Expected rollback');
+  } catch (error) {
+    if (error !== failure) throw error;
+  }
+  assert(storage.files.size === 0, 'Draft rollback left a file');
+  await store.saveDraft(path, edited, () => {});
+  assert(writes.length === 2 * (count + 1), 'Missing initial or retry writes');
+  storage.put(path, new Uint8Array(raw));
+  await store.restore(path);
+  const loaded = await store.load(path);
+  assert(loaded.frames.length === count, 'Wrong restored frame count');
+  const survivor = loaded.frames.at(-1)!;
+  // Removing every mark and widening the crop, including converting a sequence to a still.
+  await store.save(path, { frames: [{ shot: survivor, state: emptyAnnotations() }], interval: 1000 });
+  assert(!(await store.isSequence(path)), 'Frame metadata survived conversion to one still');
+  for (const [file, bytes, original] of writes) await checkPixels(file, bytes, original, secure);
+  await checkPixels(path, await storage.readScreenshot(path), true, secure);
+}
+
+// A redaction added to an existing image stays covered even if moved after reopening. JPEG is lossy,
+// so inspect the interior of each solid rectangle with a small tolerance for codec rounding.
+async function moveAfterSave(extension: string, type: string) {
+  const storage = new MemoryStorage();
+  const store = new ScreenshotStore(storage, renderer, () => ({
+    originalsFolder: '_originals', pixelation: 'reversible',
+    stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+  }));
+  const path = 'example.' + extension;
+  storage.put(path, new Uint8Array(await pattern(type)));
+  for (const x of [0, 32]) {
+    const { frames: [shot], interval } = await store.load(path);
+    assert(shot, 'Missing still');
+    const state = emptyAnnotations();
+    state.marks.push({ type: 'redact', x, y: 0, w: 32, h: 32, fill: '#000000' });
+    await store.save(path, { frames: [{ shot, state }], interval });
+    for (const file of [path, '_originals/' + path]) {
+      const bitmap = await renderer.decode(await storage.readBinary(file), type);
+      const ctx = surface();
+      ctx.drawImage(bitmap, 0, 0);
+      for (const at of x ? [16, 48] : [16]) {
+        const rgba = ctx.getImageData(at, 16, 1, 1).data;
+        assert(rgba[3] === 255 && rgba.slice(0, 3).every((channel) => channel <= 3), file + ' recovered the old pattern');
+      }
+      checked++;
+      bitmap.close();
+    }
+  }
+}
+
+async function run() {
+  for (const secure of [false, true]) for (const count of [1, 2]) await exercise(secure, count);
+  await moveAfterSave('png', 'image/png');
+  await moveAfterSave('jpg', 'image/jpeg');
+  await moveAfterSave('webp', 'image/webp');
+  return 'Passed redaction checks for ' + checked + ' decoded images and Frames';
+}
+void run().catch((error: Error) => error.stack ?? error.message)
+  .then((body) => fetch('/result', { method: 'POST', body }));
