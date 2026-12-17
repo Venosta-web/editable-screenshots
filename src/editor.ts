@@ -1,6 +1,8 @@
 // The Screenshot editor: a modal with tool buttons, the image and a one-line hint for the current tool.
 import { App, Menu, Modal, Notice, Setting, setIcon, setTooltip, type TFile } from 'obsidian';
 import { AlignmentModal } from './alignmentModal';
+import type { GuideEdit, GuideMove } from './guide';
+import { GuideControls } from './guideReview';
 import { strings, type Strings } from './i18n';
 import { lineStyleOf, sameLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { MarkColoursModal } from './markColours';
@@ -49,6 +51,7 @@ const thumbnailSize = 96;
 export interface EditorHost {
   readonly name: string;
   readonly draft: boolean;
+  readonly guide?: GuideEdit;
   load(): Promise<LoadedScreenshot>;
   save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
@@ -110,23 +113,25 @@ class UnsavedModal extends Modal {
   private answer: UnsavedChoice | null = null;
 
   constructor(app: App, private readonly t: Strings, private readonly name: string,
-    private readonly done: (choice: UnsavedChoice | null) => void) {
+    private readonly done: (choice: UnsavedChoice | null) => void, private readonly skipping = false) {
     super(app);
   }
 
   override onOpen(): void {
     const { t } = this;
-    this.titleEl.setText(t.unsavedTitle);
+    this.titleEl.setText(this.skipping ? t.unsavedBadge : t.unsavedTitle);
     this.contentEl.createEl('p', { text: t.unsavedBody(this.name) });
-    let save: HTMLButtonElement | undefined;
-    new Setting(this.contentEl)
+    let focus: HTMLButtonElement;
+    const actions = new Setting(this.contentEl)
       .addButton((button) => button.setButtonText(t.unsavedDiscard).setDestructive().onClick(() => this.finish('discard')))
-      .addButton((button) => button.setButtonText(t.unsavedKeep).onClick(() => this.finish(null)))
       .addButton((button) => {
-        save = button.setButtonText(t.save).setCta().onClick(() => this.finish('save')).buttonEl;
+        focus = button.setButtonText(t.unsavedKeep).onClick(() => this.finish(null)).buttonEl;
       });
-    // Enter saves: Obsidian would otherwise focus the first button, which discards.
-    window.setTimeout(() => save?.focus(), 0);
+    if (!this.skipping) actions.addButton((button) => {
+      focus = button.setButtonText(t.save).setCta().onClick(() => this.finish('save')).buttonEl;
+    });
+    // Enter never discards. Skip offers only Keep editing and Discard.
+    window.setTimeout(() => focus.focus(), 0);
   }
 
   private finish(choice: UnsavedChoice | null): void {
@@ -145,6 +150,8 @@ export class ScreenshotEditor extends Modal {
   private tool: ToolId = 'select';
   /** The Frames, their marks and the Undo history; null until the Screenshot is loaded. */
   private session: EditSession | null = null;
+  private guideControls?: GuideControls;
+  private guideMove: GuideMove = 0;
   private selected: Item | null = null;
   private drag: Drag | null = null;
   /** The mark being moved or resized from the keyboard: a run of arrow keys on it is undone in one step. */
@@ -199,6 +206,13 @@ export class ScreenshotEditor extends Modal {
     this.titleEl.setText(t.editorTitle(this.host.name));
     this.unsavedBadge = this.titleEl.createSpan({ cls: 'editable-screenshots-unsaved', text: t.unsavedBadge });
     const { contentEl } = this;
+    if (this.host.guide) {
+      this.guideControls = new GuideControls(contentEl, t, this.host.guide.item, 'editing', (action) => {
+        if (!this.state || this.drag || this.addingNoteFrames || this.readingImage || this.saving) return;
+        if (action === 'saveNext') void this.save(1);
+        else this.leave(action === 'previous' ? -1 : 1, action === 'skip');
+      });
+    }
     // The tools and Undo, which work on the image, on the left; Cancel and Save, which end the editing, on the right.
     // Shortcuts are in the tooltips, so the labels stay short.
     const toolbar = contentEl.createDiv({ cls: 'editable-screenshots-toolbar' });
@@ -286,6 +300,7 @@ export class ScreenshotEditor extends Modal {
     this.setTool(this.state?.marks.length ? 'select' : ready);
     this.updateControls();
     this.stage.focus();
+    if (this.host.guide?.replace && this.session.canReplace) this.replaceButton.click();
   }
 
   // The Text area tool only while Image text recognition is on.
@@ -470,6 +485,7 @@ export class ScreenshotEditor extends Modal {
 
   private onKey = (event: KeyboardEvent): void => {
     if (event.isComposing || !this.state) return;
+    if (this.guideControls?.handle(event)) return;
     // Keys typed into the interval belong to it; Enter applies the value.
     if (event.target === this.intervalInput) {
       if (event.key === 'Enter') {
@@ -1242,7 +1258,7 @@ export class ScreenshotEditor extends Modal {
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
   }
 
-  private async save(): Promise<void> {
+  private async save(move: GuideMove = 0): Promise<void> {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
     if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return;
     this.settle();
@@ -1276,7 +1292,7 @@ export class ScreenshotEditor extends Modal {
       }
       this.status.setText(this.t.saving);
       await this.host.save(this.session.edited(), unchanged, scope);
-      this.dismiss();
+      this.dismiss(move);
     } catch (error) {
       console.error('Editable Screenshots: the screenshot could not be saved', error);
       const reason = error instanceof EmbedChanged ? this.t.usageAmbiguous
@@ -1308,6 +1324,10 @@ export class ScreenshotEditor extends Modal {
 
   // Every way out of the editor except Save lands here, and asks before discarding unsaved changes.
   override close(): void {
+    this.leave(0);
+  }
+
+  private leave(move: GuideMove, skipping = false): void {
     if (this.closing || !this.state) {
       super.close();
       return;
@@ -1315,20 +1335,22 @@ export class ScreenshotEditor extends Modal {
     if (this.saving || this.readingImage || this.unsavedPrompt) return;
     if (this.drag) this.onPointerCancel();
     if (!this.isDirty()) {
+      this.guideMove = move;
       super.close();
       return;
     }
     this.unsavedPrompt = new UnsavedModal(this.app, this.t, this.host.name, (choice) => {
       this.unsavedPrompt = null;
       if (!this.opened) return;
-      if (choice === 'save') void this.save();
-      else if (choice === 'discard') this.dismiss();
+      if (choice === 'save') void this.save(move);
+      else if (choice === 'discard') this.dismiss(move);
       else this.stage.focus();
-    });
+    }, skipping);
     this.unsavedPrompt.open();
   }
 
-  dismiss(): void {
+  dismiss(move: GuideMove = 0): void {
+    this.guideMove = move;
     this.closing = true;
     this.close();
   }
@@ -1344,6 +1366,7 @@ export class ScreenshotEditor extends Modal {
     this.session?.dispose();
     this.contentEl.empty();
     this.host.onClosed();
+    this.host.guide?.done(this.guideMove);
   }
 }
 

@@ -122,7 +122,7 @@ interface Section {
   path?: string;
 }
 
-function readSection(lines: string[], start: number): Section | null {
+function readSection(lines: readonly string[], start: number): Section | null {
   const line = lines[start] ?? '';
   const pending = pendingLine.exec(line);
   if (pending) {
@@ -162,7 +162,7 @@ function readSection(lines: string[], start: number): Section | null {
   };
 }
 
-function sectionBounds(lines: string[], start: number, end: number, prefix: string): Pick<Section, 'from' | 'to'> {
+function sectionBounds(lines: readonly string[], start: number, end: number, prefix: string): Pick<Section, 'from' | 'to'> {
   const blank = blankLine(prefix);
   return {
     from: start > 0 && lines[start - 1] === blank ? start - 1 : start,
@@ -223,12 +223,23 @@ interface Embed {
 
 /** Source positions for live editor text, before Obsidian updates its metadata. */
 export function noteEmbeds(lines: readonly string[]): NoteEmbed[] {
+  return scanNote(lines);
+}
+
+/** Leave source positions intact while excluding code, comments and generated Image text from guide instructions. */
+export function noteSource(lines: readonly string[]): { embeds: NoteEmbed[]; prose: string[] } {
+  const prose: string[] = new Array<string>(lines.length).fill('');
+  return { embeds: scanNote(lines, prose), prose };
+}
+
+function scanNote(lines: readonly string[], prose?: string[]): NoteEmbed[] {
   const found: NoteEmbed[] = [];
   const frontmatterEnd = lines[0]?.trim() === '---' ? lines.findIndex((line, i) => i > 0 && line.trim() === '---') : -1;
   let fenced: string | null = null;
   let commentEnd: string | null = null;
+  let sectionEnd = 0;
   lines.forEach((text, line) => {
-    if (line <= frontmatterEnd) return;
+    if (line <= frontmatterEnd || line < sectionEnd) return;
     const marker = !commentEnd && fence.exec(text)?.[1];
     if (fenced) {
       if (marker && marker[0] === fenced[0] && marker.length >= fenced.length) fenced = null;
@@ -236,6 +247,10 @@ export function noteEmbeds(lines: readonly string[]): NoteEmbed[] {
     }
     if (marker) {
       fenced = marker;
+      return;
+    }
+    if (prose && !commentEnd && header.test(text)) {
+      sectionEnd = readSection(lines, line)!.to;
       return;
     }
     // Commented-out examples are prose. Keep source columns intact for an edit on the same line.
@@ -255,6 +270,7 @@ export function noteEmbeds(lines: readonly string[]): NoteEmbed[] {
       }
       if (commentEnd) visible = visible.slice(0, start);
     }
+    if (prose) prose[line] = visible;
     for (const { link, at, end } of embedLinksAt(visible)) {
       found.push({ line, ch: at, original: text.slice(at, end), link });
     }

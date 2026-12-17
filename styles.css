@@ -135,6 +135,54 @@
   cursor: default;
 }
 
+.editable-screenshots-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.editable-screenshots-guide {
+  padding: var(--size-4-2) var(--size-4-3);
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+}
+
+.editable-screenshots-guide-position {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-3);
+  flex: 1 1 14em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-guide-position strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-accent);
+}
+
+.editable-screenshots-guide button {
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-guide kbd {
+  font-size: var(--font-ui-smaller);
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.editable-screenshots-guide-instructions {
+  margin-top: var(--size-4-2);
+  font-size: var(--font-ui-small);
+  line-height: var(--line-height-normal);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-height: 14vh;
+  overflow: auto;
+}
+
 /* Over a mark that can be dragged, or one of the handles of the selected mark or the crop. */
 .editable-screenshots-stage[data-hover="move"] canvas { cursor: move; }
 .editable-screenshots-stage[data-hover="nwse"] canvas { cursor: nwse-resize; }
