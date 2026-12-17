@@ -79,6 +79,28 @@ describe('Edit scope', () => {
     expect(storage.files.size).toBe(6);
   });
 
+  it.each(['occurrence', 'note'] as const)('inserts one caption after redirecting %s and splitting OCR', async (scope) => {
+    const { store, notes, embeds, edited, path } = await setup();
+    const resolve = (link: string) => notes.resolve(link, guide);
+    const original = [wiki, 'Existing prose', wiki, 'Next'].join('\n');
+    const before = withImageText(original, resolve, () => ({
+      fingerprint: 'abc', languages: 'eng', recognition: 7, text: 'Previous OCR', areas: '',
+    }));
+    notes.note(guide, before);
+    const other = notes.text(reference);
+    const line = before.split('\n').lastIndexOf(wiki);
+    const { target } = embeds.atCursor(guide, before, { line, ch: 1 })!;
+    const process = vi.spyOn(notes, 'process');
+    const copy = await saveLocalEdit(store, notes, path, edited, target, scope, { prefix: '', text: 'Only here' });
+    const updated = notes.text(guide);
+    const rewritten = wiki.replace(path, copy);
+    expect(withoutImageText(updated)).toBe([scope === 'note' ? rewritten : wiki, 'Existing prose', rewritten, '', 'Only here', '', 'Next'].join('\n'));
+    expect(imageTextSections(updated, resolve).get(copy)?.pending).toBe(true);
+    expect(updated.split('\n')[notes.cursor!.line - 1]).toBe('Only here');
+    expect(process).toHaveBeenCalledOnce();
+    expect(notes.text(reference)).toBe(other);
+  });
+
   it('uses a fresh stem when another file owns the marks and keeps angle brackets and fragments', async () => {
     const { store, storage, notes, embeds, path, edited } = await setup();
     storage.put('_originals/panel 1.json', 'unrelated');

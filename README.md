@@ -93,6 +93,7 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Text label | Choose **More → Text label** or assign a shortcut |
 | Magnifier | Choose **More → Magnifier** or assign a shortcut |
 | Spotlight | Choose **More → Spotlight** or assign a shortcut |
+| Open Instructions to write a caption | Ctrl/Cmd+Shift+I or **More → Instructions** |
 | Edit the selected text label, magnifier or Spotlight dimming level | F2 |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
@@ -143,6 +144,14 @@ Choose **More → Canvas margins**. Enter the number of pixels to add on each si
 Place a step marker in the extra space or draw an arrow from the margin to a control. Highlights can extend into the margins too. Redaction, pixelation and Text recognition areas work on the captured image.
 
 Margins belong to the current Frame. Resizing them keeps marks aligned with the capture. **Crop** shows the Original so you can adjust the visible area separately. **Clear margins** followed by **Apply** removes the extra space. Marks that no longer fit stay editable when you add the space back.
+
+### Write a screenshot caption
+
+Open a screenshot from a note or paste a new draft. Choose **More → Instructions** and type the caption. You can also put the cursor on an embed and run **Write screenshot caption** from the command palette. If you assigned **Ctrl/Cmd+Shift+I** to a tool, it keeps that shortcut.
+
+Check the Markdown preview, then choose **Save and insert caption**. The caption goes below this occurrence of the image and any generated **Image text** section. It follows the surrounding list or quotation. In an open editor, the cursor lands on the next line. For an image in a table or several images on one line, give the image its own line first.
+
+**Save** alone skips the caption. You can close the panel with **Esc** and return to the draft while the screenshot editor stays open. After insertion the text belongs to the note. Edit it directly there. Later screenshot edits, redactions and text recognition leave it alone.
 
 ### Add a text label or callout
 
@@ -272,7 +281,7 @@ When Tesseract reads, the first time it reads a language on a device, it downloa
 
 When a screenshot or its Text recognition areas change, the plugin clears outdated generated text in notes known to embed that image, including archived notes outside the Indexed folders. It leaves a pending marker until recognition succeeds. If a note can't be cleaned up, the plugin shows a notice. Check that note for old text. Cleanup also works when recognition is off. Only notes in scope get new recognition results.
 
-The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. The plugin changes only those sections and the images you edit. Obsidian's automated review reports this listing as "Vault Enumeration".
+The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. Indexing and removal change only generated sections. The editor can also insert captions and update embeds when you request it. Obsidian's automated review reports this listing as "Vault Enumeration".
 
 ## Settings
 

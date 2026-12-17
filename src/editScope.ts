@@ -1,5 +1,6 @@
 // A local edit publishes one new attachment and changes only the chosen embeds in one note (ADR 0023).
 import { stillSelected, type EmbedTarget, type ScreenshotUsage } from './embeds';
+import { afterRedirect, locateCaption, type Caption } from './caption';
 import { baseName } from './files';
 import { embedLinksAt, noteEmbeds, splitImageText, type Resolve } from './imageText';
 import type { NoteEmbed, NotesPort } from './notes';
@@ -57,7 +58,7 @@ function redirect(
 
 export async function saveLocalEdit(
   store: ScreenshotStore, notes: NotesPort, source: string, edited: EditedScreenshot,
-  target: EmbedTarget, scope: Exclude<EditScope, 'everywhere'>,
+  target: EmbedTarget, scope: Exclude<EditScope, 'everywhere'>, caption?: Caption,
 ): Promise<string> {
   if (!store.isScreenshot(source) || !target.selected) throw new EmbedChanged();
   if (edited.replacement) await store.checkReplacement(source, edited.replacement);
@@ -78,7 +79,11 @@ export async function saveLocalEdit(
   try {
     await store.saveDraft(copy, { frames, interval: edited.interval, startingNumber: edited.startingNumber }, async () => {
       if (edited.replacement) await store.checkReplacement(source, edited.replacement);
-      const changed = await notes.process(target.note, (text) => redirect(text, target, scope, source, copy, resolve));
+      const changed = await notes.process(target.note, (text) => {
+        const location = caption && locateCaption(text, target, source, resolve);
+        const updated = redirect(text, target, scope, source, copy, resolve);
+        return location && caption ? afterRedirect(updated, location.index, copy, resolve, caption) : updated;
+      });
       if (!changed) throw new EmbedChanged();
     });
     return copy;
