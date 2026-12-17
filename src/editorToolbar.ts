@@ -9,6 +9,8 @@ interface ToolbarActions {
   choose(id: ToolId): void;
   setupTool(id: ToolId, button: HTMLButtonElement): void;
   style(): Menu | null;
+  selectAll: () => void;
+  duplicate: () => void;
   remove: () => void;
   resetCrop: () => void;
   undo: () => void;
@@ -45,6 +47,7 @@ export class EditorToolbar {
   private readonly labels: HTMLInputElement;
   private readonly recent: HTMLElement;
   private readonly style: HTMLButtonElement;
+  private readonly duplicate: HTMLButtonElement;
   private readonly remove: HTMLButtonElement;
   private readonly resetCrop: HTMLButtonElement;
   private readonly pins = new Map<ToolId, HTMLButtonElement>();
@@ -78,6 +81,9 @@ export class EditorToolbar {
     });
     this.style.setAttribute('aria-haspopup', 'menu');
     this.remove = button(context, t.deleteMark, 'trash-2', actions.remove);
+    const duplicate = prefs.duplicateShortcut;
+    this.duplicate = button(context, t.duplicateMarks, 'copy-plus', actions.duplicate,
+      duplicate && shortcutLabel(t, duplicate), duplicate && ariaShortcut(duplicate));
     this.resetCrop = button(context, t.resetCrop, 'crop', actions.resetCrop);
     const end = bar.createDiv({ cls: 'editable-screenshots-actions' });
     this.toggle = button(end, t.toolPanel, 'panel-right', () => this.setPanel(!prefs.panelOpen));
@@ -125,6 +131,8 @@ export class EditorToolbar {
       menu.addItem((item) => item.setTitle(tool.label(t)).setIcon(tool.icon).setChecked(tool.id === active)
         .onClick(() => actions.choose(tool.id)));
     }
+    menu.addSeparator();
+    menu.addItem((item) => item.setTitle(t.selectAllMarks).setIcon('square-dashed').onClick(actions.selectAll));
     menu.addSeparator();
     const current = this.available.find(({ id }) => id === active);
     if (current) {
@@ -209,9 +217,11 @@ export class EditorToolbar {
     if (this.cropping !== cropping) {
       this.cropping = cropping;
       this.remove.toggle(!cropping);
+      this.duplicate.toggle(!cropping);
       this.resetCrop.toggle(cropping);
     }
     this.remove.disabled = !selected;
+    this.duplicate.disabled = !selected;
     this.resetCrop.disabled = !cropped;
   }
 }
