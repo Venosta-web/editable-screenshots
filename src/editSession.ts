@@ -28,6 +28,10 @@ interface Snapshot {
   current: number;
 }
 
+function sameMargins(a?: Margins, b?: Margins | null): boolean {
+  return a?.fill === b?.fill && sides.every((side) => a?.[side] === b?.[side]);
+}
+
 export class EditSession {
   private list: EditedFrame[] = [];
   private shown = 0;
@@ -117,17 +121,18 @@ export class EditSession {
     const { state, missing } = transferAnnotations(layout.state, layout, this.frame.shot.image);
     if (missing) return null;
     const items = [...state.marks, ...state.textAreas];
-    this.paste(items, state.crop);
+    this.paste(items, state.crop, state.margins);
     return items;
   }
 
   /** The clipboard or layout has already made fresh copies in this Frame's coordinates. */
-  paste(items: Item[], crop: Rect | null = null): void {
+  paste(items: Item[], crop: Rect | null = null, margins?: Margins): void {
     const current = this.frame.state.crop;
     const sameCrop = crop && current && current.x === crop.x && current.y === crop.y && current.w === crop.w && current.h === crop.h;
-    if (!items.length && (!crop || sameCrop)) return;
+    if (!items.length && (!crop || sameCrop) && (!margins || sameMargins(this.frame.state.margins, margins))) return;
     this.change(() => {
       if (crop) this.frame.state.crop = crop;
+      if (margins) this.frame.state.margins = margins;
       appendItems(this.frame.state, items);
       for (const item of items) this.pasted.add(item);
       // Even a new paste at exactly the same coordinates needs its own visual check.
@@ -139,8 +144,9 @@ export class EditSession {
     let copies: Item[] = [];
     this.change(() => {
       const { state, shot } = this.frame;
+      const originals = selectedItems(state, items);
       copies = duplicateSelection(state, items, view, shotUnit(cropOf(state, shot.image).w));
-      this.trackCopies(selectedItems(this.frame.state, items), copies);
+      this.trackCopies(originals, copies);
     });
     return copies;
   }
@@ -230,8 +236,7 @@ export class EditSession {
 
   setMargins(margins: Margins | null): boolean {
     const { state } = this.frame;
-    const current = state.margins;
-    if (current?.fill === margins?.fill && sides.every((side) => current?.[side] === margins?.[side])) return false;
+    if (sameMargins(state.margins, margins)) return false;
     this.change(() => {
       if (margins) state.margins = { ...margins };
       else delete state.margins;

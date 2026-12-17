@@ -137,7 +137,7 @@ A capture under review after a paste into a note, before it has an attachment or
 _Avoid_: Original, Standalone image
 
 **Annotation preset**:
-A named collection of marks, a Crop or Text recognition areas that an author can reuse in whole or in part on another Screenshot.
+A named collection of marks, a Crop, Canvas margins or Text recognition areas that an author can reuse in whole or in part on another Screenshot.
 _Avoid_: Screenshot copy
 
 **Instructions panel**:

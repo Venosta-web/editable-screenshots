@@ -49,10 +49,11 @@ export function marginProblem(margins: Margins | undefined, view: Rect, type: st
 /** Only an explicit placement or movement into the margin opts a mark in. Widening the Canvas
  * must never make an existing mark under the Crop visible on the blank background. */
 export function placeInMargin(item: Item, crop: Rect): void {
-  if (item.type !== 'step' && item.type !== 'arrow' && item.type !== 'highlight') return;
+  if (item.type !== 'step' && item.type !== 'arrow' && item.type !== 'highlight' && item.type !== 'label') return;
   const outside = (x: number, y: number) => x < crop.x || y < crop.y || x > crop.x + crop.w || y > crop.y + crop.h;
   const over = item.type === 'arrow' ? outside(item.x1, item.y1) || outside(item.x2, item.y2)
-    : outside(item.x, item.y) || (item.type === 'highlight' && outside(item.x + item.w, item.y + item.h));
+    : outside(item.x, item.y) || (item.type !== 'step' && outside(item.x + item.w, item.y + item.h))
+      || (item.type === 'label' && item.target && outside(item.target.x, item.target.y));
   if (over) item.margin = true;
   else delete item.margin;
 }

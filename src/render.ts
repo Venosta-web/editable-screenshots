@@ -5,6 +5,7 @@ import {
 } from './marks';
 import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
 import { usesMargin } from './margins';
+import { drawLabel } from './drawLabel';
 import { isColour, type StepColours } from './stepStyle';
 
 export interface MarkStyle {
@@ -66,6 +67,8 @@ function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: num
         ctx.drawImage(small, 0, 0, small.width, small.height, x, y, w, h);
       }
     }
+  } else if (mark.type === 'label') {
+    drawLabel(ctx, mark, style.font);
   } else if (mark.type === 'highlight' || mark.type === 'arrow') {
     drawLineMark(ctx, mark, unit);
   } else if (mark.type === 'step') {

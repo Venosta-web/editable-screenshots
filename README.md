@@ -90,6 +90,8 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Arrow | Ctrl/Cmd+L |
 | Pixelate | Ctrl/Cmd+B |
 | Redact | Ctrl/Cmd+Shift+B |
+| Text label | Choose **More → Text label** or assign a shortcut |
+| Edit the selected text label | F2 |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
@@ -102,7 +104,7 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Copy the selection | Ctrl/Cmd+C |
 | Paste marks or add an image as a Frame | Ctrl/Cmd+V |
 | Move the selection | Arrow keys (hold Shift to move further) |
-| Resize the selected mark, or move an arrow's tip | Alt/Option+arrow keys |
+| Resize the selected mark or move an arrow tip or connecting line endpoint | Alt/Option+arrow keys |
 | Place a mark with the current tool | Space |
 | Delete the selection | Delete or Backspace |
 | Clear a group, return to Select, or close | Esc |
@@ -140,13 +142,21 @@ Place a step marker in the extra space or draw an arrow from the margin to a con
 
 Margins belong to the current Frame. Resizing them keeps marks aligned with the capture. **Crop** shows the Original so you can adjust the visible area separately. **Clear margins** followed by **Apply** removes the extra space. Marks that no longer fit stay editable when you add the space back.
 
+### Add a text label or callout
+
+Choose **More → Text label** and click on the image or in a margin. Press **Space** to place a label in the centre. Type or paste your text, using **Enter** for a new line. Choose **Plain**, **Warning**, **Shortcut** or **Code**. You can switch the background and monospace font on or off for any style. Select **Apply** or press **Ctrl/Cmd+Enter**.
+
+For a callout, check **Connecting line**. Drag its round endpoint to the control you want to point out. Moving the label leaves the endpoint in place. Duplicating the label or moving it with a group carries the endpoint along.
+
+With **Select** active, double-click a label or select it and press **F2** to edit it again, even after reopening the screenshot. The saved image shows the label in any image viewer. **Redaction** covers label pixels in the image, but the editing files still contain the text. Remove sensitive text from the label itself.
+
 ### Reuse a layout
 
 After saving a screenshot, choose **More → Reuse last crop** or **Reuse last redactions** on the next image. The editor remembers each separately on this device, using the active Frame when you save. Saving an image without a crop or redactions keeps the previous ones available.
 
-For a recurring layout, choose **More → Save annotation preset**. Name it and check the crop, mark types and Text recognition areas to include. For a redaction preset, check just **Redaction**. Saving a preset immediately stores its name, source dimensions and selected items in the vault settings. Anyone who syncs those settings can use it. The preset contains no screenshot pixels.
+For a recurring layout, choose **More → Save annotation preset**. Name it and check the crop, canvas margins, mark types and Text recognition areas to include. For a redaction preset, check just **Redaction**. Saving a preset immediately stores its name, source dimensions and selected items in the vault settings. Anyone who syncs those settings can read included label text. The preset contains no screenshot pixels.
 
-Choose **More → Apply annotation preset**, pick a name and uncheck anything you want to skip. The layout scales to the full Original. Marks and areas are added to the active Frame, keeping existing items in place. Only a checked crop replaces your crop. Text recognition areas are available when image text recognition is on. One **Undo** reverses the whole application. To remove a preset from the vault settings, select it in this dialog and confirm **Delete preset**.
+Choose **More → Apply annotation preset**, pick a name and uncheck anything you want to skip. The layout scales to the full Original. Marks and areas are added to the active Frame, keeping existing items in place. The preset replaces your crop or margins only if you check them. Text recognition areas are available when image text recognition is on. One **Undo** reverses the whole application. To remove a preset from the vault settings, select it in this dialog and confirm **Delete preset**.
 
 ## Replace a screenshot
 

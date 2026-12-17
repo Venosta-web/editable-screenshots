@@ -23,9 +23,14 @@ let stage: Control;
 let canvas: Control;
 let reviewed: Control;
 let presetName: Control;
+let labelText: Control;
 const presetChecks = new Map<string, Control>();
 const images: Control[] = [];
 const pickReplacement = vi.fn();
+vi.mock('../src/drawLabel', () => ({
+  labelSize: () => ({ width: 184, height: 54 }),
+  drawLabel() {},
+}));
 vi.mock('../src/replacementPicker', () => ({
   ReplacementPicker: class {
     show = pickReplacement;
@@ -50,7 +55,14 @@ class Control extends EventTarget {
     if (tag === 'input' && options?.attr?.type === 'checkbox') reviewed = child;
     if (tag === 'input' && options?.type === 'text') presetName = child;
     if (tag === 'input' && options?.type === 'checkbox' && options.value) presetChecks.set(options.value, child);
-    if (tag === 'canvas' && options?.attr?.role === 'img') canvas = child;
+    if (tag === 'textarea') {
+      child.tagName = 'TEXTAREA';
+      labelText = child;
+    }
+    if (tag === 'canvas' && options?.attr?.role === 'img') {
+      if (label === stringsFor(language).labelPreview) child.getContext = () => ({ scale() {} });
+      else canvas = child;
+    }
     if (tag === 'img') {
       child.src = options?.attr?.src;
       images.push(child);
@@ -67,7 +79,7 @@ class Control extends EventTarget {
   createSpan() { return new Control(); }
   removeAttribute(name: string) { if (name === 'src') this.src = undefined; }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
-  getContext() { return null; }
+  getContext(): { scale(): void } | null { return null; }
   getBoundingClientRect() { return { left: 0, top: 0, bottom: 480, width: 640, height: 480 }; }
   setPointerCapture() {}
   hasPointerCapture() { return false; }
@@ -239,6 +251,44 @@ describe('Selecting marks in the editor', () => {
     buttons.get(t.moreTools)!.click();
     choices.get(label)!();
   }
+
+  it('keeps multiline editing separate from Canvas and guide shortcuts even when OCR is off', async () => {
+    const { editor, review, save, frameFromBytes, presets } = await setup();
+    await key(review, 'e');
+    more(t.toolLabel);
+    expect(await key(editor(), ' ', {}, stage)).toBe(true);
+    expect(buttons.get(t.apply)!.disabled).toBe(true);
+    labelText.value = 'Größe prüfen\nÄnderungen übernehmen';
+    buttons.get(t.labelStyles.warning)!.click();
+    expect(await key(editor(), 'Enter', {}, labelText)).toBe(false);
+    expect(await key(editor(), 'Backspace', {}, labelText)).toBe(false);
+    expect(await key(editor(), 'z', { ctrlKey: true, code: 'KeyZ' }, labelText)).toBe(false);
+    expect(await pasteImage(editor(), labelText)).toBe(false);
+    expect(frameFromBytes).not.toHaveBeenCalled();
+    const apply = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter', ctrlKey: true });
+    labelText.dispatchEvent(apply);
+    expect(apply.defaultPrevented).toBe(true);
+    expect(stage.dataset).toMatchObject({ tool: 'select' });
+    expect(save).not.toHaveBeenCalled();
+    expect(await key(editor(), 'F2', {}, stage)).toBe(true);
+    expect(labelText.value).toBe('Größe prüfen\nÄnderungen übernehmen');
+    labelText.value = 'Strg + S';
+    buttons.get(t.labelStyles.shortcut)!.click();
+    buttons.get(t.apply)!.click();
+    await mod(editor(), 'z');
+    more(t.savePreset);
+    expect(presetChecks.get('label')?.checked).toBe(true);
+    presetName.value = 'Hinweis';
+    presetName.dispatchEvent(new Event('input'));
+    buttons.get(t.save)!.click();
+    await tick();
+    await mod(editor(), 's');
+    const saved = save.mock.calls[0]![0].frames[0]!.state;
+    expect(saved.marks).toMatchObject([{ type: 'label', style: 'warning', text: 'Größe prüfen\nÄnderungen übernehmen' }]);
+    expect(presets()[0]!.state.marks).toEqual(saved.marks);
+    expect(saved.textAreas).toEqual([]);
+    review.close();
+  });
 
   it('saves selected components independently of the image, then applies a subset to another Frame', async () => {
     const source = state(marks);

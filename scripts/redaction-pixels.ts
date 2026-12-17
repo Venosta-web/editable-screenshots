@@ -257,7 +257,44 @@ async function checkMargins() {
   }
 }
 
+async function checkLabels() {
+  const storage = new MemoryStorage();
+  const store = new ScreenshotStore(storage, renderer, () => ({
+    originalsFolder: '_originals', pixelation: 'secure', stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+  }));
+  const shot = await store.frameFromBytes(await pattern(), 'image/png');
+  const state = emptyAnnotations();
+  state.margins = { left: 180, top: 16, bottom: 16, right: 0, fill: null };
+  state.marks.push(
+    { type: 'redact', x: 8, y: 12, w: 12, h: 16, fill: '#000000' },
+    { type: 'label', x: -170, y: -7, w: 158, h: 54, margin: true, text: 'Größe\nprüfen',
+      style: 'code', background: true, monospace: true, target: { x: 46, y: 20 } },
+  );
+  try {
+    await store.saveDraft('label.png', { frames: [{ shot, state }], interval: 1000 }, () => {});
+    // Decode the standalone image without consulting any editing records.
+    const bitmap = await createImageBitmap(new Blob([await storage.readScreenshot('label.png')]));
+    const ctx = surface();
+    ctx.canvas.width = bitmap.width;
+    ctx.canvas.height = bitmap.height;
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    checked++;
+    const pixel = (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data].join(',');
+    assert(pixel(5, 5) === '0,0,0,0' && pixel(25, 30) === '21,38,59,255', 'Missing code background or transparent margin');
+    for (const y of [25, 47]) {
+      const row = ctx.getImageData(20, y - 8, 138, 16).data;
+      assert(row.some((v, i) => i % 4 === 0 && v > 200), 'Missing line of label text');
+    }
+    assert(pixel(174, 36) === '147,197,253,255' && pixel(226, 36) === '147,197,253,255', 'Missing callout line or endpoint');
+    assert(pixel(194, 36) === '0,0,0,255', 'Callout line covered a Redaction');
+  } finally {
+    shot.image.close();
+  }
+}
+
 async function run() {
+  await checkLabels();
   await checkMargins();
   for (const secure of [false, true]) for (const count of [1, 2]) await exercise(secure, count);
   await moveAfterSave('png', 'image/png');
