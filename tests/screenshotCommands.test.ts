@@ -47,6 +47,15 @@ async function setup() {
 }
 
 describe('Screenshot commands at the cursor', () => {
+  it('offers the guide preview only for embedded screenshots and leaves the image editor closed when checking', async () => {
+    const { open, run } = await setup();
+    const id = 'use-documentation-template';
+    expect(run(id, 'No image', true)).toBe(false);
+    expect(run(id, '![[missing.png]]', true)).toBe(false);
+    expect(run(id, '![[a.png|220]]', true)).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('checks availability without opening the editor and passes the selected occurrence to each workflow', async () => {
     const { registered, open, run } = await setup();
     expect(registered.has('review-screenshots-in-note')).toBe(true);

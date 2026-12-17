@@ -22,6 +22,19 @@ function profile() {
 }
 
 describe('Editor preferences on this device', () => {
+  it('shares documentation layouts across profiles without sharing their toolbar or preview text', () => {
+    const desktop = profile();
+    const laptop = profile();
+    const template = { name: 'Team setup', markdown: '## {{title}}\n\n{{screenshot}}\n\n{{verification}}' };
+    const settings = readSettings({ documentationTemplates: [{ ...template, title: 'My draft' }] });
+    new EditorPreferences(desktop).togglePin('arrow');
+    const synced = readSettings(JSON.parse(JSON.stringify(settings)));
+    expect(synced.documentationTemplates).toEqual([template]);
+    expect(new EditorPreferences(laptop).pinned).not.toEqual(new EditorPreferences(desktop).pinned);
+    expect(JSON.stringify(desktop.saveLocalStorage.mock.calls)).not.toContain(template.name);
+    expect(readSettings({}).documentationTemplates).toEqual([]);
+  });
+
   it('saves the default instruction format in the vault and ignores invalid values', async () => {
     const saveSettings = vi.fn();
     const plugin = { settings: readSettings({}), saveSettings, indexing: { onChange() {} } } as unknown as SettingsHost;

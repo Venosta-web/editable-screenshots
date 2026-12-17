@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { editScopes, EmbedChanged, saveLocalEdit } from '../src/editScope';
 import { Embeds } from '../src/embeds';
+import { guideCaption } from '../src/documentationTemplates';
 import { imageTextSections, withImageText, withoutImageText } from '../src/imageText';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations } from '../src/marks';
@@ -46,6 +47,17 @@ async function setup(count = 1) {
 }
 
 describe('Edit scope', () => {
+  it('uses the redirected link inside the template without duplicating a shared embed', async () => {
+    const { store, notes, embeds, edited, path } = await setup();
+    const text = [markdown, 'Original', markdown].join('\n');
+    notes.note(guide, text);
+    const { target } = embeds.atCursor(guide, text, { line: 2, ch: 1 })!;
+    const caption = guideCaption('## Local\n\n{{screenshot}}\n\nCheck it.', { screenshot: markdown.replace('120', '360') }, markdown, '');
+    await saveLocalEdit(store, notes, path, edited, target, 'occurrence', caption);
+    expect(notes.text(guide)).toBe([markdown, 'Original', '## Local', '',
+      '![Settings|360](panel%201.png "Details")', '', 'Check it.', ''].join('\n'));
+  });
+
   it('offers only scopes with distinct results and never assumes a selection in the file explorer', async () => {
     const { notes, embeds, path, target } = await setup();
     const scopes = () => editScopes(embeds.usage(path, target));

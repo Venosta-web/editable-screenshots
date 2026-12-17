@@ -7,6 +7,8 @@ import type { Item, StepMark } from './marks';
 
 export interface CaptionDestination {
   note: string;
+  screenshot?: string;
+  recognizedText?: () => Promise<string>;
   prefix(): string | Promise<string>;
 }
 
@@ -16,6 +18,7 @@ export interface InstructionActions {
   read(): { steps: InstructionStep[]; current: number; frames: number; selected: Item | null };
   select(step: StepMark): void;
   save(caption: Caption): void;
+  template(prefix: string, instructions: string): void;
 }
 
 /** The caption belongs to this editor. Step drafts follow the session's markers. */
@@ -31,6 +34,7 @@ export class InstructionsPanel {
   private readonly preview: HTMLElement;
   private readonly status: HTMLElement;
   private readonly insert: HTMLButtonElement;
+  private readonly template: HTMLButtonElement;
   private prefix?: string;
   private request = 0;
   open = false;
@@ -70,6 +74,10 @@ export class InstructionsPanel {
     body.createEl('strong', { text: t.captionPreview });
     this.preview = body.createDiv({ cls: 'editable-screenshots-caption-preview' });
     this.status = body.createDiv({ cls: 'editable-screenshots-step-hint', attr: { role: 'status' } });
+    this.template = this.root.createEl('button', { text: t.useTemplate });
+    this.template.addEventListener('click', () => {
+      if (this.prefix !== undefined) actions.template(this.prefix, this.markdown());
+    });
     this.insert = this.root.createEl('button', { text: t.insertCaption, cls: 'mod-cta' });
     this.insert.addEventListener('click', () => {
       if (this.prefix !== undefined) actions.save({ prefix: this.prefix, text: this.markdown() });
@@ -181,6 +189,7 @@ export class InstructionsPanel {
     const hint = withSteps ? this.t.instructionHint : this.t.captionHint;
     const caption = { text, prefix: this.prefix ?? '' };
     const valid = validCaption(caption);
+    this.template.disabled = this.prefix === undefined;
     this.insert.disabled = this.prefix === undefined || !valid;
     const instructions = withSteps && (!text.trim() || text !== this.input.value);
     this.insert.setText(instructions ? this.t.insertInstructions : this.t.insertCaption);

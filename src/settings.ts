@@ -4,6 +4,8 @@ import {
 } from 'obsidian';
 import { validFolderName } from './files';
 import { readPresets, type AnnotationPreset } from './annotationPresets';
+import { readTemplates, type DocumentationTemplate } from './documentationTemplates';
+import { TemplateSettingsModal } from './templateModal';
 import type { EditorPreferences } from './editorPreferences';
 import type { ClearOriginals, ScreenshotStore } from './store/store';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
@@ -22,6 +24,7 @@ export type Pixelation = 'secure' | 'reversible';
 
 export interface Settings {
   annotationPresets: AnnotationPreset[];
+  documentationTemplates: DocumentationTemplate[];
   instructionFormat: InstructionFormat;
   /** Name of the folder beside each edited image that keeps its Original and marks. */
   originalsFolder: string;
@@ -53,6 +56,7 @@ export interface Settings {
 
 export const defaultSettings: Settings = {
   annotationPresets: [],
+  documentationTemplates: [],
   instructionFormat: defaultInstructionFormat,
   // Visible by default: Obsidian Sync skips folders that start with a dot.
   originalsFolder: '_originals',
@@ -106,6 +110,7 @@ export function readSettings(data: unknown): Settings {
   const markColour = text('markColour');
   return {
     annotationPresets: readPresets(stored.annotationPresets),
+    documentationTemplates: readTemplates(stored.documentationTemplates),
     instructionFormat: isInstructionFormat(stored.instructionFormat) ? stored.instructionFormat : defaultInstructionFormat,
     originalsFolder: typeof folder === 'string' && validFolderName(folder) ? folder : defaultSettings.originalsFolder,
     editButton: flag('editButton'),
@@ -274,6 +279,18 @@ export class SettingsTab extends PluginSettingTab {
           {
             name: t.defaultInstructionFormat, desc: t.defaultInstructionFormatDesc,
             control: { type: 'dropdown', key: 'instructionFormat', options: t.instructionFormats },
+          },
+          {
+            name: t.templates, desc: t.templatesDesc,
+            render: (setting) => {
+              setting.setName(t.templates).setDesc(t.templatesDesc)
+                .addButton((button) => button.setButtonText(t.manageTemplates).onClick(() => {
+                  new TemplateSettingsModal(this.app, t, this.plugin.settings.documentationTemplates, async (documentationTemplates) => {
+                    await this.plugin.saveData({ ...this.plugin.settings, documentationTemplates });
+                    this.plugin.settings.documentationTemplates = documentationTemplates;
+                  }).open();
+                }));
+            },
           },
         ],
       },

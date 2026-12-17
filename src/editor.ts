@@ -8,6 +8,8 @@ import { EditorToolbar } from './editorToolbar';
 import { CaptionDestinationChanged, CaptionInsertFailed, type Caption } from './caption';
 import type { CaptionDestination } from './instructionsPanel';
 import type { InstructionFormat } from './instructions';
+import type { DocumentationTemplate } from './documentationTemplates';
+import { DocumentationModal } from './templateModal';
 import { imageType } from './files';
 import { MarginModal } from './marginModal';
 import { MagnifierModal } from './magnifierModal';
@@ -76,6 +78,7 @@ export interface EditorHost {
   readonly sourcePath?: string;
   extract(pixels: Pixels, signal: AbortSignal): Promise<string>;
   readonly instructionFormat?: InstructionFormat;
+  readonly templates?: readonly DocumentationTemplate[];
   readonly caption?: CaptionDestination;
   suggestStep?: () => Promise<StepSuggestion | null>;
   readonly preferences: EditorPreferences;
@@ -238,6 +241,7 @@ export class EditorView {
   private insertion?: StepInsertion;
   private alignment?: AlignmentModal;
   private presetModal?: PresetModal;
+  private documentation?: DocumentationModal;
   private scopePrompt: ScopeModal | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
@@ -310,6 +314,7 @@ export class EditorView {
         }),
         select: (step) => { if (this.single !== step) this.selectStep(step); },
         save: (caption) => void this.save(0, caption),
+        template: (prefix, instructions) => this.previewGuide(prefix, instructions),
       },
       steps: {
         select: (step) => this.selectStep(step),
@@ -1913,23 +1918,45 @@ export class EditorView {
     if (this.tool === 'extract' && area) drawCropFrame(this.ctx, view, area, this.unit(), false);
   }
 
-  private async save(move: GuideMove = 0, caption?: Caption): Promise<void> {
+  private previewGuide(prefix: string, instructions: string): void {
+    const { caption, name, templates } = this.host;
+    if (!caption || this.documentation || !this.readyToSave()) return;
+    this.documentation = new DocumentationModal(this.app, this.t, templates ?? [], {
+      note: caption.note, prefix, instructions, editing: true,
+      title: name.replace(/\.[^.]+$/, ''),
+      screenshot: caption.screenshot ?? `![[${name}]]`,
+      recognizedText: this.isDirty() ? undefined : caption.recognizedText,
+      insert: async (guide) => {
+        await this.save(0, guide);
+        return !this.opened;
+      },
+    }, () => { this.documentation = undefined; });
+    this.documentation.open();
+  }
+
+  // Resolve outstanding image reviews before the author starts filling out a guide.
+  private readyToSave(): boolean {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
-    if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return;
+    if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return false;
     this.settle();
     const invalid = this.frames.findIndex(({ state, shot }) => marginProblem(state.margins, canvasOf(state, shot.image), this.outputType));
     if (invalid !== -1) {
       this.showFrame(invalid);
       this.openMargins();
-      return;
+      return false;
     }
     const unchecked = this.session.uncheckedFrame;
     if (unchecked !== -1) {
       this.showForReview(unchecked);
       this.status.setText(this.t.reviewRequired);
       this.reviewed.focus();
-      return;
+      return false;
     }
+    return true;
+  }
+
+  private async save(move: GuideMove = 0, caption?: Caption): Promise<void> {
+    if (!this.session || !this.readyToSave()) return;
     this.saving = true;
     this.surface.contentEl.inert = true;
     this.updateControls();
@@ -2041,6 +2068,7 @@ export class EditorView {
     this.magnifierModal?.close();
     this.alignment?.close();
     this.presetModal?.close();
+    this.documentation?.close();
     this.unsavedPrompt?.close();
     this.scopePrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);
