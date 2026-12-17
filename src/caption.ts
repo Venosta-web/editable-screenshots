@@ -1,6 +1,6 @@
 // Captions are an explicit, one-time note edit. They never enter the Screenshot or the OCR record (ADR 19).
 import { stillSelected, type EmbedTarget } from './embeds';
-import { afterImageText, blankLine, containerPrefix, embedLinksAt, imageTextMarker, noteSource, type Resolve } from './imageText';
+import { afterImageText, blankLine, containerPrefix, countImageText, embedLinksAt, noteSource, type Resolve } from './imageText';
 import type { NoteEmbed, NoteInsertion, NotesPort } from './notes';
 
 export class CaptionDestinationChanged extends Error {}
@@ -13,14 +13,26 @@ export interface Caption {
   embed?: NoteEmbed & { customized: boolean };
 }
 
+export interface CaptionDestination {
+  note: string;
+  screenshot?: string;
+  recognizedText?: () => Promise<string>;
+  prefix(): string | Promise<string>;
+}
+
+export interface InsertionActions {
+  destination?: CaptionDestination;
+  save(caption: Caption): void;
+}
+
 /** The preview and the note use exactly the same Markdown, including continuation indentation. */
 export function captionMarkdown({ prefix, text }: Caption): string {
-  return text.replace(/\r\n?/g, '\n').trim().split('\n')
-    .map((line) => line.trim() ? prefix + line : blankLine(prefix)).join('\n');
+  return text.replace(/\r\n?/g, '\n').split('\n')
+    .map((line) => line ? prefix + line : blankLine(prefix)).join('\n');
 }
 
 export function validCaption(caption: Caption): boolean {
-  return !!caption.text.trim() && !captionMarkdown(caption).split('\n').some(imageTextMarker);
+  return !!caption.text.trim() && countImageText(captionMarkdown(caption)) === 0;
 }
 
 /** A caption below a table row or two adjacent images has no unambiguous owner. */

@@ -1,4 +1,6 @@
 import { setIcon } from 'obsidian';
+import { captionMarkdown, validCaption, type Caption, type InsertionActions } from './caption';
+import { extractedMarkdown, extractFormats } from './extractedMarkdown';
 import type { Strings } from './i18n';
 import type { Rect } from './marks';
 import { languageErrorMessage } from './ocr/indexingRun';
@@ -13,11 +15,21 @@ export class ExtractPanel {
   private readonly status: HTMLElement;
   private readonly retry: HTMLButtonElement;
   private readonly copy: HTMLButtonElement;
+  private readonly format: HTMLSelectElement;
+  private readonly details: HTMLElement;
+  private readonly languageLabel: HTMLElement;
+  private readonly language: HTMLSelectElement;
+  private readonly markdown: HTMLElement;
+  private readonly insert: HTMLButtonElement;
+  private prefix?: string | null;
+  private resolving = false;
+  private insertion?: Caption;
   private request?: AbortController;
   private stale = false;
   area?: Rect;
 
-  constructor(parent: HTMLElement, private readonly t: Strings, private readonly read: ReadSelection, close: () => void) {
+  constructor(parent: HTMLElement, private readonly t: Strings, private readonly read: ReadSelection,
+    private readonly actions: InsertionActions, close: () => void) {
     this.root = parent.createDiv({
       cls: 'editable-screenshots-tool-panel editable-screenshots-extract',
       attr: { role: 'region', 'aria-label': t.extractText },
@@ -36,14 +48,38 @@ export class ExtractPanel {
     });
     this.field.addEventListener('input', () => {
       this.retry.hide();
-      this.copy.disabled = !this.field.value.trim();
+      this.update();
       if (this.status.textContent !== t.extractReview) this.status.setText(t.extractReview);
     });
-    const actions = this.root.createDiv({ cls: 'editable-screenshots-actions' });
-    this.retry = actions.createEl('button', { text: t.extractRetry });
+    const row = this.root.createDiv({ cls: 'editable-screenshots-actions' });
+    this.retry = row.createEl('button', { text: t.extractRetry });
     this.retry.addEventListener('click', () => { if (this.area) void this.select(this.area); });
-    this.copy = actions.createEl('button', { text: t.extractCopy, cls: 'mod-cta' });
+    this.copy = row.createEl('button', { text: t.extractCopy, cls: 'mod-cta' });
     this.copy.addEventListener('click', () => void this.copyText());
+    this.format = row.createEl('select', { cls: 'dropdown', attr: { 'aria-label': t.extractInsertAs } });
+    this.format.createEl('option', { value: 'none', text: t.extractInsertAs });
+    for (const value of extractFormats) this.format.createEl('option', { value, text: t.extractFormats[value] });
+    this.format.toggle(!!this.actions.destination);
+    this.format.addEventListener('change', () => void this.chooseFormat());
+    this.details = this.root.createDiv({ cls: 'editable-screenshots-extract-insert' });
+    this.languageLabel = this.details.createEl('label', { text: t.extractLanguage });
+    this.language = this.languageLabel.createEl('select', { cls: 'dropdown', attr: { 'aria-label': t.extractLanguage } });
+    this.language.createEl('option', { value: 'none', text: t.extractPlain });
+    for (const [value, text] of Object.entries(t.extractLanguages)) this.language.createEl('option', { value, text });
+    this.language.addEventListener('change', () => this.update());
+    const note = this.details.createDiv({ cls: 'editable-screenshots-caption-note' });
+    setIcon(note.createSpan({ attr: { 'aria-hidden': 'true' } }), 'file-text');
+    note.createSpan({ text: this.actions.destination?.note });
+    this.details.createEl('strong', { text: t.captionPreview });
+    this.markdown = this.details.createDiv({
+      cls: 'editable-screenshots-caption-preview editable-screenshots-extract-markdown',
+      attr: { tabindex: '0', role: 'region', 'aria-label': t.captionPreview },
+    });
+    this.insert = this.details.createEl('button', { text: t.extractInsert, cls: 'mod-cta' });
+    this.insert.addEventListener('click', () => {
+      if (this.insertion) this.actions.save(this.insertion);
+    });
+    if (!this.actions.destination) this.root.createDiv({ cls: 'editable-screenshots-device-hint', text: t.captionNeedsNote });
     this.root.createDiv({ cls: 'editable-screenshots-device-hint', text: t.extractPrivacy });
     this.toggle(false);
   }
@@ -66,8 +102,13 @@ export class ExtractPanel {
     this.preview.width = 0;
     this.preview.height = 0;
     this.field.value = '';
+    this.field.rows = 8;
     this.field.disabled = true;
-    this.copy.disabled = true;
+    this.format.value = 'none';
+    this.language.value = 'none';
+    this.prefix = undefined;
+    this.resolving = false;
+    this.update();
     this.retry.hide();
     this.status.setText(this.stale ? this.t.extractChanged : this.t.extractHint);
   }
@@ -86,7 +127,7 @@ export class ExtractPanel {
       this.field.disabled = false;
       this.field.setSelectionRange(0, 0);
       const empty = !text.trim();
-      this.copy.disabled = empty;
+      this.update();
       this.retry.toggle(empty);
       this.status.setText(empty ? this.t.extractEmpty : this.t.extractReview);
       this.field.focus();
@@ -95,6 +136,55 @@ export class ExtractPanel {
       this.status.setText(languageErrorMessage(this.t, error) ?? this.t.extractFailed);
       this.retry.toggle(true);
     }
+  }
+
+  private async chooseFormat(): Promise<void> {
+    const { destination } = this.actions;
+    const request = this.request;
+    this.field.rows = this.format.value === 'none' ? 8 : 4;
+    this.update();
+    if (!destination || !request || this.format.value === 'none' || this.resolving) return;
+    if (typeof this.prefix !== 'string') {
+      this.resolving = true;
+      try {
+        const prefix = await destination.prefix();
+        if (request.signal.aborted) return;
+        this.prefix = prefix;
+      } catch {
+        if (request.signal.aborted) return;
+        this.prefix = null;
+      }
+      this.resolving = false;
+      this.update();
+    }
+    this.details.scrollIntoView({ block: 'nearest' });
+  }
+
+  private update(): void {
+    const { t } = this;
+    const format = extractFormats.find((value) => value === this.format.value);
+    const empty = this.field.disabled || !this.field.value.trim();
+    this.copy.disabled = empty;
+    this.copy.toggleClass('mod-cta', !format);
+    this.format.disabled = this.field.disabled;
+    this.details.toggle(!!format);
+    this.languageLabel.toggle(format === 'block');
+    this.insertion = undefined;
+    let preview = '';
+    if (format && !empty) {
+      if (typeof this.prefix === 'string') {
+        const language = this.language.value === 'none' ? '' : this.language.value;
+        const text = extractedMarkdown(this.field.value, format, language);
+        const caption = { prefix: this.prefix, text };
+        if (validCaption(caption)) this.insertion = caption;
+        preview = this.insertion ? captionMarkdown(caption) : t.captionReserved;
+      } else {
+        preview = this.prefix === null ? t.captionChanged : t.loading;
+      }
+    }
+    this.markdown.setText(preview);
+    this.markdown.toggleClass('is-empty', !this.insertion);
+    this.insert.disabled = !this.insertion;
   }
 
   private async copyText(): Promise<void> {

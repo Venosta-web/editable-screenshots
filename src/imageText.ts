@@ -47,7 +47,8 @@ const fingerprintLine = new RegExp(`^<!-- fingerprint: ([0-9a-f]+) languages: ([
 // On a line of its own, so plugin versions before it still read the fingerprint line and leave the section alone.
 const recognitionLine = /^<!-- recognition: (\d+) -->$/;
 const pendingLine = /^([ \t>]*?)<!-- image-text-pending: (\d+) screenshot: (\S+) -->$/;
-const fence = /^[\s>]*(`{3,}|~{3,})/;
+// A backtick fence cannot have backticks in its info string. Long inline spans can start a line.
+const fence = /^[\s>]*(`{3,}(?=[^`]*$)|~{3,})/;
 
 // The prefix that keeps a section inside the same blockquote, callout or list item as its embed line. Null for a
 // line a section can't follow, such as a table row.
@@ -91,9 +92,27 @@ function escaped(text: string, at: number): boolean {
   return (at - start) % 2 !== 0;
 }
 
+/** A code span ends at a run of exactly the opening length. Keep note columns intact. */
+function maskInlineCode(line: string): string {
+  if (!line.includes('`')) return line;
+  const runs = [...line.matchAll(/`+/g)];
+  const last = new Map(runs.map((run) => [run[0].length, run.index]));
+  let visible = '', start = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i]!;
+    if (last.get(open[0].length) === open.index || escaped(line, open.index)) continue;
+    // The last occurrence check above guarantees a matching closer.
+    do { i++; } while (runs[i]![0] !== open[0]);
+    const end = runs[i]!.index + open[0].length;
+    visible += line.slice(start, open.index) + ' '.repeat(end - open.index);
+    start = end;
+  }
+  return visible + line.slice(start);
+}
+
 /** The image embeds on one line in order, from the exclamation mark to the end of the embed. */
 export function embedLinksAt(line: string): EmbedLink[] {
-  const text = line.replace(/(`+)[^`]*?\1/g, (code) => ' '.repeat(code.length));
+  const text = maskInlineCode(line);
   const links: EmbedLink[] = [];
   for (const match of text.matchAll(/!\[\[([^\]\n]+?)\]\]/g)) {
     // Inside a table the pipe before a wiki embed's display size is escaped.
@@ -194,11 +213,6 @@ export function afterImageText(lines: readonly string[], embedLine: number): num
   return at;
 }
 
-/** These lines are reserved for indexing and would be removed with the generated text. */
-export function imageTextMarker(line: string): boolean {
-  return header.test(line) || pendingLine.test(line);
-}
-
 interface Parsed {
   /** The note's lines without any Image text section. */
   lines: string[];
@@ -279,7 +293,7 @@ function scanNote(lines: readonly string[], prose?: string[]): NoteEmbed[] {
     let visible = text;
     if (commentEnd || text.includes('%%') || text.includes('<!--')) {
       let start = 0;
-      for (const token of text.matchAll(/(`+)[^`]*?\1|<!--|-->|%%/g)) {
+      for (const token of maskInlineCode(text).matchAll(/<!--|-->|%%/g)) {
         if (commentEnd) {
           if (token[0] !== commentEnd) continue;
           const end = token.index + token[0].length;

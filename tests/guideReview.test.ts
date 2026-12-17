@@ -31,6 +31,9 @@ let caption: Control;
 let captionPreview: Control;
 let extracted: Control;
 let extractStatus: Control;
+let extractFormat: Control;
+let extractLanguage: Control;
+let extractPreview: Control;
 let instructionFormat: Control;
 let templatePicker: Control;
 const stepFields = new Map<string, Control>();
@@ -74,9 +77,11 @@ class Control extends EventTarget {
     }
     if (tag === 'input' && options?.type === 'color') border = child;
     if (tag === 'input' && options?.type === 'checkbox' && options.value) presetChecks.set(options.value, child);
-    if (tag === 'select' && label === stringsFor(language).instructionFormat) {
+    if (tag === 'select') {
       child.tagName = 'SELECT';
-      instructionFormat = child;
+      if (label === stringsFor(language).instructionFormat) instructionFormat = child;
+      if (label === stringsFor(language).extractInsertAs) extractFormat = child;
+      if (label === stringsFor(language).extractLanguage) extractLanguage = child;
     }
     if (tag === 'textarea') {
       child.tagName = 'TEXTAREA';
@@ -99,6 +104,7 @@ class Control extends EventTarget {
     const child = new Control();
     if (options?.cls === 'editable-screenshots-stage') stage = child;
     if (options?.cls === 'editable-screenshots-extract-status') extractStatus = child;
+    if (options?.cls?.includes('editable-screenshots-extract-markdown')) extractPreview = child;
     if (options?.cls === 'editable-screenshots-caption-preview') captionPreview = child;
     if (options?.cls === 'editable-screenshots-instruction-steps') child.empty = () => stepFields.clear();
     if (options?.cls === 'editable-screenshots-preset-options') presetChecks.clear();
@@ -217,6 +223,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
     getResourcePath: (file: TFile) => file.path,
   } } as unknown as App;
   const save = vi.fn<EditorHost['save']>().mockResolvedValue(undefined);
+  const prefix = vi.fn<() => string | Promise<string>>(() => '>   ');
   const extract = vi.fn<EditorHost['extract']>().mockResolvedValue('Extracted');
   const release = vi.fn();
   const closed = vi.fn();
@@ -233,7 +240,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
     editor = new ScreenshotEditor(app, {
       preferences, initialAction, markClipboard, instructionFormat,
       extract, sourcePath: file.path,
-      caption: { note, prefix: () => '>   ' },
+      caption: { note, prefix },
       presets: { list: () => presets, save: async (next) => { presets = next; } },
       guide, name: file.name, draft: false, save, load: async () => ({
         frames, interval: 1000,
@@ -254,7 +261,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
   review.open();
   await tick();
   return {
-    paths, notes, note, review, edit, closed, save, extract, release, preferences, frameFromBytes, editor: () => editor, presets: () => presets,
+    paths, notes, note, review, edit, closed, save, extract, prefix, release, preferences, frameFromBytes, editor: () => editor, presets: () => presets,
     change: () => shot.state.marks.push({ type: 'step', x: 10, y: 10, ...defaultStepStyle }),
   };
 }
@@ -334,6 +341,93 @@ describe('Selecting marks in the editor', () => {
     await mod(editor(), 's');
     expect(save.mock.calls[0]![0].frames[0]!.state).toEqual(original);
     expect(save.mock.calls[0]!.slice(1)).toEqual([true, 'everywhere', undefined]);
+    review.close();
+  });
+
+  it('previews corrections in context and inserts only the chosen Markdown on explicit save', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const { editor, review, save, prefix } = await setup(false, 'extract');
+    await key(review, 'e');
+    const insert = buttons.get(t.extractInsert)!;
+    expect(extractFormat.disabled).toBe(true);
+    drawSelection();
+    await tick();
+    expect(prefix).not.toHaveBeenCalled();
+    expect(insert.disabled).toBe(true);
+    extractFormat.value = 'inline';
+    extractFormat.dispatchEvent(new Event('change'));
+    await tick();
+    expect(extractPreview.value).toBe('>   `Extracted`');
+    extracted.value = '  Grüße  ';
+    extracted.dispatchEvent(new Event('input'));
+    expect(extractPreview.value).toBe('>   `   Grüße   `');
+    extractFormat.value = 'quote';
+    extractFormat.dispatchEvent(new Event('change'));
+    expect(extractPreview.value).toBe('>   >   Grüße  ');
+    extractFormat.value = 'block';
+    extractFormat.dispatchEvent(new Event('change'));
+    expect(extractPreview.value).toBe('>   ```\n>     Grüße  \n>   ```');
+    expect(await key(editor(), 'Enter', {}, extractLanguage)).toBe(false);
+    extractLanguage.value = 'powershell';
+    extractLanguage.dispatchEvent(new Event('change'));
+    extracted.value = '  Get-Item ```\n\tSort  ';
+    extracted.dispatchEvent(new Event('input'));
+    expect(extractPreview.value).toBe('>   ````powershell\n>     Get-Item ```\n>   \tSort  \n>   ````');
+    expect(save).not.toHaveBeenCalled();
+    insert.click();
+    await tick();
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.anything(), true, 'everywhere', {
+      prefix: '>   ', text: '````powershell\n  Get-Item ```\n\tSort  \n````',
+    });
+    review.close();
+  });
+
+  it('keeps plain Save and Cancel independent of the reviewed insertion', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const { editor, review, save, note, notes } = await setup(false, 'extract');
+    const original = notes.text(note);
+    for (const cancel of [true, false]) {
+      await key(review, 'e');
+      drawSelection();
+      await tick();
+      extractFormat.value = 'quote';
+      extractFormat.dispatchEvent(new Event('change'));
+      await tick();
+      expect(buttons.get(t.extractInsert)!.disabled).toBe(false);
+      if (cancel) buttons.get(t.cancel)!.click();
+      else await mod(editor(), 's');
+      await tick();
+      expect(save).toHaveBeenCalledTimes(cancel ? 0 : 1);
+      expect(notes.text(note)).toBe(original);
+    }
+    expect(save.mock.calls[0]![3]).toBeUndefined();
+    review.close();
+  });
+
+  it('ignores a late destination and keeps Copy available when the note changes', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const { editor, review, prefix, save } = await setup(false, 'extract');
+    await key(review, 'e');
+    let finish!: (value: string) => void;
+    prefix.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error('Moved'));
+    const insert = buttons.get(t.extractInsert)!;
+    for (let i = 0; i < 2; i++) {
+      drawSelection();
+      await tick();
+      expect(extractFormat.value).toBe('none');
+      extractFormat.value = 'inline';
+      extractFormat.dispatchEvent(new Event('change'));
+      await tick();
+      expect(insert.disabled).toBe(true);
+    }
+    finish('  ');
+    await tick();
+    expect(extractPreview.value).toBe(t.captionChanged);
+    expect(buttons.get(t.extractCopy)!.disabled).toBe(false);
+    insert.click();
+    expect(save).not.toHaveBeenCalled();
+    editor().dismiss();
     review.close();
   });
 

@@ -1,23 +1,14 @@
 import { setIcon } from 'obsidian';
-import { captionMarkdown, validCaption, type Caption } from './caption';
+import { captionMarkdown, validCaption, type InsertionActions } from './caption';
 import type { Strings } from './i18n';
 import { defaultInstructionFormat, instructionFormats, instructionMarkdown, isInstructionFormat,
   type InstructionFormat, type InstructionStep } from './instructions';
 import type { Item, StepMark } from './marks';
 
-export interface CaptionDestination {
-  note: string;
-  screenshot?: string;
-  recognizedText?: () => Promise<string>;
-  prefix(): string | Promise<string>;
-}
-
-export interface InstructionActions {
-  destination?: CaptionDestination;
+export interface InstructionActions extends InsertionActions {
   format?: InstructionFormat;
   read(): { steps: InstructionStep[]; current: number; frames: number; selected: Item | null };
   select(step: StepMark): void;
-  save(caption: Caption): void;
   template(prefix: string, instructions: string): void;
 }
 
@@ -179,7 +170,7 @@ export class InstructionsPanel {
   }
 
   private markdown(): string {
-    return instructionMarkdown(this.input.value, this.format, this.steps, this.t.instructionColumns);
+    return instructionMarkdown(this.input.value, this.format, this.steps, this.t.instructionColumns).trim();
   }
 
   private update(): void {
@@ -191,7 +182,7 @@ export class InstructionsPanel {
     const valid = validCaption(caption);
     this.template.disabled = this.prefix === undefined;
     this.insert.disabled = this.prefix === undefined || !valid;
-    const instructions = withSteps && (!text.trim() || text !== this.input.value);
+    const instructions = withSteps && (!text || text !== this.input.value.trim());
     this.insert.setText(instructions ? this.t.insertInstructions : this.t.insertCaption);
     this.preview.setText(text.trim() ? captionMarkdown(caption) : empty);
     this.preview.toggleClass('is-empty', !text.trim());
