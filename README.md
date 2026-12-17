@@ -67,9 +67,9 @@ Drag any selected mark or use the arrow keys to move the group. **Duplicate sele
 
 To reuse marks, press **Ctrl/Cmd+C** or right-click and choose **Copy selection**. Open another screenshot or switch Frames, then press **Ctrl/Cmd+V**. The editor keeps the last selection in memory for this vault and puts a temporary reference on the clipboard. If you copy an image next, pasting it adds a Frame. **More → Paste last copied marks** still retrieves the marks until you copy another selection or reload the plugin.
 
-Pasted marks keep their styles, order and pixel positions relative to the top left of each visible crop. **Undo** removes the whole paste from the destination. The source stays unchanged. If the editor lists clipped or hidden marks, use **Fit selection** to move them into view. It scales the group down only when needed. If you lost the selection, choose **Select pasted marks** first.
+Pasted marks keep their styles, order and pixel positions relative to the top left of each visible crop. **Undo** removes the whole paste from the destination. The source stays unchanged. If the editor lists clipped or hidden marks, use **Fit selection** to move them into view. It scales the group down only when needed. If you lost the selection, choose **Select reused marks** first.
 
-**Check pasted redactions on each destination Frame before saving.** Confirm that the sensitive areas are covered. Changing a redaction or the crop requires a fresh check.
+**Check reused redactions on each destination Frame before saving.** Confirm that the sensitive areas are covered. Changing a redaction or the crop requires a fresh check.
 
 In **Settings → Editable Screenshots → Shortcuts in the editor**, choose **Ctrl/Cmd** plus a letter or digit, optionally with **Shift**, or choose **No shortcut** to free a key. A combination already assigned to another tool shows that tool’s name. **Restore defaults** resets tool shortcuts on this device and keeps your toolbar layout. Save, Undo, Redo and clipboard shortcuts stay available.
 
@@ -117,6 +117,14 @@ Use **Redact** for a password, account name or other sensitive area. Drag a rect
 Redaction applies to the edited image or Frame. Check other copies, authored text, clipboard history, backups and earlier synced versions separately.
 
 PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
+
+### Reuse a layout
+
+After saving a screenshot, choose **More → Reuse last crop** or **Reuse last redactions** on the next image. The editor remembers each separately on this device, using the active Frame when you save. Saving an image without a crop or redactions keeps the previous ones available.
+
+For a recurring layout, choose **More → Save annotation preset**. Name it and check the crop, mark types and Text recognition areas to include. For a redaction preset, check just **Redaction**. Saving a preset immediately stores its name, source dimensions and selected items in the vault settings. Anyone who syncs those settings can use it. The preset contains no screenshot pixels.
+
+Choose **More → Apply annotation preset**, pick a name and uncheck anything you want to skip. The layout scales to the full Original. Marks and areas are added to the active Frame, keeping existing items in place. Only a checked crop replaces your crop. Text recognition areas are available when image text recognition is on. One **Undo** reverses the whole application. To remove a preset from the vault settings, select it in this dialog and confirm **Delete preset**.
 
 ## Replace a screenshot
 

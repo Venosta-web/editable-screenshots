@@ -535,6 +535,68 @@
   box-shadow: 0 0 0 1px var(--background-modifier-border);
 }
 
+.modal.editable-screenshots-preset {
+  width: min(94vw, 460px);
+}
+
+.editable-screenshots-preset .modal-content,
+.editable-screenshots-preset .modal-content > label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-preset input[type="text"],
+.editable-screenshots-preset select {
+  width: 100%;
+}
+
+.editable-screenshots-preset-hint,
+.editable-screenshots-preset-count {
+  color: var(--text-muted);
+}
+
+.editable-screenshots-preset-options {
+  margin-block: var(--size-4-1);
+  border-block: 1px solid var(--background-modifier-border);
+  padding-block: var(--size-4-1);
+}
+
+.editable-screenshots-preset-options label {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  min-height: var(--input-height);
+  padding-inline: var(--size-4-1);
+  border-radius: var(--radius-s);
+}
+
+.editable-screenshots-preset-options label:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.editable-screenshots-preset-count {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.editable-screenshots-preset [role="status"]:empty {
+  display: none;
+}
+
+.editable-screenshots-preset-actions,
+.editable-screenshots-preset-actions > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-preset-actions > button {
+  margin-inline-end: auto;
+}
+
 .editable-screenshots-mark-preview {
   display: flex;
   justify-content: center;

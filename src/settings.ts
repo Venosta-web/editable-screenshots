@@ -3,6 +3,7 @@ import {
   type SettingDefinition, type SettingDefinitionItem,
 } from 'obsidian';
 import { validFolderName } from './files';
+import { readPresets, type AnnotationPreset } from './annotationPresets';
 import type { EditorPreferences } from './editorPreferences';
 import type { ClearOriginals, ScreenshotStore } from './store/store';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
@@ -19,6 +20,7 @@ import { defaultStepStyle, isColour, isStepSize, stepSizes, type StepSize, type 
 export type Pixelation = 'secure' | 'reversible';
 
 export interface Settings {
+  annotationPresets: AnnotationPreset[];
   /** Name of the folder beside each edited image that keeps its Original and marks. */
   originalsFolder: string;
   editButton: boolean;
@@ -48,6 +50,7 @@ export interface Settings {
 }
 
 export const defaultSettings: Settings = {
+  annotationPresets: [],
   // Visible by default: Obsidian Sync skips folders that start with a dot.
   originalsFolder: '_originals',
   editButton: true,
@@ -99,6 +102,7 @@ export function readSettings(data: unknown): Settings {
   const folder = stored.originalsFolder;
   const markColour = text('markColour');
   return {
+    annotationPresets: readPresets(stored.annotationPresets),
     originalsFolder: typeof folder === 'string' && validFolderName(folder) ? folder : defaultSettings.originalsFolder,
     editButton: flag('editButton'),
     openOnPaste: flag('openOnPaste'),

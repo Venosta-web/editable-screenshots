@@ -2,6 +2,7 @@
 // the interval and which Frame is shown, and every Shot it was given, so Undo can bring back a deleted Frame.
 // Nothing here touches Obsidian or the DOM: the editor draws, the session remembers.
 import { appendItems, duplicateSelection, selectedItems } from './markSelection';
+import type { AnnotationLayout } from './annotationPresets';
 import type { Annotations, Item, Rect } from './marks';
 import { RedactionReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
@@ -105,10 +106,22 @@ export class EditSession {
     return [...marks, ...textAreas].filter((item) => this.pasted.has(item));
   }
 
-  /** The clipboard has already made fresh copies in this Frame's coordinates. */
-  paste(items: Item[]): void {
-    if (!items.length) return;
+  /** Scale from the full source image. Refuse the whole operation if any component would be lost. */
+  applyLayout(layout: AnnotationLayout): Item[] | null {
+    const { state, missing } = transferAnnotations(layout.state, layout, this.frame.shot.image);
+    if (missing) return null;
+    const items = [...state.marks, ...state.textAreas];
+    this.paste(items, state.crop);
+    return items;
+  }
+
+  /** The clipboard or layout has already made fresh copies in this Frame's coordinates. */
+  paste(items: Item[], crop: Rect | null = null): void {
+    const current = this.frame.state.crop;
+    const sameCrop = crop && current && current.x === crop.x && current.y === crop.y && current.w === crop.w && current.h === crop.h;
+    if (!items.length && (!crop || sameCrop)) return;
     this.change(() => {
+      if (crop) this.frame.state.crop = crop;
       appendItems(this.frame.state, items);
       for (const item of items) this.pasted.add(item);
       // Even a new paste at exactly the same coordinates needs its own visual check.

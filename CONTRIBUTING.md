@@ -39,7 +39,7 @@ npm run benchmark:ocr:limits  # one process per dense Screenshot
 npm run build                # type-check and production build
 ```
 
-- **Tests.** Put logic that doesn't need Obsidian (marks, file names, fingerprints, rendering) in plain modules under `src/` and cover it with a test in `tests/`. Bug fixes should come with a test that failed before the fix.
+- **Tests.** Put logic that doesn't need Obsidian (marks, file names, fingerprints, rendering) in plain modules under `src/` and cover it with a test in `tests/`. Bug fixes should come with a test that failed before the fix. For each new mark type, add an example with its geometry and style to the preset round trip in `tests/annotationPresets.test.ts`.
 - **Text in the UI.** Every string the user sees goes through `src/i18n.ts`, with an English and a German entry. If you don't speak German, add the English and say so in the PR, and it will be translated.
 - **Words.** [CONTEXT.md](CONTEXT.md) is the glossary: Screenshot, Original, Fingerprint, Outside edit and so on. Use those terms in code, UI text and PRs, and update the glossary if you introduce or change a concept.
 - **Decisions.** Significant, hard-to-reverse choices are recorded in [docs/adr/](docs/adr/). Read the relevant ones before changing that area. If your change reverses one or makes a new choice of that kind, add an ADR using the next number.

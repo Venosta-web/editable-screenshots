@@ -1,6 +1,7 @@
 import type { App, Modal, TFile } from 'obsidian';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenshotEditor, type EditorHost } from '../src/editor';
+import type { AnnotationPreset } from '../src/annotationPresets';
 import { EditorPreferences } from '../src/editorPreferences';
 import { Embeds } from '../src/embeds';
 import { guideItems, type GuideEdit } from '../src/guide';
@@ -21,6 +22,8 @@ let language = 'en';
 let stage: Control;
 let canvas: Control;
 let reviewed: Control;
+let presetName: Control;
+const presetChecks = new Map<string, Control>();
 const images: Control[] = [];
 const pickReplacement = vi.fn();
 vi.mock('../src/replacementPicker', () => ({
@@ -36,13 +39,17 @@ class Control extends EventTarget {
   inert = false;
   disabled = false;
   checked = false;
+  value = '';
+  selectedIndex = 0;
   tagName = '';
   isContentEditable = false;
-  createEl(tag: string, options?: { text?: string; attr?: { src?: string; 'aria-label'?: string; role?: string; type?: string } }) {
+  createEl(tag: string, options?: { text?: string; type?: string; value?: string; attr?: { src?: string; 'aria-label'?: string; role?: string; type?: string } }) {
     const child = new Control();
     const label = options?.attr?.['aria-label'] ?? options?.text;
     if (tag === 'button' && label) buttons.set(label, child);
     if (tag === 'input' && options?.attr?.type === 'checkbox') reviewed = child;
+    if (tag === 'input' && options?.type === 'text') presetName = child;
+    if (tag === 'input' && options?.type === 'checkbox' && options.value) presetChecks.set(options.value, child);
     if (tag === 'canvas' && options?.attr?.role === 'img') canvas = child;
     if (tag === 'img') {
       child.src = options?.attr?.src;
@@ -53,6 +60,7 @@ class Control extends EventTarget {
   createDiv(options?: { cls?: string }) {
     const child = new Control();
     if (options?.cls === 'editable-screenshots-stage') stage = child;
+    if (options?.cls === 'editable-screenshots-preset-options') presetChecks.clear();
     return child;
   }
   appendChild() {}
@@ -168,6 +176,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
   const release = vi.fn();
   const closed = vi.fn();
   const preferences = new EditorPreferences({ loadLocalStorage: () => null, saveLocalStorage() {} });
+  let presets: AnnotationPreset[] = [];
   let editor: ScreenshotEditor;
   let shot: Shot;
   const frameFromBytes = vi.fn<EditorHost['frameFromBytes']>(async () => ({ ...shot, state: emptyAnnotations() }));
@@ -178,6 +187,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
     shot = frames[0]!;
     editor = new ScreenshotEditor(app, {
       preferences, initialAction, markClipboard,
+      presets: { list: () => presets, save: async (next) => { presets = next; } },
       guide, name: file.name, draft: false, save, load: async () => ({
         frames, interval: 1000,
         still: frames.length > 1 ? undefined : { path: file.path, fingerprint: 'source', original: null, marks: null },
@@ -196,7 +206,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
   review.open();
   await tick();
   return {
-    paths, notes, note, review, edit, closed, save, release, preferences, frameFromBytes, editor: () => editor,
+    paths, notes, note, review, edit, closed, save, release, preferences, frameFromBytes, editor: () => editor, presets: () => presets,
     change: () => shot.state.marks.push({ type: 'step', x: 10, y: 10, ...defaultStepStyle }),
   };
 }
@@ -204,6 +214,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
 afterEach(() => {
   language = 'en';
   buttons.clear();
+  presetChecks.clear();
   images.length = 0;
   pickReplacement.mockClear();
   vi.unstubAllGlobals();
@@ -222,6 +233,75 @@ describe('Selecting marks in the editor', () => {
     canvas.dispatchEvent(Object.assign(new Event(type), { button: 0, clientX, clientY, shiftKey }));
   }
   const mod = (view: Modal, letter: string) => key(view, letter, { code: 'Key' + letter.toUpperCase(), ctrlKey: true }, stage);
+
+  function more(label: string) {
+    buttons.get(t.moreTools)!.click();
+    choices.get(label)!();
+  }
+
+  it('saves selected components independently of the image, then applies a subset to another Frame', async () => {
+    const source = state(marks);
+    source.crop = { x: 15, y: 8, w: 580, h: 440 };
+    source.textAreas = [{ type: 'text', x: 250, y: 80, w: 75, h: 30 }];
+    const destination = state([step(100, 100)]);
+    destination.crop = { x: 8, y: 12, w: 500, h: 400 };
+    const { editor, review, save, presets, preferences } = await setup(true, undefined, [source, destination]);
+    await key(review, 'e');
+    more(t.savePreset);
+    expect(buttons.get(t.save)!.disabled).toBe(true);
+    presetName.value = '  Wizard  ';
+    presetName.dispatchEvent(new Event('input'));
+    presetChecks.get('arrow')!.checked = false;
+    buttons.get(t.save)!.click();
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    expect(preferences.lastRedactions).toBeUndefined();
+    expect(presets()).toEqual([{
+      name: 'Wizard', width: 640, height: 480,
+      state: { ...source, version: 2, marks: [marks[0], middle] },
+    }]);
+    buttons.get(t.frameLabel(2, 2))!.click();
+    more(t.applyPreset);
+    expect(presetChecks.has('arrow')).toBe(false);
+    presetChecks.get('step')!.checked = false;
+    presetChecks.get('crop')!.checked = false;
+    buttons.get(t.apply)!.click();
+    await mod(editor(), 's');
+    expect(save).not.toHaveBeenCalled();
+    reviewed.checked = true;
+    reviewed.dispatchEvent(new Event('change'));
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames.map((frame) => frame.state)).toEqual([
+      source, { ...destination, marks: [...destination.marks, middle], textAreas: source.textAreas },
+    ]);
+    expect(preferences.lastCrop?.state.crop).toEqual(destination.crop);
+    expect(preferences.lastRedactions?.state.marks).toEqual([middle]);
+    review.close();
+  });
+
+  it('reuses the previous crop and masks separately and remembers them only on successful Save', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const source = state([middle]);
+    source.crop = { x: 15, y: 8, w: 580, h: 440 };
+    const { editor, review, preferences, save } = await setup(false, undefined, [source]);
+    await key(review, 'e');
+    save.mockRejectedValueOnce(new Error('Write failed'));
+    await mod(editor(), 's');
+    expect(preferences.lastCrop).toBeUndefined();
+    expect(preferences.lastRedactions).toBeUndefined();
+    await mod(editor(), 's');
+    await key(review, 'e');
+    more(t.reuseCrop);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    more(t.reuseRedactions);
+    await mod(editor(), 's');
+    expect(save).toHaveBeenCalledTimes(2);
+    reviewed.checked = true;
+    reviewed.dispatchEvent(new Event('change'));
+    await mod(editor(), 's');
+    expect(save.mock.calls[2]![0].frames[0]!.state).toEqual({ ...source, marks: [middle, middle] });
+    review.close();
+  });
 
   it('copies across editors and blocks Save until the pasted redactions have been checked in place', async () => {
     const clipboard = new MarkClipboard();

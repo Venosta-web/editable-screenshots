@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EditSession } from '../src/editSession';
+import { layoutOf } from '../src/annotationPresets';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations, moveMark, type Annotations, type Mark } from '../src/marks';
 import { defaultStepStyle } from '../src/stepStyle';
@@ -38,6 +39,78 @@ async function sessionOf(store: Store, ...shots: (string | Shot)[]): Promise<Edi
 
 describe('the Edit session', () => {
   const mask = () => ({ type: 'redact' as const, x: 7, y: 6, w: 5, h: 4, fill: '#123456' });
+
+  it('scales a selected layout onto one Frame, preserving unrelated items and undoing the whole change', async () => {
+    const store = setup();
+    const source = marked(mask(), highlight(), step());
+    source.crop = { x: 4, y: 6, w: 72, h: 78 };
+    source.textAreas = [{ type: 'text', x: 12, y: 9, w: 40, h: 24 }];
+    const size = { width: 80, height: 90 };
+    const preset = layoutOf(source, size, ['crop', 'text', 'highlight']);
+    const existing = marked(step(30), highlight(8));
+    existing.crop = { x: 1, y: 2, w: 38, h: 25 };
+    existing.textAreas = [{ type: 'text', x: 15, y: 10, w: 10, h: 10 }];
+    const session = await sessionOf(store, 'first', await frame(store, 'next', structuredClone(existing)));
+    session.show(1);
+    const added = session.applyLayout(preset);
+    expect(added).toEqual([
+      { ...highlight(), x: 1, y: 0, w: 5, h: 4 },
+      { type: 'text', x: 6, y: 3, w: 20, h: 8 },
+    ]);
+    expect(session.preview).toBeUndefined();
+    expect(session.frame.state).toEqual({
+      version: 1, crop: { x: 2, y: 2, w: 36, h: 26 },
+      marks: [...existing.marks, added![0]], textAreas: [...existing.textAreas, added![1]],
+    });
+    expect(session.frames[0]!.state).toEqual(emptyAnnotations());
+    expect(session.undo()).toBe(true);
+    expect(session.frame.state).toEqual(existing);
+    expect(session.canUndo).toBe(false);
+    expect(session.redo()).toBe(true);
+    expect(session.pastedItems).toEqual(added);
+    session.applyLayout(layoutOf(source, size, ['crop']));
+    expect(session.undo()).toBe(true);
+    expect(session.frame.state).toEqual(existing);
+    session.dispose();
+  });
+
+  it('requires a new check on every reuse, including thin masks, without changing the existing crop', async () => {
+    const store = setup();
+    const existing = marked(step());
+    existing.crop = { x: 1, y: 1, w: 35, h: 28 };
+    const session = await sessionOf(store, await frame(store, 'first', structuredClone(existing)), 'second');
+    const source = marked({ ...mask(), w: 1, h: 1 });
+    const preset = layoutOf(source, { width: 80, height: 60 }, ['redact']);
+    const scaled = { ...mask(), x: 3, y: 3, w: 1, h: 1 };
+    expect(session.applyLayout(preset)).toEqual([scaled]);
+    expect(session.frame.state.crop).toEqual(existing.crop);
+    expect(session.uncheckedFrame).toBe(0);
+    session.preview!.confirm(session.frame.state, true);
+    session.show(1);
+    expect(session.applyLayout(preset)).toEqual([scaled]);
+    expect(session.uncheckedFrame).toBe(1);
+    expect(() => session.edited()).toThrow(/Redactions/);
+    session.undo();
+    expect(session.uncheckedFrame).toBe(-1);
+    session.redo();
+    expect(session.uncheckedFrame).toBe(1);
+    session.preview!.confirm(session.frame.state, true);
+    expect(session.edited().frames).toHaveLength(2);
+    session.applyLayout(preset);
+    expect(session.uncheckedFrame).toBe(1);
+    expect(preset.state.marks).toEqual(source.marks);
+    session.dispose();
+  });
+
+  it('refuses partial application when an item would disappear', async () => {
+    const store = setup();
+    const session = await sessionOf(store, 'only');
+    const preset = layoutOf(marked(step(), { ...mask(), x: 70 }), { width: 40, height: 30 }, ['step', 'redact']);
+    expect(session.applyLayout(preset)).toBeNull();
+    expect(session.canUndo).toBe(false);
+    expect(session.frame.state).toEqual(emptyAnnotations());
+    session.dispose();
+  });
 
   it('undoes pasted marks together in the destination and restores review on redo, including after reordering', async () => {
     const store = setup();
