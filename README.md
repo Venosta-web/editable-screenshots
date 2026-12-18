@@ -279,6 +279,16 @@ Frames of different sizes aren't scaled. The widest Frame sets the width and the
 > [!IMPORTANT]
 > Update the plugin to 0.6 on every device that syncs the vault before you edit a sequence. An older version opens a sequence as a still image and, if you save it there, replaces it with its first Frame; an older Indexing device reads only the first Frame's text. The Frames themselves survive: the next time you open the sequence with 0.6, the editor offers to restore it from its Frames.
 
+## Export documentation
+
+Open the guide and run **Export documentation** from the command palette. Expand **images/** to check the file list. The preview flags missing and excluded attachments. You can cancel to fix them or continue with text placeholders.
+
+Select **Choose destination** and pick a parent folder outside the vault. For `Setup.md`, the plugin creates `Setup/Setup.md` and `Setup/images/`. Share the entire `Setup` folder. A Markdown reader can open the guide offline using the relative image links. If `Setup` already exists, the next copy goes into `Setup (2)`. Cancelling leaves the source and earlier copies intact.
+
+- The copy includes the current editor text and finished PNG, JPEG and WebP images. Sequences keep their animation. Repeated embeds share one copy, and images with the same filename get distinct names.
+- Originals, individual Frames, editing data, Named versions, generated Image text sections and pending recognition records stay out of the copy.
+- Check your own instructions, code, properties and comments before sharing. They remain in the Markdown. The plugin leaves web links in place and never downloads remote images.
+
 ## Text in screenshots
 
 Obsidian's search can't read the text inside an image. With **Recognize text in screenshots** turned on, the plugin reads the text in screenshots embedded in notes in the folders you choose, and writes it into a collapsed **Image text** section beneath each embed.
@@ -322,7 +332,9 @@ When Tesseract reads, the first time it reads a language on a device, it downloa
 
 When a screenshot or its Text recognition areas change, the plugin clears outdated generated text in notes known to embed that image, including archived notes outside the Indexed folders. It leaves a pending marker until recognition succeeds. If a note can't be cleaned up, the plugin shows a notice. Check that note for old text. Cleanup also works when recognition is off. Only notes in scope get new recognition results.
 
-The plugin works with files only through Obsidian's API. It doesn't use Node's filesystem access and doesn't read files outside the vault. To keep image text current, it lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. Indexing and removal change only generated sections. The editor can also insert captions, instructions or reviewed text and update embeds when you request it. Obsidian's automated review reports this listing as "Vault Enumeration".
+The plugin uses Obsidian's API for vault files. [Export documentation](#export-documentation) uses the desktop folder picker to check for name conflicts and write a new folder in the location you select. The plugin doesn't save access to that location or use Node's filesystem API.
+
+To keep image text current, the plugin lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. Indexing and removal change only generated sections. The editor can also insert captions, instructions or reviewed text and update embeds when you request it. Obsidian's automated review reports this listing as "Vault Enumeration".
 
 ## Settings
 

@@ -1,0 +1,209 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { exportFolder, IncompleteExport } from '../src/exportFolder';
+import { withImageText } from '../src/imageText';
+import { planExport } from '../src/portableExport';
+
+const t = { exportMissingImage: '(Missing)', exportExcludedImage: '(Excluded)' };
+const note = 'Guides/Netzwerk einrichten.md';
+const plan = (text: string, resolve: (link: string) => string | null = (link) => link) =>
+  planExport(note, text, resolve, 'Backups', t);
+const fixture = (name: string) => readFileSync(new URL(`./fixtures/webp/${name}`, import.meta.url));
+
+describe('Portable Markdown', () => {
+  it('resolves links in order, preserves titles and aliases, and deduplicates by resolved file', () => {
+    const text = [
+      '> 1. ![[A/Fenster 1.png|320]] and ![[B/Fenster 1.png|Settings]]',
+      '![Keep alt](<../A/Fenster 1.png> "Keep title")',
+      '| ![[A/Fenster 1.png\\|100]] | ![Nähe](B/Fenster%201.png) |',
+    ].join('\r\n');
+    const result = plan(text, (link) => link.replace(/^\.\.\//, ''));
+    expect(result.markdown).toBe([
+      '> 1. ![Fenster 1.png](images/Fenster%201.png) and ![Settings](images/Fenster%201-2.png)',
+      '![Keep alt](<images/Fenster%201.png> "Keep title")',
+      '| ![Fenster 1.png](images/Fenster%201.png) | ![Nähe](images/Fenster%201-2.png) |',
+    ].join('\r\n'));
+    expect(result.images).toEqual([
+      { source: 'A/Fenster 1.png', name: 'Fenster 1.png' },
+      { source: 'B/Fenster 1.png', name: 'Fenster 1-2.png' },
+    ]);
+  });
+
+  it('keeps filenames portable across normalization, reserved names, existing suffixes and case differences', () => {
+    const paths = ['a/Ä.png', 'b/ä-2.png', 'b/A\u0308.PNG', 'a/CON.jpg', 'b/80% (Test).webp'];
+    const result = plan(paths.map(path => `![[${path}]]`).join(' '));
+    expect(result.images.map(({ name }) => name)).toEqual(['Ä.png', 'ä-2.png', 'Ä-3.PNG', '_CON.jpg', '80% (Test).webp']);
+    expect(result.markdown).toContain('(images/80%25%20%28Test%29.webp)');
+  });
+
+  it('keeps descriptive labels on missing images and treats examples in titles as text', () => {
+    const text = [
+      '![Select [OK]](gone.png) and ![[gone.jpg|Click **Apply**]]',
+      '![Save](file.png "Write ![[example.png]] here")',
+      '![Remote](https://example.com/image.jpg "See ![[remote.png]]")',
+    ];
+    const result = plan(text.join('\n'), link => link.startsWith('gone') ? null : link);
+    expect(result.markdown).toBe([
+      'Select [OK] (Missing) and Click \\*\\*Apply\\*\\* (Missing)',
+      '![Save](images/file.png "Write ![[example.png]] here")', text[2],
+    ].join('\n'));
+    expect(result.images.map(image => image.source)).toEqual(['file.png']);
+    expect(result.missing).toEqual(['gone.png', 'gone.jpg']);
+  });
+
+  it('omits generated and pending sections while keeping authored instructions and examples unchanged', () => {
+    const prose = [
+      '---', 'example: "![[property.png]]"', '---', '# Setup',
+      'Use `` `![[cmd.png]]` `` here. <!-- ![[hidden.png]] -->',
+      '```md', '![[example.png]]', '> [!image-text]- A sample', '> Keep this.', '```',
+      '%% ![ignored](example.png) %%', '\\![[literal.png]]', '![External](https://example.com/image.png)',
+    ].join('\n');
+    const original = prose + '\n> - ![[first.png]]\n>\n>   **Step one**\n![[second.png]]\n\n`echo ok`\n';
+    const resolve = (link: string) => ['first.png', 'second.png'].includes(link) ? link : null;
+    const indexed = withImageText(original, resolve, (path) => ({
+      recognition: 7, fingerprint: 'abc', languages: 'eng', areas: '', text: 'Never share',
+      pending: path === 'second.png' ? true : undefined,
+    }));
+    expect(indexed).toContain('image-text-pending');
+    expect(indexed).toContain('Never share');
+    const result = plan(indexed, resolve);
+    expect(result.missing).toEqual([]);
+    expect(result.markdown).toBe(original.replace('![[first.png]]', '![first.png](images/first.png)')
+      .replace('![[second.png]]', '![second.png](images/second.png)'));
+  });
+
+  it('keeps indented code intact and handles parentheses in a local Markdown link', () => {
+    const code = 'Example\n\n    ![[sample.png]]\n    ![ex](other.png)\n\n';
+    const result = plan(code + '![Step](./shots/Setup(1).png "title")');
+    expect(result.markdown).toBe(code + '![Step](images/Setup%281%29.png "title")');
+    expect(result.images).toEqual([{ name: 'Setup(1).png', source: './shots/Setup(1).png' }]);
+  });
+
+  it('distinguishes code samples from nested list embeds and strips their generated records', () => {
+    const example = [
+      '- ```md', '  ```example', '  ![[fake.png]]', '  > [!image-text]- example', '  ```',
+      '', 'Example', '', '    > [!image-text]- sample', '    ![[sample.png]]', '',
+    ].join('\n');
+    const original = '> 12. ![[real.png]]\n>\n>     ![[pending.png]]\n';
+    const indexed = withImageText(original, (link) => ['real.png', 'pending.png'].includes(link) ? link : null,
+      (path) => ({ recognition: 7, fingerprint: 'abc', languages: 'eng', areas: '', text: 'Never share',
+        pending: path === 'pending.png' ? true : undefined }));
+    expect(indexed).toContain('image-text-pending');
+    expect(indexed).toContain('Never share');
+    expect(plan(example + '\n' + indexed).markdown).toBe(
+      example + '\n> 12. ![real.png](images/real.png)\n>\n>     ![pending.png](images/pending.png)\n');
+  });
+
+  it('reports unresolved and excluded embeds without copying Originals, sidecars, Frames or versions', () => {
+    const blocked = ['Backups/key.png', '_originals/old.jpg', 'key.json', 'key.frames/1.png', 'key.versions/one.png',
+      'Backups/history/old.webp', 'Versions/before.png', 'internal.png', 'manual.pdf'];
+    const result = plan([...blocked, 'missing.png', 'missing.png'].map(link => `![[${link}]]`).join('\n'),
+      link => link === 'internal.png' ? 'Other/BACKUPS/key.png' : link === 'missing.png' ? null : link);
+    expect(result.excluded).toEqual(blocked);
+    expect(result.images).toEqual([]);
+    expect(result.missing).toEqual(['missing.png']);
+    expect(result.markdown.split('\n')).toEqual([...blocked.map(() => t.exportExcludedImage), '(Missing)', '(Missing)']);
+  });
+});
+
+// Exercise the browser directory contract against real files in a disposable folder.
+function directory(path: string, failWrite?: string): FileSystemDirectoryHandle {
+  return {
+    name: basename(path),
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      const target = join(path, name);
+      if (!existsSync(target) && options?.create) mkdirSync(target);
+      if (!existsSync(target)) throw new DOMException('Missing', 'NotFoundError');
+      if (!statSync(target).isDirectory()) throw new DOMException('File', 'TypeMismatchError');
+      return directory(target, failWrite);
+    },
+    async getFileHandle(name: string) {
+      const target = join(path, name);
+      writeFileSync(target, '', { flag: 'wx' });
+      return { name, createWritable: async () => ({
+        write: async (bytes: ArrayBuffer | string) => {
+          if (name === failWrite) throw new DOMException('No space', 'QuotaExceededError');
+          writeFileSync(target, typeof bytes === 'string' ? bytes : new Uint8Array(bytes));
+        },
+        close: async () => {}, abort: async () => {},
+      }) };
+    },
+    async removeEntry(name: string) {
+      const target = join(path, name);
+      if (statSync(target).isDirectory()) rmdirSync(target);
+      else unlinkSync(target);
+    },
+  } as unknown as FileSystemDirectoryHandle;
+}
+
+describe('Export folder', () => {
+  const dirs: string[] = [];
+  function destination() {
+    const root = mkdtempSync(join(tmpdir(), 'portable-guide-'));
+    dirs.push(root);
+    return root;
+  }
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const guide = plan('![[a/Größe 1.png]] ![[b/Größe 1.png]]\n![[a/Größe 1.png]] ![[steps.webp]]\n![[Backups/hidden.png]]');
+  const bytes = [fixture('still.png'), fixture('animated.png'), fixture('animated.webp')];
+  const read = async (path: string) => new Uint8Array(bytes[guide.images.findIndex(image => image.source === path)]!).buffer;
+
+  it('opens offline, follows every link and writes only the intended guide and finished images', async () => {
+    const root = destination();
+    writeFileSync(join(root, guide.folder), 'existing file');
+    mkdirSync(join(root, guide.folder + ' (2)'));
+    writeFileSync(join(root, guide.folder + ' (2)', 'prior.md'), 'previous export');
+    const readImage = vi.fn(read);
+    const name = await exportFolder(directory(root), guide, readImage, new AbortController().signal, () => {});
+    expect(name).toBe(guide.folder + ' (3)');
+    expect(readImage.mock.calls.map(([path]) => path)).toEqual(['a/Größe 1.png', 'b/Größe 1.png', 'steps.webp']);
+    const folder = join(root, name);
+    expect(readdirSync(folder)).toEqual([guide.folder + '.md', 'images']);
+    expect(readdirSync(join(folder, 'images')).sort()).toEqual(['Größe 1-2.png', 'Größe 1.png', 'steps.webp']);
+    const file = pathToFileURL(join(folder, guide.folder + '.md'));
+    const links = [...readFileSync(file, 'utf8').matchAll(/!\[.*?\]\((.*?)\)/g)];
+    expect(links.map(match => readFileSync(new URL(match[1]!, file)))).toEqual([bytes[0], bytes[1], bytes[0], bytes[2]]);
+    expect(readFileSync(join(root, guide.folder), 'utf8')).toBe('existing file');
+    expect(readFileSync(join(root, guide.folder + ' (2)', 'prior.md'), 'utf8')).toBe('previous export');
+  });
+
+  const failures = ['before', 'during', 'read error', 'changed format', 'write error'];
+  it.each(failures)('leaves the previous export alone on cancellation or failure (%s)', async (mode) => {
+    const root = destination();
+    const previous = join(root, guide.folder);
+    mkdirSync(previous);
+    writeFileSync(join(previous, 'keep.md'), 'previous export');
+    const controller = new AbortController();
+    if (mode === 'before') controller.abort();
+    const load = async (path: string) => {
+      if (path === guide.images[1]!.source) {
+        if (mode === 'read error') throw new Error('Removed during export');
+        if (mode === 'changed format') return new TextEncoder().encode('{"private":true}').buffer;
+        controller.abort();
+      }
+      return read(path);
+    };
+    const target = directory(root, mode === 'write error' ? guide.folder + '.md' : undefined);
+    await expect(exportFolder(target, guide, mode === 'write error' ? read : load, controller.signal, () => {})).rejects.toThrow();
+    expect(readdirSync(root)).toEqual([guide.folder]);
+    expect(readFileSync(join(previous, 'keep.md'), 'utf8')).toBe('previous export');
+  });
+
+  it('does not remove an unrelated file that appeared in the new folder during cancellation', async () => {
+    const root = destination();
+    const controller = new AbortController();
+    const unrelated = join(root, guide.folder, 'other.md');
+    await expect(exportFolder(directory(root), guide, read, controller.signal, () => {
+      writeFileSync(unrelated, 'user edit');
+      controller.abort();
+    })).rejects.toThrow(IncompleteExport);
+    expect(readFileSync(unrelated, 'utf8')).toBe('user edit');
+    expect(readdirSync(join(root, guide.folder))).toEqual(['other.md']);
+  });
+});
