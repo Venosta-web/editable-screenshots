@@ -6,7 +6,8 @@ import { isInOriginalsFolder, originalPaths, screenshotForFrames, screenshotForO
 import type { CollectionInspection, ScreenshotStore } from './store/store';
 
 export type CollectionScope = 'note' | 'folder' | 'vault';
-export type CollectionFilter = 'all' | 'missing' | 'outside' | 'unused' | 'shared' | 'pending' | 'reversible' | 'older' | 'unchecked';
+export type CollectionFilter = 'all' | 'missing' | 'outside' | 'unused' | 'shared' | 'pending' | 'reversible' | 'older'
+  | 'unchecked' | 'outdated' | 'versions' | 'reviewVersions';
 
 export interface CollectionItem extends CollectionInspection {
   path: string;
@@ -26,6 +27,9 @@ export function matchesFilter(item: CollectionItem, filter: CollectionFilter, be
     case 'missing': return item.status === 'missing';
     case 'shared': return item.notes > 1;
     case 'unused': return item.total === 0;
+    case 'outdated': return !!item.outdated;
+    case 'versions': return !!item.versionCount;
+    case 'reviewVersions': return !!item.reviewVersions;
     case 'older': return before !== undefined && item.modified < before;
     default: return item[filter];
   }
@@ -61,6 +65,7 @@ export class ScreenshotCollection {
       // One marks file can correspond to several extensions. A Frame change affects its sequence.
       const parent = parentPath(path);
       if (parent.endsWith('.frames')) this.statuses.delete(screenshotForFrames(path));
+      else if (parent.endsWith('.versions')) this.statuses.delete(screenshotForOriginal(parent.slice(0, -'.versions'.length)));
       else if (path.endsWith('.json')) {
         for (const image of this.statuses.keys()) {
           if (originalPaths(image, this.originalsFolder).marks === path) this.statuses.delete(image);
@@ -164,10 +169,7 @@ export class ScreenshotCollection {
         try {
           const record = this.statuses.get(item.path) ?? await this.store.inspectForCollection(item.path, signal);
           if (signal.aborted) return;
-          item.status = record.status;
-          item.outside = record.outside;
-          item.reversible = record.reversible;
-          item.unchecked ||= record.unchecked;
+          Object.assign(item, record, { unchecked: item.unchecked || record.unchecked });
           if (!record.unchecked) this.statuses.set(item.path, record);
         } catch {
           // Unreadable records aren't evidence of a missing Original. Retry on the next scan.

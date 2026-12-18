@@ -1655,6 +1655,44 @@
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
+.es-browser-actions {
+  display: grid;
+  gap: var(--size-2-2);
+}
+
+.editable-screenshots-details {
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-details .es-details-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  flex-wrap: wrap;
+  margin-block: var(--size-4-3);
+}
+
+.es-details-row > :first-child:not(input[type="checkbox"]) {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+
+.es-version {
+  border-top: 1px solid var(--background-modifier-border);
+  padding-block-start: var(--size-4-2);
+}
+
+.es-version-image {
+  overflow: auto;
+  max-height: 45vh;
+  margin-block: var(--size-4-2);
+}
+
+.es-version-image img {
+  display: block;
+  max-width: none;
+}
+
 .es-browser-row button.es-browser-open {
   display: grid;
   grid-template-columns: min(30%, 80px) minmax(0, 1fr);

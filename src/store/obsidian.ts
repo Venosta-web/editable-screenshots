@@ -9,27 +9,26 @@ const vaultPath = (path: string) => path.replace(/^\/+/, '');
 
 export class ObsidianStorage implements Storage {
   readonly skippedFolders: ReadonlySet<string>;
-  // The old and new paths of every file or folder this storage is renaming right now, so the plugin can tell the
-  // vault events of its own renames from the user's.
-  private readonly renaming = new Set<string>();
+  // Creations and renames by this store must never look like an external move to Original pairing.
+  private readonly changing = new Set<string>();
 
   constructor(private readonly app: App) {
     this.skippedFolders = new Set([app.vault.configDir, '.git', '.trash', 'node_modules']);
   }
 
-  /** Whether a vault event for this path comes from a rename the store is making, of it or a folder above it. */
+  /** Whether the store is creating or moving this file or moving a folder above it. */
   isOwnChange(path: string): boolean {
-    for (let at = path; at; at = at.slice(0, Math.max(at.lastIndexOf('/'), 0))) if (this.renaming.has(at)) return true;
+    for (let at = path; at; at = at.slice(0, Math.max(at.lastIndexOf('/'), 0))) if (this.changing.has(at)) return true;
     return false;
   }
 
-  private async renamingBoth(from: string, to: string, rename: () => Promise<void>): Promise<void> {
-    this.renaming.add(from).add(to);
+  private async ownChange<T>(from: string, to: string, change: () => Promise<T>): Promise<T> {
+    this.changing.add(from).add(to);
     try {
-      await rename();
+      return await change();
     } finally {
-      this.renaming.delete(from);
-      this.renaming.delete(to);
+      this.changing.delete(from);
+      this.changing.delete(to);
     }
   }
 
@@ -67,7 +66,7 @@ export class ObsidianStorage implements Storage {
   }
 
   rename(from: string, to: string): Promise<void> {
-    return this.renamingBoth(from, to, () => this.adapter.rename(from, to));
+    return this.ownChange(from, to, () => this.adapter.rename(from, to));
   }
 
   copy(from: string, to: string): Promise<void> {
@@ -100,14 +99,14 @@ export class ObsidianStorage implements Storage {
 
   async createScreenshot(path: string, bytes: ArrayBuffer, insert: () => void | Promise<void>): Promise<void> {
     const vault = this.app.vault;
-    const file = await vault.createBinary(path, bytes);
+    const file = await this.ownChange(path, path, () => vault.createBinary(path, bytes));
     try {
       await insert();
     } catch (error) {
       // Only remove the attachment this draft just created. Don't pair it as an outside rename.
       if (vault.getFileByPath(path) === file) {
         // A failed insertion must leave no draft in the vault's trash.
-        await this.renamingBoth(path, path, () => this.remove(path));
+        await this.ownChange(path, path, () => this.remove(path));
       }
       throw error;
     }
@@ -118,7 +117,7 @@ export class ObsidianStorage implements Storage {
   }
 
   renameScreenshot(from: string, to: string): Promise<void> {
-    return this.renamingBoth(from, to, () => this.app.fileManager.renameFile(this.screenshot(from), to));
+    return this.ownChange(from, to, () => this.app.fileManager.renameFile(this.screenshot(from), to));
   }
 
   private screenshot(path: string): TFile {

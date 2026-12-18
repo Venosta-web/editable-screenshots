@@ -30,9 +30,10 @@ function showReport(parent: HTMLElement, report: ExportReport, t: Strings, go: (
     details.open = !!help;
     details.createEl('summary', { text: `${title} (${items.length})` });
     if (help) details.createDiv({ cls: 'setting-item-description', text: help });
-    for (const { path, position, frames } of items) {
+    for (const { path, position, frames, reviewedOn } of items) {
       const row = details.createDiv({ cls: 'editable-screenshots-review-item' });
       const label = row.createDiv({ text: path });
+      if (reviewedOn) label.createDiv({ cls: 'setting-item-description', text: t.reviewedOn(reviewedOn) });
       if (frames?.length) label.createDiv({ cls: 'setting-item-description', text: t.exportFrames(frames) });
       const line = position.line + 1;
       const button = row.createEl('button', {
@@ -49,6 +50,7 @@ function showReport(parent: HTMLElement, report: ExportReport, t: Strings, go: (
   for (const key of Object.keys(findings) as Finding[]) {
     group(t.exportFindings[key], findings[key], t.exportFindingHelp[key]);
   }
+  group(t.reviewDates, report.reviewed);
   if (Object.values(exclusions).some(items => items.length)) {
     parent.createEl('h4', { text: t.exportOmitted });
     for (const key of Object.keys(exclusions) as Exclusion[]) group(t.exportExclusions[key], exclusions[key]);

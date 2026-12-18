@@ -1,7 +1,7 @@
 // The Screenshot store: everything kept in an Originals folder. A Screenshot is stored in one of two shapes, an
 // Original with its marks JSON or the Frames of a Screenshot sequence with their `sequence.json` (ADR 0014); callers
 // never see which. It reads and writes only through a Storage and draws only through a Renderer.
-import { baseName, imageType, isScreenshotPath, parentPath, pastedExtensions } from '../files';
+import { baseName, fileNamePart, imageType, isScreenshotPath, parentPath, pastedExtensions } from '../files';
 import { fingerprintOf } from '../fingerprint';
 import { marginProblem } from '../margins';
 import {
@@ -13,11 +13,12 @@ import {
   sequenceOriginals, supportsEditingFormat,
   type FrameRecord, type SequenceRecord,
 } from '../sequence';
-import { demuxFrames, isAnimatedImage, muxAnimated } from '../webp';
+import { demuxFrames, isAnimatedImage, muxAnimated, screenshotMime } from '../webp';
+import { DetailsChanged, ScreenshotDetailsStore, type ReviewStatus } from './details';
 import { isStartingNumber, numbering, stepCount } from '../stepNumbering';
 import {
   framesPaths, isInOriginalsFolder, isSequenceRecord, originalForMarks, originalPaths, originalPathsForFrames, screenshotForFrames, screenshotForOriginal,
-  sequencePathFor, sequenceRecordIn, sequenceRecordName, type FramesPaths, type OriginalPaths,
+  sequencePathFor, sequenceRecordIn, sequenceRecordName, versionsFolder, type FramesPaths, type OriginalPaths,
 } from './layout';
 import type { Renderer, Storage, StoreSettings } from './ports';
 
@@ -41,6 +42,8 @@ interface Stored {
   type: string;
   /** Masks already applied in memory during this save attempt, so retrying doesn't recompress a JPEG. */
   redacted?: string;
+  /** Masks on disk when opened. The editor can mutate the Shot's annotations in place. */
+  savedMasks?: string;
 }
 
 const storedFrame = (data: Stored) => data as unknown as StoredFrame;
@@ -104,6 +107,7 @@ export interface EditedFrame {
 export interface Saved {
   path: string;
   frames: Shot[];
+  reviewVersions?: number;
 }
 
 /** What an Outside edit can be undone from: the Original of a plain Screenshot, or the Frames of a sequence. */
@@ -165,7 +169,9 @@ export interface ExportInspection {
   excluded: string[];
 }
 
-export interface CollectionInspection {
+export interface CollectionInspection extends ReviewStatus {
+  versionCount?: number;
+  reviewVersions?: number;
   status: 'unedited' | 'saved' | 'missing' | 'unknown';
   outside: boolean;
   reversible: boolean;
@@ -173,6 +179,7 @@ export interface CollectionInspection {
 }
 
 export class ScreenshotStore {
+  readonly details: ScreenshotDetailsStore;
   // Marks JSON and `sequence.json` by Fingerprint, for finding the Original of a renamed Screenshot or a copy.
   private index: { built: number; entries: Map<string, string> } | null = null;
 
@@ -181,7 +188,9 @@ export class ScreenshotStore {
     private readonly renderer: Renderer,
     private readonly settings: () => StoreSettings,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.details = new ScreenshotDetailsStore(storage, () => settings().originalsFolder);
+  }
 
   // Both records can coexist after an older editor has overwritten a sequence. Check both before allowing
   // an operation that can discard either, including conversion, restore and keeping an Outside edit.
@@ -243,10 +252,12 @@ export class ScreenshotStore {
     if (isAnimatedImage(new Uint8Array(bytes))) return { kind: 'animated' };
     if (from === 'original') {
       await this.trashOriginal(path);
+      await this.details.trackUnedited(path, bytes);
       return ready;
     }
     const frames = framesPaths(this.originalPaths(path));
     if (frames) await this.storage.trash(frames.folder);
+    await this.details.trackUnedited(path, bytes);
     return this.openPlain(path, await fingerprintOf(bytes), false);
   }
 
@@ -285,7 +296,7 @@ export class ScreenshotStore {
       state = this.readMarks(marks, image);
       if (record?.burned) burnedAreas = pixelationKey(state);
     }
-    const stored = storedFrame({ id: null, written, bytes, type });
+    const stored = storedFrame({ id: null, written, bytes, type, savedMasks: JSON.stringify(redactions(state)) });
     return { frames: [{ image, state, burnedAreas, source: null, stored }], interval: defaultInterval, still, ...numbering(record?.startingNumber) };
   }
 
@@ -346,7 +357,8 @@ export class ScreenshotStore {
         const image = await this.renderer.decode(bytes, type);
         const state = fitToImage(frame.state, image);
         const burnedAreas = frame.burned ? pixelationKey(state) : null;
-        frames.push({ image, state, burnedAreas, source: frame.source, stored: storedFrame({ id: frame.id, written: true, bytes, type }) });
+        const stored = storedFrame({ id: frame.id, written: true, bytes, type, savedMasks: JSON.stringify(redactions(state)) });
+        frames.push({ image, state, burnedAreas, source: frame.source, stored });
       }
     } catch (error) {
       for (const frame of frames) frame.image.close();
@@ -385,8 +397,15 @@ export class ScreenshotStore {
     if (!first) return { path, frames: [] };
     await this.requireEditable(path);
     checkCanvases(path, edited.frames);
+    // Earlier captures can show the same secret somewhere else. Mark them before any pixels change.
+    const newMasks = edited.frames.some(({ shot, state }) => {
+      const masks = redactions(state);
+      return masks.length && (edited.replacement || JSON.stringify(masks) !== dataOf(shot.stored).savedMasks);
+    });
+    if (newMasks && edited.replacement) await this.checkReplacement(path, edited.replacement);
+    const reviewVersions = newMasks ? await this.details.flagEarlier(path) : 0;
     await this.redactOriginals(edited);
-    if (edited.frames.length > 1) return this.saveSequence(path, edited);
+    if (edited.frames.length > 1) return { ...await this.saveSequence(path, edited), reviewVersions };
     const { shot, state } = first;
     const data = dataOf(shot.stored);
     // The last Frame may also be a new paste or a duplicate with no id of its own.
@@ -396,7 +415,7 @@ export class ScreenshotStore {
     const saved = await this.savePlain(path, shot, source, state, edited.startingNumber, edited.replacement);
     const frames = framesPaths(this.originalPaths(path));
     if (frames && await this.storage.exists(frames.record)) await this.storage.trash(frames.folder);
-    return { path, frames: [saved] };
+    return { path, frames: [saved], reviewVersions };
   }
 
   private async savePlain(path: string, shot: Shot, data: Stored, state: Annotations, startingNumber = 1, replacement?: StillTarget): Promise<Shot> {
@@ -412,6 +431,7 @@ export class ScreenshotStore {
     if (replacement) await this.checkReplacement(path, replacement);
     await this.storage.modifyScreenshot(path, data.bytes);
     if (!replacement || replacement.original !== null) await this.removeOriginal(path);
+    await this.details.trackUnedited(path, data.bytes);
     return { ...shot, state, burnedAreas: null, stored: storedFrame({ ...data, id: null, written: false }) };
   }
 
@@ -440,7 +460,8 @@ export class ScreenshotStore {
     await this.requireEditable(path);
     await this.storage.write(paths.marks, serializeAnnotations(state, { fingerprint, burned, startingNumber }));
     this.index?.entries.set(fingerprint, paths.marks);
-    const stored = storedFrame({ id: null, written: true, bytes: original ?? data.bytes, type: data.type });
+    const stored = storedFrame({ id: null, written: true, bytes: original ?? data.bytes, type: data.type,
+      savedMasks: JSON.stringify(redactions(state)) });
     return { ...shot, state, burnedAreas: burned ? pixelationKey(state) : null, stored };
   }
 
@@ -482,9 +503,11 @@ export class ScreenshotStore {
     if (edited.replacement) await this.checkReplacement(path, edited.replacement);
     let target = path;
     if (!/\.webp$/i.test(path)) {
-      target = await sequencePathFor(parentPath(path), baseName(path).replace(/\.[^.]+$/, ''), (taken) => this.storage.exists(taken));
+      target = await sequencePathFor(parentPath(path), baseName(path).replace(/\.[^.]+$/, ''), async taken =>
+        await this.storage.exists(taken) || await this.storage.exists(versionsFolder(this.originalPaths(taken))));
       await this.requireEditable(target);
       await this.storage.renameScreenshot(path, target);
+      await this.moveDetails(this.originalPaths(path), this.originalPaths(target));
     }
     const paths = this.originalPaths(target);
     const frames = framesPaths(paths);
@@ -497,7 +520,7 @@ export class ScreenshotStore {
       const bytes = originals[index];
       if (bytes) await this.storage.writeBinary(`${frames.folder}/${record.original}`, bytes);
       const { type, bytes: before } = dataOf(shot.stored);
-      const stored = storedFrame({ id: record.id, written: true, bytes: bytes ?? before, type });
+      const stored = storedFrame({ id: record.id, written: true, bytes: bytes ?? before, type, savedMasks: JSON.stringify(redactions(state)) });
       saved.push({ ...shot, state, burnedAreas: record.burned ? pixelationKey(state) : null, stored });
     }
     await this.storage.modifyScreenshot(target, rendered.buffer);
@@ -518,7 +541,24 @@ export class ScreenshotStore {
     const paths = this.originalPaths(path);
     const frames = framesPaths(paths);
     return this.isScreenshot(path) && !(await this.storage.exists(path)) && !(await this.storage.exists(paths.image))
-      && !(await this.storage.exists(paths.marks)) && (!frames || !(await this.storage.exists(frames.folder)));
+      && !(await this.storage.exists(paths.marks)) && (!frames || !(await this.storage.exists(frames.folder)))
+      && !(await this.storage.exists(versionsFolder(paths)));
+  }
+
+  /** Retrieve a finished version as a new attachment. Never overwrite the present capture or its marks. */
+  async copyVersion(path: string, id: string): Promise<string> {
+    const { versions, revision } = await this.details.read(path);
+    const version = versions.find(v => v.id === id);
+    if (!version) throw new DetailsChanged();
+    const bytes = await this.details.version(path, id);
+    const extension = pastedExtensions.get(screenshotMime(new Uint8Array(bytes)) ?? '');
+    if (!extension) throw new Error('Unsupported version image');
+    const stem = path.slice(0, path.lastIndexOf('.')) + ' - ' + (fileNamePart(version.name).slice(0, 60) || version.id);
+    let copy = `${stem}.${extension}`;
+    for (let i = 2; !await this.canCreateDraft(copy); i++) copy = `${stem} ${i}.${extension}`;
+    if ((await this.details.read(path)).revision !== revision) throw new DetailsChanged();
+    await this.storage.createScreenshot(copy, bytes, () => {});
+    return copy;
   }
 
   /** Render a paste or local copy before writing, create the attachment last, then update the note (ADRs 0020, 0023). */
@@ -754,6 +794,18 @@ export class ScreenshotStore {
     const inspection: CollectionInspection = {
       status, outside: false, reversible: !!record.reversible, unchecked: !!record.unchecked,
     };
+    try {
+      const details = await this.details.read(path);
+      if (details.reviewedOn) inspection.reviewedOn = details.reviewedOn;
+      if (details.outdated) inspection.outdated = true;
+      if (details.versions.length) {
+        inspection.versionCount = details.versions.length;
+        inspection.reviewVersions = details.versions.filter(version => version.needsReview).length;
+      }
+    } catch {
+      inspection.unchecked = true;
+    }
+    signal?.throwIfAborted();
     if (record.fingerprint) {
       try {
         const bytes = await this.storage.readScreenshot(path);
@@ -847,10 +899,13 @@ export class ScreenshotStore {
   }
 
   /** A Screenshot's Original, marks and Frames into the trash, so a deleted Screenshot's marks can still be recovered. */
-  async trashOriginal(path: string): Promise<void> {
+  async trashOriginal(path: string, deleted = false): Promise<void> {
     const paths = this.originalPaths(path);
     try {
       for (const target of [paths.image, paths.marks, framesPaths(paths)?.folder]) if (target) await this.storage.trash(target);
+      if (deleted && await this.details.ownsFolder(versionsFolder(paths))) {
+        await this.storage.trash(versionsFolder(paths));
+      }
       await this.pruneFolder(paths.folder);
     } catch (error) {
       console.error('Editable Screenshots: the Original could not be moved to the trash', error);
@@ -1008,6 +1063,12 @@ export class ScreenshotStore {
       try {
         const { files, folders } = await this.storage.list(folder);
         await this.ensureFolder(target);
+        for (const versions of folders.filter(path => path.endsWith('.versions'))) {
+          if (!await this.details.ownsFolder(versions)) continue;
+          const destination = `${target}/${baseName(versions)}`;
+          if (await this.storage.exists(destination)) conflicts++;
+          else await this.storage.rename(versions, destination);
+        }
         for (const record of await this.sequenceRecords(folders)) {
           const frames = parentPath(record);
           const destination = `${target}/${baseName(frames)}`;
@@ -1094,7 +1155,18 @@ export class ScreenshotStore {
       if (how === 'copy') await this.copyFolder(frames.from, frames.to);
       else await this.storage.rename(frames.from, frames.to);
     }
-    if (how === 'move') await this.pruneFolder(from.folder);
+    if (how === 'move') {
+      await this.moveDetails(from, to);
+      await this.pruneFolder(from.folder);
+    }
+  }
+
+  private async moveDetails(from: OriginalPaths, to: OriginalPaths): Promise<void> {
+    const source = versionsFolder(from), target = versionsFolder(to);
+    if (source === target || !await this.details.ownsFolder(source)) return;
+    if (await this.storage.exists(target)) throw new Error('Review or version files already exist');
+    await this.ensureFolder(to.folder);
+    await this.storage.rename(source, target);
   }
 
   private async copyFolder(from: string, to: string): Promise<void> {

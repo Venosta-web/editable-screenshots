@@ -18,6 +18,7 @@ interface BrowserHost {
   originalsFolder(): string;
   read(path: string): Promise<ArrayBuffer>;
   edit(file: TFile, target?: EmbedTarget): void;
+  details(file: TFile): void;
 }
 
 export async function showScreenshots({ workspace }: App): Promise<void> {
@@ -98,6 +99,11 @@ export class ScreenshotsView extends ItemView {
 
   settingsChanged(): void {
     if (this.collection?.originalsFolder !== this.host.originalsFolder()) this.folderChanged();
+  }
+
+  detailsChanged(path: string): void {
+    this.collection.invalidate(path);
+    this.schedule();
   }
 
   override async onOpen(): Promise<void> {
@@ -328,12 +334,19 @@ export class ScreenshotsView extends ItemView {
       : matchesFilter(item, 'unused') ? t.collectionFilters.unused : '';
     const status = t.collectionStatus[item.status];
     info.createSpan({ text: usage ? `${status} · ${usage}` : status, cls: 'is-' + item.status });
-    for (const finding of ['outside', 'pending', 'reversible', 'unchecked'] as const) {
+    if (item.reviewedOn) info.createSpan({ text: t.reviewedOn(item.reviewedOn) });
+    if (item.versionCount) info.createSpan({ text: t.versionCount(item.versionCount) });
+    for (const finding of ['outdated', 'reviewVersions', 'outside', 'pending', 'reversible', 'unchecked'] as const) {
       if (matchesFilter(item, finding) && !(finding === 'unchecked' && item.status === 'unknown')) {
         info.createSpan({ cls: 'es-browser-finding', text: t.collectionFilters[finding] });
       }
     }
-    iconButton(row, 'pencil', `${t.editScreenshot} · ${item.path}`, () => this.choose(item, true));
+    const actions = row.createDiv({ cls: 'es-browser-actions' });
+    iconButton(actions, 'pencil', `${t.editScreenshot} · ${item.path}`, () => this.choose(item, true));
+    iconButton(actions, 'clipboard-check', `${t.screenshotDetails} · ${item.path}`, () => {
+      const file = this.app.vault.getFileByPath(item.path);
+      if (file) this.host.details(file);
+    });
   }
 
   private async thumbnail(path: string): Promise<HTMLCanvasElement> {

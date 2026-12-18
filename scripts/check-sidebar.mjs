@@ -68,7 +68,7 @@ export async function checkSidebar(page, manifest) {
   for (const [value, matches] of Object.entries({
     missing: item => item.missingOriginal, outside: item => item.outside, unused: item => !item.uses,
     shared: item => item.notes > 1, pending: item => item.pending, reversible: item => item.reversible,
-    older: item => item.old, unchecked: () => false,
+    older: item => item.old, unchecked: () => false, outdated: () => false, versions: () => false, reviewVersions: () => false,
   })) {
     await filter.selectOption(value);
     if (value === 'older') await view.locator('input[type=date]').fill(manifest.olderThan);
@@ -102,9 +102,76 @@ export async function checkSidebar(page, manifest) {
   await target.click();
   await page.waitForFunction(() => app.workspace.getLeavesOfType('markdown')[0].view.editor.getCursor().line === 3);
   await search.fill('shot-0003');
-  await rows.locator('button.clickable-icon').click();
+  await rows.getByRole('button', { name: /^Edit screenshot/ }).click();
   await page.locator('.suggestion-item').last().click();
   await page.locator('.editable-screenshots-stage canvas').waitFor();
-  await page.keyboard.press('Escape');
+  const editor = page.locator('.editable-screenshots-modal');
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await editor.waitFor({ state: 'hidden' });
   assert.deepEqual(await page.evaluate(() => changes), [], 'Unexpected vault events');
+}
+
+// Only run after the read-only sidebar checks. This part deliberately creates two private files.
+export async function checkDetails(page) {
+  const view = page.locator('.editable-screenshots-browser');
+  const filter = view.getByLabel('Filter screenshots');
+  const open = view.getByRole('button', { name: /Review and versions .*shot-0003/ });
+  const modal = page.locator('.editable-screenshots-details');
+  const action = name => modal.getByRole('button', { name, exact: true });
+  const close = async () => {
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+  };
+  await open.click();
+  await modal.getByLabel('Last reviewed').fill('2025-03-16');
+  await modal.getByLabel('Mark as outdated').check();
+  await action('Save review').click();
+  await page.getByText('Review saved.', { exact: true }).waitFor({ timeout: 5000 });
+  await modal.getByLabel('Version name').fill('Before migration');
+  await action('Save named version').click();
+  await action('Preview').waitFor();
+  await close();
+  await filter.selectOption('outdated');
+  await view.getByText('Reviewed 2025-03-16').waitFor();
+  await view.getByText('1 named version').waitFor();
+  await page.evaluate(() => {
+    app.workspace.setActiveLeaf(app.workspace.getLeavesOfType('markdown')[0], { focus: true });
+    app.commands.executeCommandById('editable-screenshots:export-documentation');
+  });
+  const review = page.locator('.editable-screenshots-export');
+  await review.getByRole('button', { name: 'Review before export' }).click();
+  const outdated = review.locator('details').filter({ hasText: 'Marked outdated' });
+  await outdated.getByText('Reviewed 2025-03-16').waitFor();
+  assert.match(await outdated.innerText(), /Captures\/shot-0003.png/);
+  assert.doesNotMatch(await review.innerText(), /Before migration/);
+  await page.keyboard.press('Escape');
+  await review.waitFor({ state: 'hidden' });
+  await page.evaluate(async () => {
+    const plugin = app.plugins.plugins['editable-screenshots'];
+    await plugin.store.details.flagEarlier('Captures/shot-0003.png');
+    sidebar().detailsChanged('Captures/shot-0003.png');
+  });
+  await filter.selectOption('reviewVersions');
+  await open.click();
+  assert.equal(await modal.getByLabel('Last reviewed').inputValue(), '2025-03-16');
+  assert.equal(await modal.getByLabel('Mark as outdated').isChecked(), true);
+  await action('Preview').click();
+  await action('Mark checked').waitFor();
+  assert.equal(await action('Mark checked').isDisabled(), true);
+  assert.equal(await action('Create separate image').count(), 0);
+  await modal.getByRole('checkbox', { name: /I checked this version/ }).check();
+  await action('Mark checked').click();
+  await action('Mark checked').waitFor({ state: 'hidden' });
+  await action('Preview').click();
+  await action('Create separate image').waitFor();
+  await action('Clear date').click();
+  await modal.getByLabel('Mark as outdated').uncheck();
+  await action('Save review').click();
+  await action('Create separate image').waitFor({ state: 'hidden' });
+  await close();
+  await filter.selectOption('versions');
+  await open.click();
+  assert.equal(await modal.getByLabel('Last reviewed').inputValue(), '');
+  assert.equal(await modal.getByLabel('Mark as outdated').isChecked(), false);
+  await close();
 }

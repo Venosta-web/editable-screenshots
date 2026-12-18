@@ -18,11 +18,16 @@ export function originalPaths(imagePath: string, folderName: string): OriginalPa
   return { folder, image: `${folder}/${name}`, marks: `${folder}/${name.replace(/\.[^.]+$/, '')}.json` };
 }
 
-// In a folder of Originals, or in the folder of a Screenshot sequence's Frames inside one.
+/** Include the extension so reviews for panel.png and panel.webp never share a record. */
+export function versionsFolder(paths: OriginalPaths): string {
+  return paths.image + '.versions';
+}
+
+// In a folder of Originals, or in a folder of Frames or Named versions inside one.
 export function isInOriginalsFolder(path: string, folderName: string): boolean {
   const parent = parentPath(path);
   if (baseName(parent) === folderName) return true;
-  return baseName(parent).endsWith('.frames') && baseName(parentPath(parent)) === folderName;
+  return /\.(frames|versions)$/.test(baseName(parent)) && baseName(parentPath(parent)) === folderName;
 }
 
 export interface FramesPaths {

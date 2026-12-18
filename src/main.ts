@@ -11,6 +11,7 @@ import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
 import { ExportModal } from './exportModal';
+import { DetailsModal } from './detailsModal';
 import { prepareGuide } from './portableExport';
 import { guideItems, stepSuggestion } from './guide';
 import { GuideReview } from './guideReview';
@@ -155,6 +156,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       originalsFolder: () => this.settings.originalsFolder,
       read: path => this.storage.readScreenshot(path),
       edit: (file, target) => this.editScreenshot(file, target),
+      details: file => this.showDetails(file),
     }));
     this.addCommand({ id: 'browse-screenshots', name: t.browseScreenshots, callback: () => showScreenshots(this.app) });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexing.start() });
@@ -220,6 +222,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
             (link) => this.notes.resolve(link, path), this.settings.originalsFolder, t),
           inventory: (source) => this.store.sequenceInventory(source),
           inspect: (source, missing) => this.store.inspectForExport(source, missing),
+          reviewStatus: source => this.store.details.read(source),
           returnToGuide: (position) => {
             if (view.file?.path !== path) return;
             this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
@@ -263,6 +266,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       if (this.isScreenshot(file)) {
         const target = this.menuShot?.file === file ? this.menuShot.target : undefined;
         menu.addItem((item) => item.setTitle(t.editScreenshot).setIcon('pencil').onClick(() => this.editScreenshot(file, target?.())));
+        menu.addItem(item => item.setTitle(t.screenshotDetails).setIcon('clipboard-check').onClick(() => this.showDetails(file)));
       }
     }));
     this.registerEvent(this.app.workspace.on('editor-paste', (event, editor, info) => this.handlePaste(event, editor, info)));
@@ -597,7 +601,19 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     new Menu()
       .addItem((item) => item.setTitle(strings().editScreenshot).setIcon('pencil')
         .onClick(() => this.editScreenshot(file, target?.())))
+      .addItem(item => item.setTitle(strings().screenshotDetails).setIcon('clipboard-check').onClick(() => this.showDetails(file)))
       .showAtMouseEvent(event);
+  }
+
+  private showDetails(file: TFile): void {
+    new DetailsModal(this.app, strings(), this.store, file, () => this.detailsChanged(file.path)).open();
+  }
+
+  // Hidden Originals folders don't emit vault events.
+  private detailsChanged(path: string): void {
+    for (const { view } of this.app.workspace.getLeavesOfType(screenshotsView)) {
+      if (view instanceof ScreenshotsView) view.detailsChanged(path);
+    }
   }
 
   // The Screenshot an image embed shows, resolved from the note whose view holds the embed.
@@ -632,7 +648,11 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       this.imageText.copyEmbedded(target.note, copy);
       return;
     }
-    const { path } = await this.store.save(file.path, edited);
+    const { path, reviewVersions } = await this.store.save(file.path, edited);
+    if (reviewVersions) {
+      this.detailsChanged(path);
+      new Notice(strings().earlierVersions(reviewVersions), 12000);
+    }
     try {
       await insert?.(path);
     } catch (cause) {
