@@ -57,10 +57,38 @@ describe('the Screenshot store', () => {
     storage.put('Docs/.private/c.png', fakeImage('clear'));
     const before = storage.snapshot();
     storage.failOnce(operation => operation === 'readBinary');
-    expect(await store.originalStatus('Docs/a.png')).toBe('unedited');
-    expect(await store.originalStatus('Docs/b.png')).toBe('missing');
-    expect(await store.originalStatus('Docs/c.png')).toBe('saved');
+    expect(await store.inspectForCollection('Docs/a.png')).toMatchObject({ status: 'unedited', unchecked: false });
+    expect(await store.inspectForCollection('Docs/b.png')).toMatchObject({ status: 'missing', unchecked: false });
+    expect(await store.inspectForCollection('Docs/c.png')).toMatchObject({ status: 'saved', unchecked: false });
     expect(storage.snapshot()).toEqual(before);
+  });
+
+  it('checks saved Fingerprints and reversible marks independently, without reading the clear Original', async () => {
+    const { store, storage } = setup({ pixelation: 'secure' });
+    const image = fakeImage('finished');
+    const fingerprint = await fingerprintOf(image.buffer);
+    const record = (burned: boolean) => serializeAnnotations(marked(pixelate()), { fingerprint, burned });
+    storage.put('a.png', image);
+    storage.put('_originals/a.png', fakeImage('clear'));
+    storage.put('_originals/a.json', record(false));
+    storage.failOnce((operation, path) => operation === 'readBinary' && path.includes('_originals'));
+    expect(await store.inspectForCollection('a.png')).toEqual({
+      status: 'saved', outside: false, reversible: true, unchecked: false,
+    });
+    storage.put('a.png', fakeImage('outside'));
+    const before = storage.snapshot();
+    expect(await store.inspectForCollection('a.png')).toMatchObject({ outside: true, reversible: true });
+    expect(storage.snapshot()).toEqual(before);
+    storage.put('_originals/a.json', record(true));
+    expect(await store.inspectForCollection('a.png')).toMatchObject({ outside: true, reversible: false });
+    storage.files.delete('_originals/a.png');
+    storage.put('_originals/a.json', record(false));
+    storage.failOnce(operation => operation === 'readBinary');
+    expect(await store.inspectForCollection('a.png')).toEqual({
+      status: 'missing', outside: false, reversible: true, unchecked: true,
+    });
+    storage.put('_originals/a.json', '{"version":9999}');
+    expect(await store.inspectForCollection('a.png')).toMatchObject({ unchecked: true, outside: false });
   });
 
   it('reviews only the selected attachment and checks saved pixelation independently of current settings', async () => {
@@ -105,6 +133,7 @@ describe('the Screenshot store', () => {
     expect((await store.inspectForExport('shot.webp', [1])).excluded).toEqual([
       record, framesFolder + '/' + saved.frames[1]!.original,
     ]);
+    expect(await store.inspectForCollection('shot.webp')).toMatchObject({ reversible: true, outside: false });
     expect(storage.snapshot()).toEqual(before);
   });
 
@@ -113,13 +142,14 @@ describe('the Screenshot store', () => {
     await sequence(store, storage);
     const record = framesFolder + '/sequence.json';
     const saved = readSequence(storage.text(record))!;
-    expect(await store.originalStatus('shot.webp')).toBe('saved');
+    expect(await store.inspectForCollection('shot.webp')).toMatchObject({ status: 'saved', outside: false });
     storage.files.delete(framesFolder + '/' + saved.frames[1]!.original);
+    storage.put('shot.webp', fakeImage('outside'));
     const before = storage.snapshot();
-    storage.failOnce(operation => operation === 'readBinary');
+    storage.failOnce((operation, path) => operation === 'readBinary' && path.includes('_originals'));
     expect(await store.sequenceInventory('shot.webp')).toEqual({ count: 2, missing: [2] });
-    expect(await store.originalStatus('shot.webp')).toBe('missing');
-    await expect(store.originalStatus('shot.webp', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await store.inspectForCollection('shot.webp')).toMatchObject({ status: 'missing', outside: true, unchecked: false });
+    await expect(store.inspectForCollection('shot.webp', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
     expect(await store.sequenceInventory('shot.png')).toBeNull();
     expect(storage.snapshot()).toEqual(before);
     storage.put(record, JSON.stringify({ frames: [saved.frames[0], { original: '../private.png' }] }));

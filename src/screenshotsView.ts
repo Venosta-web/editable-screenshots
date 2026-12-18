@@ -1,5 +1,5 @@
 import { FuzzySuggestModal, ItemView, MarkdownView, Notice, TFolder, setIcon, type App, type TFile, type WorkspaceLeaf } from 'obsidian';
-import { ScreenshotCollection, searchCollection, type CollectionItem, type CollectionScope } from './collection';
+import { ScreenshotCollection, matchesFilter, searchCollection, type CollectionFilter, type CollectionItem, type CollectionScope } from './collection';
 import { stillSelected, targetOf, type EmbeddingNote, type Embeds, type EmbedTarget } from './embeds';
 import { baseName, imageType, parentPath } from './files';
 import { noteEmbeds } from './imageText';
@@ -71,6 +71,9 @@ export class ScreenshotsView extends ItemView {
   private items: CollectionItem[] = [];
   private first = 0;
   private search!: HTMLInputElement;
+  private filter: CollectionFilter = 'all';
+  private before!: HTMLInputElement;
+  private readonly date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
   private context!: HTMLElement;
   private refresh!: HTMLButtonElement;
   private cancel!: HTMLButtonElement;
@@ -89,7 +92,8 @@ export class ScreenshotsView extends ItemView {
 
   private resetCollection(): void {
     const { host } = this;
-    this.collection = new ScreenshotCollection(host.notes, host.embeds, host.store, host.originalsFolder());
+    this.collection = new ScreenshotCollection(host.notes, host.embeds, host.store, host.originalsFolder(),
+      path => this.app.vault.getFileByPath(path)?.stat.mtime ?? NaN);
   }
 
   settingsChanged(): void {
@@ -118,10 +122,11 @@ export class ScreenshotsView extends ItemView {
     this.search = contentEl.createEl('input', {
       attr: { type: 'search', placeholder: t.collectionSearch, 'aria-label': t.collectionSearch },
     });
-    this.search.addEventListener('input', () => {
+    const refilter = () => {
       this.first = 0;
       if (!this.controller && !this.cancelled) this.results();
-    });
+    };
+    this.search.addEventListener('input', refilter);
     const scope = contentEl.createEl('select', { cls: 'dropdown', attr: { 'aria-label': t.collectionScope } });
     for (const [value, text] of Object.entries(t.collectionScopes)) scope.createEl('option', { value, text });
     scope.value = this.selectedScope;
@@ -132,6 +137,18 @@ export class ScreenshotsView extends ItemView {
       void this.scan();
     });
     this.context = contentEl.createDiv({ cls: 'es-browser-context' });
+    const filter = contentEl.createEl('select', { cls: 'dropdown', attr: { 'aria-label': t.collectionFilter } });
+    for (const [value, text] of Object.entries(t.collectionFilters)) filter.createEl('option', { value, text });
+    this.before = contentEl.createEl('input', { attr: { type: 'date', 'aria-label': t.collectionFilters.older } });
+    const today = new Date();
+    this.before.valueAsNumber = Date.UTC(today.getFullYear() - 1, today.getMonth(), today.getDate());
+    this.before.hide();
+    this.before.addEventListener('input', refilter);
+    filter.addEventListener('change', () => {
+      this.filter = filter.value as CollectionFilter;
+      this.before.toggle(this.filter === 'older');
+      refilter();
+    });
     const controls = contentEl.createDiv({ cls: 'es-browser-bar' });
     this.status = controls.createSpan({ attr: { role: 'status' } });
     this.previous = iconButton(controls, 'chevron-left', t.guidePrevious, () => {
@@ -260,7 +277,9 @@ export class ScreenshotsView extends ItemView {
 
   private results(): void {
     this.clearRows();
-    const items = searchCollection(this.items, this.search.value);
+    // Interpret the selected calendar date at local midnight, matching the dates shown in rows.
+    const cutoff = new Date(this.before.value + 'T00:00:00').getTime();
+    const items = searchCollection(this.items, this.search.value, this.filter, cutoff);
     if (this.first >= items.length) this.first = 0;
     const { t, first } = this;
     const end = Math.min(items.length, first + pageSize);
@@ -269,7 +288,8 @@ export class ScreenshotsView extends ItemView {
     this.next.toggle(paged);
     this.previous.disabled = !first;
     this.next.disabled = end === items.length;
-    this.status.setText(paged ? t.collectionRange(first + 1, end, items.length)
+    this.status.setText(this.filter === 'older' && !this.before.value ? t.collectionChooseDate
+      : paged ? t.collectionRange(first + 1, end, items.length)
       : items.length ? t.collectionCount(items.length) : t.collectionEmpty);
     this.observer = new IntersectionObserver(entries => {
       for (const { target, isIntersecting } of entries) {
@@ -303,7 +323,16 @@ export class ScreenshotsView extends ItemView {
     const here = item.locations.reduce((count, group) => count + group.occurrences.length, 0);
     const prefix = here === item.total ? '' : t.collectionHere(here) + ' · ';
     info.createSpan({ text: prefix + t.usageCount(item.total, item.notes) });
-    info.createSpan({ text: t.collectionStatus[item.status], cls: 'is-' + item.status });
+    if (Number.isFinite(item.modified)) info.createSpan({ text: t.collectionModified(this.date.format(item.modified)) });
+    const usage = matchesFilter(item, 'shared') ? t.collectionFilters.shared
+      : matchesFilter(item, 'unused') ? t.collectionFilters.unused : '';
+    const status = t.collectionStatus[item.status];
+    info.createSpan({ text: usage ? `${status} · ${usage}` : status, cls: 'is-' + item.status });
+    for (const finding of ['outside', 'pending', 'reversible', 'unchecked'] as const) {
+      if (matchesFilter(item, finding) && !(finding === 'unchecked' && item.status === 'unknown')) {
+        info.createSpan({ cls: 'es-browser-finding', text: t.collectionFilters[finding] });
+      }
+    }
     iconButton(row, 'pencil', `${t.editScreenshot} · ${item.path}`, () => this.choose(item, true));
   }
 

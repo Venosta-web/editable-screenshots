@@ -14,18 +14,22 @@ export async function checkSidebar(page, manifest) {
     }
     window.sidebar = () => app.workspace.getLeavesOfType('editable-screenshots-browser')[0].view;
     window.reads = { readScreenshot: [], readBinary: [], exists: [], read: [] };
+    window.previews = [];
     for (const key of Object.keys(reads)) {
       const read = storage[key].bind(storage);
       storage[key] = path => {
         reads[key].push(path);
+        // Before opening the editor, only Fingerprint checks read images during a scan.
+        if (key === 'readScreenshot' && !sidebar().controller) previews.push(path);
         return read(path);
       };
     }
     app.commands.executeCommandById('editable-screenshots:browse-screenshots');
   });
   const view = page.locator('.editable-screenshots-browser');
-  const scope = view.locator('select');
-  const search = view.locator('input');
+  const scope = view.getByLabel('Look in');
+  const filter = view.getByLabel('Filter screenshots');
+  const search = view.locator('input[type=search]');
   const rows = view.locator('.es-browser-row');
   const status = view.getByRole('status');
   const refresh = view.getByRole('button', { name: 'Refresh screenshots' });
@@ -41,7 +45,7 @@ export async function checkSidebar(page, manifest) {
   });
   const visible = await view.locator('canvas').count();
   assert.ok(visible > 0 && visible < 10);
-  assert.equal(await page.evaluate(() => reads.readScreenshot.length), visible);
+  assert.equal(await page.evaluate(() => previews.length), visible);
 
   await scope.selectOption('vault');
   await view.getByRole('button', { name: 'Cancel' }).click();
@@ -60,6 +64,25 @@ export async function checkSidebar(page, manifest) {
   }
   assert.equal(Object.values(actual).filter(([, , status]) => status === 'unedited').length, 1050);
   assert.equal(await page.evaluate(() => reads.readBinary.length), 0);
+  const next = view.getByRole('button', { name: 'Next', exact: true });
+  for (const [value, matches] of Object.entries({
+    missing: item => item.missingOriginal, outside: item => item.outside, unused: item => !item.uses,
+    shared: item => item.notes > 1, pending: item => item.pending, reversible: item => item.reversible,
+    older: item => item.old, unchecked: () => false,
+  })) {
+    await filter.selectOption(value);
+    if (value === 'older') await view.locator('input[type=date]').fill(manifest.olderThan);
+    const found = [];
+    for (;;) {
+      found.push(...await view.locator('.es-browser-preview').evaluateAll(nodes => nodes.map(node => node.dataset.path)));
+      if (!await next.isVisible() || await next.isDisabled()) break;
+      await next.click();
+    }
+    const expected = Object.keys(manifest.expected).filter(path => matches(manifest.expected[path]));
+    assert.deepEqual(found.sort(), expected.sort(), value + ' filter');
+  }
+  assert.equal(await page.evaluate(() => sidebar().items.some(item => item.outdated)), false);
+  await filter.selectOption('missing');
   await search.fill('shot-0300');
   await view.locator('canvas').waitFor();
   assert.match(await rows.innerText(), /Missing Original/);
@@ -68,6 +91,7 @@ export async function checkSidebar(page, manifest) {
   await refresh.click();
   await view.locator('canvas').waitFor();
   assert.deepEqual(await totals(), before, 'Warm refresh should reuse status and thumbnail data');
+  await filter.selectOption('all');
   await search.fill('shot-0001');
   await scope.selectOption('folder');
   await rows.first().waitFor();

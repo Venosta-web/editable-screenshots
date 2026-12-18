@@ -165,6 +165,13 @@ export interface ExportInspection {
   excluded: string[];
 }
 
+export interface CollectionInspection {
+  status: 'unedited' | 'saved' | 'missing' | 'unknown';
+  outside: boolean;
+  reversible: boolean;
+  unchecked: boolean;
+}
+
 export class ScreenshotStore {
   // Marks JSON and `sequence.json` by Fingerprint, for finding the Original of a renamed Screenshot or a copy.
   private index: { built: number; entries: Map<string, string> } | null = null;
@@ -721,61 +728,91 @@ export class ScreenshotStore {
   }
 
   /** Check the expected Frame count and missing files without reading any Original pixels. */
-  async sequenceInventory(path: string, signal?: AbortSignal): Promise<{ count: number; missing: number[] } | null> {
+  async sequenceInventory(path: string): Promise<{ count: number; missing: number[] } | null> {
     const frames = framesPaths(this.originalPaths(path));
     if (!frames || !await this.storage.exists(frames.record)) return null;
-    signal?.throwIfAborted();
     const originals = sequenceOriginals(await this.storage.read(frames.record));
+    return { count: originals.length, missing: await this.missingFrames(frames, originals) };
+  }
+
+  private async missingFrames(frames: FramesPaths, originals: string[], signal?: AbortSignal): Promise<number[]> {
     const missing: number[] = [];
     for (const [index, file] of originals.entries()) {
       signal?.throwIfAborted();
       if (!await this.storage.exists(frames.folder + '/' + file)) missing.push(index + 1);
     }
-    return { count: originals.length, missing };
+    return missing;
   }
 
-  /** Browsing must never open or pair an image. Only a record makes an absent Original a problem. */
-  async originalStatus(path: string, signal?: AbortSignal): Promise<'unedited' | 'saved' | 'missing'> {
-    const sequence = await this.sequenceInventory(path, signal);
-    if (sequence) return sequence.missing.length ? 'missing' : 'saved';
+  /** Only a saved Fingerprint warrants reading the finished image. Never open, pair or decode Originals. */
+  async inspectForCollection(path: string, signal?: AbortSignal): Promise<CollectionInspection> {
     signal?.throwIfAborted();
-    const paths = this.originalPaths(path);
-    if (await this.storage.exists(paths.image)) return 'saved';
+    const record = await this.inspectRecords(path, undefined, signal);
+    const status = record.missingOriginal ? 'missing' : record.unchecked ? 'unknown'
+      : record.excluded.length ? 'saved' : 'unedited';
     signal?.throwIfAborted();
-    return await this.storage.exists(paths.marks) ? 'missing' : 'unedited';
+    const inspection: CollectionInspection = {
+      status, outside: false, reversible: !!record.reversible, unchecked: !!record.unchecked,
+    };
+    if (record.fingerprint) {
+      try {
+        const bytes = await this.storage.readScreenshot(path);
+        signal?.throwIfAborted();
+        inspection.outside = record.fingerprint !== await fingerprintOf(bytes);
+      } catch {
+        signal?.throwIfAborted();
+        inspection.unchecked = true;
+      }
+    }
+    return inspection;
   }
 
   /** Inspect only the records for this attachment. Opening it for editing could pair or move Originals. */
   async inspectForExport(path: string, missingFrames: readonly number[] = []): Promise<ExportInspection> {
     if (!await this.storage.exists(path)) return { missing: true, excluded: [] };
+    const { fingerprint: _fingerprint, ...inspection } = await this.inspectRecords(path, missingFrames);
+    return inspection;
+  }
+
+  /** Export already has a Frame inventory. The sidebar checks it here while the record is in memory. */
+  private async inspectRecords(path: string, missingFrames?: readonly number[], signal?: AbortSignal)
+    : Promise<ExportInspection & { fingerprint?: string | null }> {
     const result: ExportInspection = { excluded: [] };
     const paths = this.originalPaths(path);
     const frames = framesPaths(paths);
     if (frames && await this.storage.exists(frames.record)) {
+      signal?.throwIfAborted();
       result.excluded.push(frames.record);
       const text = await this.storage.read(frames.record).catch(() => null);
       if (!text || !supportsEditingFormat(text)) return { ...result, unchecked: true };
       const sequence = readSequence(text);
-      if (!sequence || sequence.frames.length !== sequenceOriginals(text).length) return { ...result, unchecked: true };
+      if (!sequence) return { ...result, unchecked: true };
+      const originals = sequenceOriginals(text);
+      if (sequence.frames.length !== originals.length) return { ...result, unchecked: true };
       const reversible: number[] = [];
-      const missing = new Set(missingFrames);
+      const missing = new Set(missingFrames ?? await this.missingFrames(frames, originals, signal));
+      if (!missingFrames && missing.size) result.missingOriginal = true;
       for (const [index, frame] of sequence.frames.entries()) {
         if (!missing.has(index + 1)) result.excluded.push(frames.folder + '/' + frame.original);
         if (!frame.burned && pixelations(frame.state).length) reversible.push(index + 1);
       }
       if (reversible.length) result.reversible = reversible;
-      return result;
+      return { ...result, fingerprint: sequence.fingerprint };
     }
+    signal?.throwIfAborted();
     const original = await this.storage.exists(paths.image);
     if (original) result.excluded.push(paths.image);
+    signal?.throwIfAborted();
     if (!await this.storage.exists(paths.marks)) return result;
     if (!original) result.missingOriginal = true;
     result.excluded.push(paths.marks);
+    signal?.throwIfAborted();
     const text = await this.storage.read(paths.marks).catch(() => null);
     if (!text || !supportsEditingFormat(text)) return { ...result, unchecked: true };
     const unbounded = { width: Infinity, height: Infinity };
-    if (!readRecord(text).burned && pixelations(readAnnotations(text, unbounded)).length) result.reversible = true;
-    return result;
+    const { burned, fingerprint } = readRecord(text);
+    if (!burned && pixelations(readAnnotations(text, unbounded)).length) result.reversible = true;
+    return { ...result, fingerprint };
   }
 
   /** Whether a Screenshot already has an Original of its own, as a plain Screenshot or a Screenshot sequence. */
