@@ -254,11 +254,42 @@
   flex-wrap: wrap;
 }
 
-.editable-screenshots-extract .editable-screenshots-actions button {
+.editable-screenshots-extract .editable-screenshots-actions > * {
   flex: 1;
+  min-width: 7rem;
+  max-width: 100%;
+}
+
+.editable-screenshots-extract .editable-screenshots-actions button,
+.editable-screenshots-extract-insert button {
   height: auto;
   min-height: var(--input-height);
   white-space: normal;
+}
+
+.editable-screenshots-extract-insert label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.editable-screenshots-extract select {
+  min-height: var(--input-height);
+  max-width: 100%;
+}
+
+.editable-screenshots-extract-insert select {
+  flex: 1;
+}
+
+.editable-screenshots-extract-insert button {
+  width: 100%;
+  margin-top: var(--size-4-2);
+}
+
+.editable-screenshots-extract-markdown {
+  max-height: 10rem;
+  overflow: auto;
 }
 
 /* Instructions and the step list share the toolbar panel's space. */

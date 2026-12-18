@@ -3,6 +3,7 @@ import {
   captionMarkdown, CaptionDestinationChanged, draftCaptionPrefix, locateCaption, prepareCaption, validCaption,
 } from '../src/caption';
 import { Embeds } from '../src/embeds';
+import { extractedMarkdown, extractFormats } from '../src/extractedMarkdown';
 import { imageTextSections, replaceImageTextSection, withImageText, withoutImageText, type ImageText } from '../src/imageText';
 import { MemoryNotes } from './support/memoryNotes';
 
@@ -56,6 +57,22 @@ describe('Caption insertion', () => {
       expect(withoutImageText(changed)).toBe(plain);
       expect(replaceImageTextSection(changed, resolve, path, () => null)).toBe(plain);
     }
+  });
+
+  it.each(extractFormats)('inserts reviewed %s inside a quoted list item and preserves edits across reindexing', async (format) => {
+    const original = ['> 1. ' + wiki, '> 2. Next item'].join('\r\n');
+    const { notes, prepare } = setup(withImageText(original, resolve, () => ocr));
+    const reviewed = '  Get-Item ``München``\n  \n> [!image-text]- example\n```\n  Done  ';
+    const text = extractedMarkdown(reviewed, format, 'powershell');
+    const insert = await prepare('>    ', text);
+    await insert(path);
+    const edited = notes.text(note).replace('München', 'Berlin');
+    const expected = ['> 1. ' + wiki, '>', ...text.replace('München', 'Berlin').split('\n').map((line) => '>    ' + line),
+      '>    ', '> 2. Next item'].join('\r\n');
+    expect(withoutImageText(edited)).toBe(expected);
+    const indexed = withImageText(edited, resolve, () => ({ ...ocr, text: 'Updated OCR' }));
+    expect(imageTextSections(indexed, resolve).get(path)?.text).toBe('Updated OCR');
+    expect(withoutImageText(indexed)).toBe(expected);
   });
 
   it('uses the selected repeat only, even when the image already has a caption', async () => {
