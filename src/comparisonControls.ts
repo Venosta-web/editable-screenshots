@@ -12,7 +12,7 @@ export class ComparisonControls {
   private preview?: Modal;
 
   constructor(parent: HTMLElement, private readonly session: EditSession, private readonly t: Strings,
-    changed: () => void, app: App, style: () => MarkStyle) {
+    changed: () => void, private readonly app: App, private readonly style: () => MarkStyle) {
     const caption = parent.createEl('label', { cls: 'es-comparison-caption' });
     this.label = caption.createSpan();
     this.caption = caption.createEl('input', { type: 'text' });
@@ -27,32 +27,34 @@ export class ComparisonControls {
       session.setLayout(this.layout.value as Comparison['layout']);
       changed();
     });
-    parent.createEl('button', { text: t.comparisonPreview }).addEventListener('click', () => {
-      const modal = new Modal(app);
-      modal.modalEl.addClass('es-comparison-preview');
-      modal.setTitle(t.comparisonPreview);
-      const area = modal.contentEl.createDiv({ cls: 'es-comparison-scroll' });
-      const zoom = area.createEl('button', { attr: { 'aria-label': t.comparisonPreview, 'aria-pressed': 'false' } });
-      const canvas = zoom.createEl('canvas');
-      const views = pair(session.frames.map(({ shot, state }, i) => ({ image: shot.image, state, firstStep: session.firstStep(i) })));
-      try {
-        drawComparison(canvas, views, session.comparison!, style());
-      } catch {
-        new Notice(t.canvasTooLarge);
-        return;
-      }
-      zoom.addEventListener('click', () => {
-        const actual = zoom.classList.toggle('is-actual');
-        zoom.setAttribute('aria-pressed', String(actual));
-      });
-      modal.contentEl.createDiv({ cls: 'setting-item-description', text: t.comparisonSize(canvas.width, canvas.height) });
-      modal.onClose = () => {
-        canvas.width = canvas.height = 0;
-        this.preview = undefined;
-      };
-      this.preview = modal;
-      modal.open();
+  }
+
+  showPreview(): void {
+    const { app, t, session, style } = this;
+    const modal = new Modal(app);
+    modal.modalEl.addClass('es-comparison-preview');
+    modal.setTitle(t.comparisonPreview);
+    const area = modal.contentEl.createDiv({ cls: 'es-comparison-scroll' });
+    const zoom = area.createEl('button', { attr: { 'aria-label': t.comparisonPreview, 'aria-pressed': 'false' } });
+    const canvas = zoom.createEl('canvas');
+    const views = pair(session.frames.map(({ shot, state }, i) => ({ image: shot.image, state, firstStep: session.firstStep(i) })));
+    try {
+      drawComparison(canvas, views, session.comparison!, style());
+    } catch {
+      new Notice(t.canvasTooLarge);
+      return;
+    }
+    zoom.addEventListener('click', () => {
+      const actual = zoom.classList.toggle('is-actual');
+      zoom.setAttribute('aria-pressed', String(actual));
     });
+    modal.contentEl.createDiv({ cls: 'setting-item-description', text: t.comparisonSize(canvas.width, canvas.height) });
+    modal.onClose = () => {
+      canvas.width = canvas.height = 0;
+      this.preview = undefined;
+    };
+    this.preview = modal;
+    modal.open();
   }
 
   update(): void {

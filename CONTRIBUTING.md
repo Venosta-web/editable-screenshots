@@ -58,7 +58,8 @@ copy of the collection, including navigation, cancellation, thumbnail reads and 
 After checking that browsing left the vault intact, it records a review, creates and previews a
 Named version, checks the export report and verifies that only the requested files appeared.
 It then creates a comparison from that version and another image, reopens it and edits one caption.
-Finally it checks draft protection, shared redactions and the link to earlier versions.
+It checks the comparison caption, usage list, draft scroll position, extraction and template controls
+at compact window sizes. Finally it checks draft protection, shared redactions and the link to earlier versions.
 The redaction test checks the exported PNGs for both wide windows and tall dialogs.
 Run the OCR benchmark separately.
 

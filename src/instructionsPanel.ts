@@ -1,4 +1,4 @@
-import { setIcon } from 'obsidian';
+import { setIcon, setTooltip } from 'obsidian';
 import { captionMarkdown, validCaption, type Caption, type InsertionActions } from './caption';
 import type { Strings } from './i18n';
 import { defaultInstructionFormat, instructionFormats, instructionMarkdown, isInstructionFormat,
@@ -41,6 +41,12 @@ export class InstructionsPanel {
     });
     const header = this.root.createDiv({ cls: 'editable-screenshots-step-header' });
     header.createEl('strong', { text: t.instructions });
+    this.template = header.createEl('button', { text: t.template, cls: 'es-instructions-template',
+      attr: { 'aria-label': t.useTemplate, 'aria-haspopup': 'dialog' } });
+    setTooltip(this.template, t.useTemplate);
+    this.template.addEventListener('click', () => {
+      if (this.prefix !== undefined) actions.template(this.prefix, this.markdown());
+    });
     const dismiss = header.createEl('button', { attr: { 'aria-label': t.closeInstructions } });
     setIcon(dismiss, 'x');
     dismiss.addEventListener('click', close);
@@ -70,10 +76,6 @@ export class InstructionsPanel {
     body.createEl('strong', { text: t.captionPreview });
     this.preview = body.createDiv({ cls: 'editable-screenshots-caption-preview' });
     this.status = body.createDiv({ cls: 'editable-screenshots-step-hint', attr: { role: 'status' } });
-    this.template = this.root.createEl('button', { text: t.useTemplate });
-    this.template.addEventListener('click', () => {
-      if (this.prefix !== undefined) actions.template(this.prefix, this.markdown());
-    });
     this.insert = this.root.createEl('button', { text: t.insertCaption, cls: 'mod-cta' });
     this.insert.addEventListener('click', () => {
       if (this.prefix !== undefined) actions.save({ prefix: this.prefix, text: this.markdown() });

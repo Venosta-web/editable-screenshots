@@ -212,13 +212,22 @@ export async function checkComparison(page) {
   const caption = editor.locator('.es-comparison-caption input');
   const layout = editor.getByLabel('Comparison layout');
   await caption.fill('Old configuration');
+  for (const width of [740, 760, 800, 1024]) {
+    await page.setViewportSize({ width, height: 600 });
+    assert.ok(await caption.evaluate(input => {
+      const { right, top, height } = input.getBoundingClientRect();
+      return document.elementFromPoint(right - 5, top + height / 2) === input;
+    }), 'The layout selector covers the caption at ' + width + 'px');
+  }
+  await page.setViewportSize({ width: 760, height: 600 });
+  await editor.locator('.modal-title').filter({ hasText: 'Edit comparison' }).waitFor();
   await layout.selectOption('vertical');
   assert.equal(await editor.getByRole('button', { name: 'Add frame' }).count(), 0);
   const other = editor.getByRole('button', { name: 'View 2', exact: true });
   await other.click();
   assert.equal(await caption.inputValue(), 'After');
   await caption.fill('New configuration');
-  await editor.getByRole('button', { name: 'Preview comparison' }).click();
+  await editor.locator('.editable-screenshots-editor-bar').getByRole('button', { name: 'Preview comparison' }).click();
   const preview = page.locator('.es-comparison-preview');
   await preview.locator('canvas').waitFor();
   await page.keyboard.press('Escape');
@@ -226,6 +235,7 @@ export async function checkComparison(page) {
   const save = editor.getByRole('button', { name: /^Save \(/ });
   await save.click();
   await editor.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1280, height: 800 });
   const path = await page.evaluate(() => {
     const leaf = app.workspace.getLeavesOfType('markdown')[0];
     const plugin = app.plugins.plugins['editable-screenshots'];
@@ -251,6 +261,96 @@ export async function checkComparison(page) {
   assert.deepEqual(result, { captions: ['Old configuration', 'Updated configuration'], layout: 'vertical' });
 }
 
+async function runAtEmbed(page, command, path, last = false) {
+  await page.evaluate(({ command, path, last }) => {
+    const leaf = app.workspace.getLeavesOfType('markdown')[0];
+    app.workspace.setActiveLeaf(leaf, { focus: true });
+    const ed = leaf.view.editor;
+    ed.focus();
+    const lines = ed.getValue().split('\n');
+    const matches = line => line.includes(path);
+    const line = last ? lines.findLastIndex(matches) : lines.findIndex(matches);
+    if (line === -1) throw new Error(path);
+    ed.setCursor({ line, ch: 5 });
+    if (!app.commands.executeCommandById('editable-screenshots:' + command)) throw new Error(command);
+  }, { command, path, last });
+}
+
+// Compact editor checks use the last of three embeds in this note, among 301 in the vault.
+export async function checkCompactEditor(page) {
+  const editor = page.locator('.editable-screenshots-modal');
+  const open = command => runAtEmbed(page, command, 'Captures/shot-0001.png', true);
+  const exposed = control => control.evaluate(el => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return [top + 2, top + height - 2].every(y => el.contains(document.elementFromPoint(left + width / 2, y)));
+  });
+  await page.setViewportSize({ width: 800, height: 600 });
+  await open('write-screenshot-instructions');
+  const panel = editor.locator('.editable-screenshots-instructions');
+  const body = panel.locator('.editable-screenshots-instruction-body');
+  const caption = panel.getByRole('textbox', { name: 'Caption', exact: true });
+  const draft = 'Check the gateway\n'.repeat(12);
+  await caption.fill(draft);
+  const stage = editor.locator('.editable-screenshots-stage');
+  await stage.focus();
+  await page.keyboard.press('Control+Shift+b');
+  await page.keyboard.press('Space');
+  await editor.getByRole('button', { name: 'Replace screenshot' }).click();
+  await page.getByText('From vault…', { exact: true }).click();
+  await page.locator('.prompt-input').fill('shot-0002.png');
+  await page.locator('.suggestion-item').first().click();
+  await page.getByRole('button', { name: 'Apply alignment' }).click();
+  await editor.locator('.editable-screenshots-replacement label').waitFor();
+  assert.ok((await body.boundingBox()).height >= 96, 'Replacement controls squeezed the draft');
+  const position = await body.evaluate(el => {
+    el.scrollTop = 64;
+    return el.scrollTop;
+  });
+  assert.ok(position > 0);
+  const height = (await stage.boundingBox()).height;
+  const showUsage = editor.getByRole('button', { name: /Show usage.*301 embeds/ });
+  assert.ok(await exposed(showUsage), 'Usage is below the fold');
+  await showUsage.click();
+  const current = editor.locator('.editable-screenshots-usage [aria-current]');
+  await current.waitFor();
+  assert.ok(await exposed(current), 'Selected occurrence is out of view');
+  assert.equal(await editor.locator('.es-usage-list li').count(), 301);
+  assert.match(await editor.locator('.es-usage-list li').first().innerText(), /Selected/);
+  assert.equal(await panel.isVisible(), false);
+  assert.ok(await exposed(editor.locator('button[aria-keyshortcuts="Control+S"]')), 'Usage pushed Save out of view');
+  assert.ok((await stage.boundingBox()).height >= height, 'Usage shrank the work area');
+  await page.keyboard.press('Escape');
+  await caption.waitFor();
+  assert.ok(await showUsage.evaluate(button => button === document.activeElement));
+  assert.equal(await caption.inputValue(), draft);
+  assert.equal(await body.evaluate(el => el.scrollTop), position);
+  await editor.locator('.editable-screenshots-replacement input').check();
+  assert.ok(await exposed(showUsage), 'Confirming the replacement hid the usage button');
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await editor.waitFor({ state: 'hidden' });
+
+  await page.setViewportSize({ width: 960, height: 640 });
+  await open('extract-screenshot-text');
+  const format = editor.locator('.editable-screenshots-extract .editable-screenshots-actions select');
+  await format.waitFor();
+  assert.ok(await exposed(format), 'Insert options are clipped');
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await editor.waitFor({ state: 'hidden' });
+
+  await open('use-documentation-template');
+  const modal = page.locator('.editable-screenshots-documentation');
+  const insert = modal.locator('.editable-screenshots-actions .mod-cta');
+  await insert.waitFor();
+  for (const [width, height] of [[1280, 800], [1024, 768], [620, 560]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await exposed(insert), 'Template actions are clipped at ' + width + 'px');
+  }
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await modal.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
 // Run last. The test deliberately redacts a shared image and inserts text in the disposable guide.
 export async function checkEditorSafety(page) {
   const editor = page.locator('.editable-screenshots-modal');
@@ -259,15 +359,7 @@ export async function checkEditorSafety(page) {
   const button = name => page.getByRole('button', { name, exact: true });
   const noteText = () => page.evaluate(() => app.workspace.getLeavesOfType('markdown')[0].view.editor.getValue());
   const open = async command => {
-    await page.evaluate(command => {
-      const leaf = app.workspace.getLeavesOfType('markdown')[0];
-      app.workspace.setActiveLeaf(leaf, { focus: true });
-      const ed = leaf.view.editor;
-      ed.focus();
-      const line = ed.getValue().split('\n').findIndex(line => line.includes('Captures/shot-0003.png'));
-      ed.setCursor({ line, ch: 5 });
-      if (!app.commands.executeCommandById('editable-screenshots:' + command)) throw new Error(command);
-    }, command);
+    await runAtEmbed(page, command, 'Captures/shot-0003.png');
     await ready.waitFor();
   };
   const draft = 'Check VLAN 7 · München';

@@ -5,6 +5,8 @@ import { ExtractPanel, type ExtractionActions } from './extractPanel';
 import type { Strings } from './i18n';
 import { InstructionsPanel, type InstructionActions } from './instructionsPanel';
 import { StepList, type StepActions } from './stepList';
+import { Usage } from './usage';
+import type { ScreenshotUsage } from './embeds';
 import {
   ariaShortcut, saveCode, shortcutLabel, toolAriaKeys, toolKeys, undoCode, type Tool, type ToolId,
 } from './keys';
@@ -56,6 +58,8 @@ export class EditorToolbar {
   readonly redo: HTMLButtonElement;
   readonly save: HTMLButtonElement;
   readonly stage: HTMLElement;
+  private readonly workspace: HTMLElement;
+  usage?: Usage;
   readonly steps: StepList;
   readonly instructions: InstructionsPanel;
   readonly extraction: ExtractPanel;
@@ -118,7 +122,7 @@ export class EditorToolbar {
     setIcon(this.redactionWarning.createSpan({ attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
     this.redactionText = this.redactionWarning.createSpan();
     this.redactionWarning.hide();
-    const workspace = parent.createDiv({ cls: 'editable-screenshots-workspace' });
+    const workspace = this.workspace = parent.createDiv({ cls: 'editable-screenshots-workspace' });
     this.stage = workspace.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
     this.steps = new StepList(workspace, t, actions.steps, () => this.closePanel());
     this.instructions = new InstructionsPanel(workspace, t, actions.instructions, () => this.closePanel());
@@ -151,6 +155,16 @@ export class EditorToolbar {
     this.context(null, false, false, false);
     this.setPanel(prefs.panelOpen, false);
     this.refreshRecent();
+  }
+
+  addUsage(footer: HTMLElement, read: () => ScreenshotUsage): void {
+    this.usage = new Usage(footer, this.workspace, this.t, read);
+  }
+
+  addComparisonPreview(run: () => void): void {
+    const preview = button(this.save.parentElement!, this.t.comparisonPreview, 'eye', run);
+    preview.addClass('es-comparison-preview-button');
+    this.save.before(preview);
   }
 
   showRedactionWarning(message: string): void {
@@ -208,6 +222,7 @@ export class EditorToolbar {
   }
 
   private setPanel(open: boolean, focus = true): void {
+    this.usage?.close();
     if (this.active === 'extract') this.actions.choose('select');
     this.steps.toggle(false);
     this.instructions.hide();
@@ -221,6 +236,7 @@ export class EditorToolbar {
   }
 
   showSteps(): void {
+    this.usage?.close();
     if (this.active === 'extract') this.actions.choose('select');
     this.instructions.hide();
     this.panel.hide();
@@ -229,6 +245,10 @@ export class EditorToolbar {
   }
 
   toggleInstructions(): void {
+    if (this.usage?.close() && this.instructions.open) {
+      this.instructions.root.focus();
+      return;
+    }
     if (this.active === 'extract') this.actions.choose('select');
     if (this.instructions.open) return this.closePanel();
     this.steps.toggle(false);
@@ -239,7 +259,7 @@ export class EditorToolbar {
 
   inPanel(node: Node): boolean {
     return this.panel.contains(node) || this.steps.root.contains(node) || this.instructions.root.contains(node)
-      || this.extraction.root.contains(node);
+      || this.extraction.root.contains(node) || !!this.usage?.contains(node);
   }
 
   closePanel(): void {
@@ -289,6 +309,7 @@ export class EditorToolbar {
 
   setActive(id: ToolId, remember: boolean): void {
     if (id === 'extract') {
+      this.usage?.close();
       this.steps.toggle(false);
       this.instructions.hide();
       this.panel.hide();

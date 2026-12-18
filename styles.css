@@ -369,8 +369,30 @@
   overflow: auto;
 }
 
+/* Let the result field shrink before the output actions scroll out of a short workspace. */
+@container screenshot-editor (width > 42rem) {
+  .editable-screenshots-extract {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .editable-screenshots-extract > :not(label) {
+    flex-shrink: 0;
+  }
+
+  .editable-screenshots-extract > label {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    margin-block-start: var(--size-4-1);
+    min-height: calc(5rem + 1.5em + var(--size-4-2));
+  }
+}
+
 .editable-screenshots-extract .editable-screenshots-actions {
   flex-wrap: wrap;
+  margin-inline-start: 0;
 }
 
 .editable-screenshots-extract .editable-screenshots-actions > * {
@@ -424,6 +446,10 @@
 
 /* Keep the insertion action in view while the author scrolls through a long list. */
 @container screenshot-editor (width > 42rem) {
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open) {
+    min-height: 12rem;
+  }
+
   .editable-screenshots-instructions {
     display: flex;
     flex-direction: column;
@@ -562,6 +588,14 @@
   background: transparent;
   box-shadow: none;
   padding: var(--size-4-1);
+}
+
+.editable-screenshots-step-header .es-instructions-template {
+  margin-inline-start: auto;
+  font-size: inherit;
+  color: var(--text-normal);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 
 .editable-screenshots-extract-status,
@@ -713,6 +747,17 @@
     margin-block: var(--size-4-1);
   }
 
+  .editable-screenshots-usage {
+    flex-basis: 14rem;
+    max-height: 45vh;
+  }
+}
+
+@container screenshot-editor (max-width: 50rem) {
+  .editable-screenshots-tool-panel {
+    padding: var(--size-4-2);
+  }
+
   .editable-screenshots-editor-bar,
   .editable-screenshots-editor-bar .editable-screenshots-actions {
     gap: var(--size-4-1);
@@ -734,6 +779,23 @@
 
   .editable-screenshots-editor-bar button {
     padding-inline: 6px;
+  }
+}
+
+/* Leave room for the review checkbox and permanent warning on short displays. */
+@media (max-height: 42rem) {
+  .editable-screenshots-modal .editable-screenshots-editor {
+    gap: var(--size-4-1);
+  }
+
+  .editable-screenshots-editor :is(.editable-screenshots-replacement, .es-redaction-warning) {
+    padding-block: var(--size-4-1);
+    row-gap: var(--size-4-1);
+  }
+
+  .editable-screenshots-status {
+    max-height: 3lh;
+    overflow: auto;
   }
 }
 
@@ -914,14 +976,10 @@
   font-size: var(--font-ui-small);
 }
 
-.editable-screenshots-usage,
 .editable-screenshots-usage-warning {
   flex: 0 0 100%;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.editable-screenshots-usage-warning {
   color: var(--text-normal);
   font-weight: var(--font-semibold);
 }
@@ -966,18 +1024,51 @@
   overflow-wrap: anywhere;
 }
 
+/* Cover the other panel without resetting its fields, scroll position or tool state. */
+.editable-screenshots-workspace:has(.editable-screenshots-usage.is-open) > .editable-screenshots-tool-panel:not(.editable-screenshots-usage) {
+  display: none;
+}
+
 .editable-screenshots-usage {
-  max-height: 22vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container screenshot-editor (width > 42rem) {
+  .editable-screenshots-usage {
+    flex-basis: 23rem;
+  }
+}
+
+.es-usage-list {
   overflow: auto;
-  border-top: 1px solid var(--background-modifier-border);
+  padding: var(--size-4-1);
+  margin: 0 calc(-1 * var(--size-4-1));
 }
 
-.editable-screenshots-usage ol {
-  margin-block: var(--size-4-1) var(--size-4-3);
+.es-usage-list p {
+  margin: 0 0 var(--size-4-3);
+  color: var(--text-muted);
 }
 
-.editable-screenshots-usage [aria-current] {
-  color: var(--text-accent);
+.es-usage-list ul {
+  margin: var(--size-4-1) 0 var(--size-4-3);
+  padding: 0;
+  list-style: none;
+}
+
+.es-usage-list li {
+  padding: var(--size-4-1) var(--size-4-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.es-usage-list [aria-current] {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+  border-inline-start: 3px solid var(--interactive-accent);
 }
 
 .editable-screenshots-status {
@@ -1109,6 +1200,24 @@
   gap: var(--size-4-5);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
   align-items: start;
+}
+
+/* Scroll the fields and preview together while keeping the insertion choices visible. */
+.editable-screenshots-documentation .modal-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editable-screenshots-documentation .editable-screenshots-template-columns {
+  overflow: auto;
+  padding: var(--size-4-1);
+  margin: calc(-1 * var(--size-4-1));
+}
+
+.editable-screenshots-documentation .editable-screenshots-actions {
+  flex-shrink: 0;
 }
 
 .editable-screenshots-template label {
@@ -1516,10 +1625,26 @@
 
 .es-comparison-caption {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--size-2-2);
   flex: 1 1 12em;
   font-size: var(--font-ui-small);
   min-width: 0;
+}
+
+.es-comparison-caption input {
+  width: 100%;
+  min-width: 0;
+}
+
+@container screenshot-editor (width < 60rem) {
+  .es-comparison-preview-button {
+    padding-inline: var(--size-4-2);
+  }
+
+  .es-comparison-preview-button .editable-screenshots-button-label {
+    display: none;
+  }
 }
 
 .modal.es-comparison-preview {

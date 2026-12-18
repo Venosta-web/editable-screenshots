@@ -49,7 +49,7 @@ If a record uses an unfamiliar format or mark, the editor asks you to update. Ed
 - put the cursor on an embedded image and run **Edit screenshot** from the command palette, or
 - turn on **Open editor after pasting an image** and paste a screenshot (for example after Win+Shift+S or Cmd+Shift+4).
 
-**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The editor marks the embed you opened. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed.
+**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The list starts with the note and embed you opened. Press **Esc** or choose **Hide usage** to return to the previous panel at the same scroll position. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed.
 
 When you edit an embed of a shared screenshot, **Save** offers the choices that give different results.
 
@@ -150,7 +150,7 @@ Margins belong to the current Frame. Resizing them keeps marks aligned with the 
 
 ### Prepare a guide from a documentation template
 
-Put the cursor on a screenshot and run **Use documentation template** from the command palette. To include a caption or step descriptions you’re writing in the editor, choose **More → Instructions → Use documentation template**.
+Put the cursor on a screenshot and run **Use documentation template** from the command palette. To include a caption or step descriptions you’re writing in the editor, open **More → Instructions** and choose **Template** in the panel header.
 
 1. Pick **Installation**, **Configuration**, **Troubleshooting** or a named template from your vault.
 2. Edit the fields and check the Markdown preview. **Use indexed text** copies the current image text from this note for you to review. It doesn’t start recognition. You can also type or paste text, including for a new or edited screenshot.
@@ -324,7 +324,7 @@ portable exports skip them.
    versions in **Review and versions** before reusing them.
 2. Select either thumbnail to edit that view’s caption, marks and crop. The editor starts with
    **Side by side** for tall dialogs and **Stacked** for wide windows. Change the layout at any time.
-3. Use **Preview comparison** to check the whole image. Click the preview to inspect it at actual
+3. Choose **Preview comparison** next to **Save** (the eye icon in narrow windows) to check the whole image. Click the preview to inspect it at actual
    size. Choose **Save** to insert a new PNG. Both views appear together in print and portable exports.
 4. Open **Edit screenshot** on the comparison to change either view later.
 
