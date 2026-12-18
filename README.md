@@ -1,20 +1,48 @@
 # Editable Screenshots
 
-Mark up screenshots in Obsidian with **step markers**, **highlights**, **arrows** and **pixelation**. Reopen an image later to move or delete marks or widen the crop.
+Annotate screenshots in Obsidian and edit the marks later. Move a step marker, widen a crop or replace an outdated screenshot without redrawing the arrows.
 
-The note embeds an ordinary image with the marks drawn in, so it looks the same on GitHub, in exports and on devices without the plugin.
+Turn numbered steps into Markdown instructions and share the guide as a folder or ZIP. The marks appear in ordinary PNG, JPEG or WebP images, so readers can follow along without the plugin.
+
+[Install](#install) · [What's new in 0.8](#whats-new-in-08) · [Make your first guide](#make-your-first-guide) · [Tools and shortcuts](#tools-and-shortcuts) · [Search screenshot text](#text-in-screenshots) · [Settings](#settings)
 
 > [!NOTE]
-> **Using the published plugin?** See the [0.7.4 user guide](https://github.com/Venosta-web/editable-screenshots/blob/0.7.4/README.md) for the controls available in that release.
-> This README covers the development version. Permanent redaction, screenshot replacement and guide review are still unreleased.
+> This guide covers **0.8**. [Check the latest release](https://github.com/Venosta-web/editable-screenshots/releases/latest) or read the [0.7.4 guide](https://github.com/Venosta-web/editable-screenshots/blob/0.7.4/README.md). If you share or sync a vault, [update every editing device](#upgrading-a-shared-vault) before saving new marks.
 
-![Clicking the pen on an embedded screenshot, deleting step marker 1 so the others renumber, moving a highlight to another row, pixelating the email addresses, cropping away the empty space and saving: the embed in the note updates at once](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/demo.gif)
+![Editing a screenshot in a note. Deleting the first marker renumbers the steps. Moving a highlight, pixelating addresses and cropping the image update the note on save.](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/demo.gif)
+
+## What's new in 0.8
+
+- **Protect sensitive details.** Review a [pasted draft](#save-or-discard-a-draft) and [redact secrets](#redact-sensitive-information) before saving the image to your vault.
+- **Update a guide.** [Replace a screenshot](#replace-a-screenshot), align the existing marks and [choose which embeds change](#choose-which-embeds-change).
+- **Draw attention to a control.** Add labels, magnifiers and spotlights. [Copy marks](#select-and-reuse-marks) between screenshots or [save a layout](#reuse-a-layout) as a preset.
+- **Write instructions.** Turn step markers into [checklists or configuration tables](#write-captions-and-step-instructions). Insert a command from a screenshot or start from a [documentation template](#prepare-a-guide-from-a-documentation-template).
+- **Share a guide.** [Review screenshots in reading order](#review-a-guide), check for missing files and [export a folder or ZIP](#export-documentation). For print, show each animation as separate images or a contact sheet.
+- **Track changes.** [Find outdated screenshots](#browse-screenshots) in the sidebar, save named versions and [compare two captures](#compare-two-screenshots) side by side.
 
 ## Install
 
+Requires **Obsidian 1.13 or later on desktop**. The editor supports PNG, JPEG and WebP. The only animations it can edit are [Screenshot sequences](#screenshot-sequences) made with the plugin.
+
 In Obsidian, open **Settings → Community plugins → Browse**, search for **Editable Screenshots**, then install and enable it. It is also listed in the [community plugin directory](https://community.obsidian.md/plugins/editable-screenshots).
 
-Requires Obsidian 1.13 or later, on desktop.
+### Upgrading a shared vault
+
+Before saving new kinds of marks, update Editable Screenshots to **0.8 or later** under **Settings → Community plugins** on every device used to edit screenshots, restore Originals or run batch changes. Versions through 0.7.4 can silently discard marks they don't understand when saving. Devices used only for viewing can keep displaying the finished images.
+
+Starting with 0.8, the editor asks you to update if it encounters an unfamiliar editing format or mark. Editing, restoring and batch changes skip the affected screenshot, including the whole sequence if any one Frame is unsupported.
+
+## Make your first guide
+
+Try documenting the two paste options in the plugin’s own settings.
+
+1. Take a screenshot of **Settings → Editable Screenshots → Pasting**. Paste it on its own line in a new note named `Setup`.
+2. If the editor didn't open automatically, right-click the image and choose **Edit screenshot**. Choose **Step marker** and click each switch in order.
+3. Open **Instructions** and choose **Numbered instructions**. For the first step, write “Turn on **Open editor after pasting an image**.” For the second, write “Turn on **Name images after note and heading**.”
+4. Check the Markdown preview and choose **Save and insert instructions**. The text below the image is yours to edit. If you renumber the marks later, update the instructions in the note too.
+5. Check the images and your text for sensitive details. Run **Export documentation** from the command palette. Select **ZIP archive**, then **Review before export**. Check the report, click **Choose destination…** and pick a folder outside the vault.
+
+Extract `Setup.zip` and open `Setup.md` beside its `images/` folder. The editable Originals and saved versions stay in your vault.
 
 ## How it works
 
@@ -36,12 +64,6 @@ The fingerprint lets the plugin find the Original again when the name no longer 
 > [!WARNING]
 > With **Reversible** pixelation, the Original still shows what the pixelation hides in the embedded image. Don't share, publish or sync the folder of Originals anywhere you wouldn't put the unpixelated screenshot. **Secure** pixelation, the default for new installations, burns the pixelation into the Original as well.
 
-### Upgrading a shared vault
-
-Before anyone saves new kinds of marks, update every device used to edit screenshots, restore Originals or run batch changes to a release with editing format checks. Versions through 0.7.4 can silently discard marks they don't understand. Then update the devices that need to create or edit the new marks to a release that supports them. Readers can keep viewing the finished images without upgrading.
-
-If a record uses an unfamiliar format or mark, the editor asks you to update. Editing, restoring and batch rewrites skip the affected screenshot, including the whole sequence if any one Frame is unsupported.
-
 ## Using it
 
 - **Hover** over an embedded screenshot and click the pen in its top-right corner, or
@@ -49,17 +71,28 @@ If a record uses an unfamiliar format or mark, the editor asks you to update. Ed
 - put the cursor on an embedded image and run **Edit screenshot** from the command palette, or
 - turn on **Open editor after pasting an image** and paste a screenshot (for example after Win+Shift+S or Cmd+Shift+4).
 
+### Choose which embeds change
+
 **Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The list starts with the note and embed you opened. Press **Esc** or choose **Hide usage** to return to the previous panel at the same scroll position. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed.
 
-When you edit an embed of a shared screenshot, **Save** offers the choices that give different results.
+When you edit a shared screenshot from a note, **Save** asks where the changes should appear. You’ll only see options that give different results.
 
 - **This occurrence** creates an editable copy for just the embed you opened.
 - **This note** creates one editable copy for all embeds of this screenshot in the current note. Each keeps its display size.
 - **Everywhere** updates the shared file. This is also what happens when you edit the file directly from the file explorer.
 
-When you add a redaction, a warning stays visible even if you switch tools. Check the embed count before you save. For a shared image, **Redact everywhere** permanently applies the redaction to the shared screenshot and its Original. If you opened the file directly, cancel and reopen it from a note to redact a local copy.
+Copies live beside the shared file and have their own Originals, marks, Frames and Text recognition areas.
 
-Copies live beside the shared file and have their own Originals, marks, Frames and Text recognition areas. **Redacting a copy leaves the shared screenshot and its Original unchanged.** Other embeds can still show the sensitive information.
+### Redact sensitive information
+
+Use **Redact** for a password, account number or other secret. Pixelation can leave details recognisable. Drag a rectangle over the sensitive area, then right-click it or the tool button to choose black, white or a custom opaque colour.
+
+Check every Frame and the embed count before saving. A warning stays visible even if you switch tools. **Save permanently replaces the covered pixels in the screenshot and its full Original**, even outside the crop and with Reversible pixelation on. Moving or removing a saved rectangle leaves the old area covered. A retry after a failed save also starts from the covered image.
+
+- **Redact everywhere** changes the shared screenshot and its Original for every embed of that file.
+- **Redacting a copy leaves the shared screenshot and its Original unchanged.** Other embeds can still show the sensitive information. To redact just one occurrence, open it from the note instead of the file explorer.
+
+Remove secrets from [text labels](#add-a-text-label-or-callout) and your own Markdown too. Check [earlier named versions](#keep-a-named-version), comparisons, other copies, clipboard history, backups and previously synced versions separately.
 
 ### Tools and shortcuts
 
@@ -71,16 +104,6 @@ Choose **More → Customize toolbar** to see your three most recent tools, chang
 
 Use **Tab** to reach the toolbar, **More**, **Cancel** and **Save**. Choose a tool from the menu with the arrow keys and **Enter**. Select a mark to edit its style or delete it from the toolbar. With **Crop** active, **Remove crop** restores the full image.
 
-With **Select** active, **Shift-click** marks to add them to the selection or remove them. On the canvas, **Tab** selects one mark and **Shift+Space** adds the next. **More → Select all visible marks** or **Ctrl/Cmd+A** selects the marks in the current Frame, leaving marks outside the crop and Text recognition areas alone.
-
-Drag any selected mark or use the arrow keys to move the group. **Duplicate selection** makes copies in the same Frame and selects them so you can move them together. Copies keep their spacing, styles and order. Step markers get the next numbers. One **Undo** reverses a drag, a run of arrow keys, a duplication or a deletion for the whole selection. Click one member to select it alone or press **Esc** to clear a group.
-
-To reuse marks, press **Ctrl/Cmd+C** or right-click and choose **Copy selection**. Open another screenshot or switch Frames, then press **Ctrl/Cmd+V**. The editor keeps the last selection in memory for this vault and puts a temporary reference on the clipboard. If you copy an image next, pasting it adds a Frame. **More → Paste last copied marks** still retrieves the marks until you copy another selection or reload the plugin.
-
-Pasted marks keep their styles, order and pixel positions relative to the top left of each visible crop. **Undo** removes the whole paste from the destination. The source stays unchanged. If the editor lists clipped or hidden marks, use **Fit selection** to move them into view. It scales the group down only when needed. If you lost the selection, choose **Select reused marks** first.
-
-**Check reused redactions on each destination Frame before saving.** Confirm that the sensitive areas are covered. Changing a redaction or the crop requires a fresh check.
-
 In **Settings → Editable Screenshots → Shortcuts in the editor**, choose **Ctrl/Cmd** plus a letter or digit, optionally with **Shift**, or choose **No shortcut** to free a key. A combination already assigned to another tool shows that tool’s name. **Restore defaults** resets tool shortcuts on this device and keeps your toolbar layout. Save, Undo, Redo and clipboard shortcuts stay available.
 
 With the cursor on an embed, run **Edit screenshot**, **Replace screenshot** (stills only) or **Add a Frame to a screenshot** from the command palette. Assign hotkeys for these commands and **Review screenshots in this note** in **Settings → Hotkeys**.
@@ -90,17 +113,17 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Tool | Default shortcut in the editor |
 | --- | --- |
 | Highlight | Ctrl/Cmd+R |
-| Step marker | Ctrl/Cmd+I |
+| [Step marker](#number-and-reorder-steps) | Ctrl/Cmd+I |
 | Arrow | Ctrl/Cmd+L |
 | Pixelate | Ctrl/Cmd+B |
-| Redact | Ctrl/Cmd+Shift+B |
-| Text label | Choose **More → Text label** or assign a shortcut |
-| Magnifier | Choose **More → Magnifier** or assign a shortcut |
-| Spotlight | Choose **More → Spotlight** or assign a shortcut |
-| Write a caption or step instructions | Ctrl/Cmd+Shift+I or **Instructions** |
+| [Redact](#redact-sensitive-information) | Ctrl/Cmd+Shift+B |
+| [Text label](#add-a-text-label-or-callout) | Choose **More → Text label** or assign a shortcut |
+| [Magnifier](#enlarge-a-detail) | Choose **More → Magnifier** or assign a shortcut |
+| [Spotlight](#spotlight-one-or-more-controls) | Choose **More → Spotlight** or assign a shortcut |
+| [Write a caption or step instructions](#write-captions-and-step-instructions) | Ctrl/Cmd+Shift+I or **Instructions** |
 | Describe the selected step or edit a text label, magnifier or Spotlight dimming level | F2 |
-| Extract text to copy, label or insert | Ctrl/Cmd+Shift+T or **More → Extract text** |
-| Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
+| [Extract text to copy, label or insert](#reuse-text-from-a-visible-area) | Ctrl/Cmd+Shift+T or **More → Extract text** |
+| [Text recognition area](#choose-what-to-index) (only while text recognition is on) | Ctrl/Cmd+T |
 | Crop | Ctrl/Cmd+Shift+X |
 | Undo | Ctrl/Cmd+Z |
 | Redo | Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y |
@@ -120,6 +143,22 @@ While typing in a field, you can paste, delete or undo text without editing the 
 
 If you previously assigned **Ctrl/Cmd+D** to a tool, it keeps that shortcut until you change it. You can always duplicate selected marks from the toolbar.
 
+### Select and reuse marks
+
+With **Select** active, **Shift-click** marks to add them to the selection or remove them. On the canvas, **Tab** selects one mark and **Shift+Space** adds the next. **More → Select all visible marks** or **Ctrl/Cmd+A** selects the marks in the current Frame, leaving marks outside the crop and Text recognition areas alone.
+
+Drag any selected mark or use the arrow keys to move the group. **Duplicate selection** makes copies in the same Frame and selects them so you can move them together. Copies keep their spacing, styles and order. Step markers get the next numbers. One **Undo** reverses a drag, a run of arrow keys, a duplication or a deletion for the whole selection. Click one member to select it alone or press **Esc** to clear a group.
+
+To reuse marks, press **Ctrl/Cmd+C** or right-click and choose **Copy selection**. Open another screenshot or switch Frames, then press **Ctrl/Cmd+V**. The editor keeps the last selection in memory for this vault and puts a temporary reference on the clipboard. If you copy an image next, pasting it adds a Frame. **More → Paste last copied marks** still retrieves the marks until you copy another selection or reload the plugin.
+
+Pasted marks keep their styles, order and pixel positions relative to the top left of each visible crop. **Undo** removes the whole paste from the destination. The source stays unchanged. If the editor lists clipped or hidden marks, use **Fit selection** to move them into view. It scales the group down only when needed. If you lost the selection, choose **Select reused marks** first.
+
+**Check reused redactions on each destination Frame before saving.** Confirm that the sensitive areas are covered. Changing a redaction or the crop requires a fresh check.
+
+Highlights and arrows also keep their own size and colour. Right-click a placed mark to edit it, apply its style to every mark of that kind on the screenshot, or use its style for new ones. Right-click the **Highlight** or **Arrow** button to edit that tool’s default. Size changes the thickness of a highlight outline or arrow shaft and the size of the arrowhead.
+
+### Number and reorder steps
+
 By default, step markers are numbered in the order you place them. Deleting one closes the gap. Each step marker keeps its own size (Small, Medium or Large) and colours. Right-click a step marker to change them, apply them to all step markers, or use them for new ones. Right-click the **Step marker** button to choose the size and colours of the markers you place next. The dot on the button shows them. A mark outside the crop is kept and comes back when you widen the crop.
 
 To add a missing step, right-click a marker and choose **Insert step before** or **Insert step after**. Click where the new marker should go, or press Space to place it in the centre. Esc cancels. Later Frames continue from the new total.
@@ -130,17 +169,11 @@ Choose **More → Step numbering** or right-click a step marker to set the **Sta
 
 The number is saved with the screenshot. Every embed of that file shows the same numbers. Moving embeds later leaves the numbers and your written instructions alone. To change only one occurrence of a shared screenshot, save a local copy when prompted.
 
-Highlights and arrows also keep their own size and colour. Right-click a placed mark to edit it, apply its style to every mark of that kind on the screenshot, or use its style for new ones. Right-click the **Highlight** or **Arrow** button to edit that tool’s default. Size changes the thickness of a highlight outline or arrow shaft and the size of the arrowhead.
+### Save or discard a draft
 
-While the editor holds changes that aren't saved, **Unsaved changes** shows beside its title. Closing it then, with Cancel, the ✕, a click beside it or Esc in Select, asks whether to save, discard the changes or keep editing.
+**Unsaved changes** appears beside the editor title until you save. If you close the editor with **Cancel**, the ✕, a click outside it or **Esc** in Select, you can save, discard the changes or keep editing.
 
 With **Open editor after pasting an image** on, a single pasted screenshot stays in memory as a draft. **Save** creates the attachment even if you made no edits, inserts the embed and puts the cursor on the next line. **Discard** leaves the vault and note unchanged. Closing Obsidian before saving can lose the draft. Pasting an image on the editor canvas still adds a Frame.
-
-Use **Redact** for a password, account name or other sensitive area. Drag a rectangle, then right-click it or the tool button to choose black, white or a custom opaque colour. Check each Frame before saving. Save permanently replaces covered pixels in the screenshot and its full Original, even outside the crop and with Reversible pixelation on. Moving or removing a saved rectangle leaves the old area covered. A retry after a failed save also starts from the covered image.
-
-Redaction applies to the edited image or Frame. Check other copies, authored text, clipboard history, backups and earlier synced versions separately.
-
-PNG, JPEG and WebP images are supported. Animated images can't be edited, except Screenshot sequences made in the editor.
 
 ### Add space around a screenshot
 
@@ -369,10 +402,10 @@ When a PNG or JPEG screenshot gets its second Frame, saving turns it into a WebP
 
 Frames of different sizes aren't scaled. The widest Frame sets the width and the tallest sets the height, including each Frame's canvas margins. Smaller Frames are centred on a transparent background, which shows the note's background.
 
-[Text in screenshots](#text-in-screenshots) reads every Frame and writes their text into the one Image text section, in Frame order. Text recognition areas belong to the Frame they're drawn on; a Frame without any is read whole.
+[Text in screenshots](#text-in-screenshots) combines the text from all Frames in playback order in one Image text section. Each Frame has its own [Text recognition areas](#choose-what-to-index).
 
 > [!IMPORTANT]
-> Update the plugin to 0.6 on every device that syncs the vault before you edit a sequence. An older version opens a sequence as a still image and, if you save it there, replaces it with its first Frame; an older Indexing device reads only the first Frame's text. The Frames themselves survive: the next time you open the sequence with 0.6, the editor offers to restore it from its Frames.
+> [Update devices that edit the vault](#upgrading-a-shared-vault) before changing a sequence. Versions before 0.6 read only the first Frame for search and can replace the animation with that Frame on save. If that happened, reopen the screenshot in 0.8 to restore the sequence from its saved Frames.
 
 ## Export documentation
 
@@ -438,7 +471,13 @@ Searching for an error message or a dialog title then finds the note that shows 
 2. Run **Index embedded images** from the settings or the command palette. It says how many notes it will change before it writes anything, and shows its progress in the status bar. **Stop indexing** stops it.
 3. From then on, a note's image text follows along: saving a screenshot in the editor, a change by another program and a new embed (for example a pasted screenshot) update the sections of the notes concerned. Ordinary typing changes nothing. When a screenshot hasn't changed, its text isn't read again, so devices that sync the same vault don't overwrite each other.
 
-The text comes from the screenshot as the note shows it, with its marks and crop, never from its Original, so text you pixelated stays hidden. To read only part of a screenshot, such as a dialog in a full-screen capture, draw one or more **Text recognition areas** around it in the editor. Only the text inside them is recognized, top to bottom. The note never shows these areas, and a screenshot without any is read whole. A screenshot embedded twice in one note gets one section, beneath its first embed. Removing an embed removes its section. **Remove image text from all notes** takes every section out again. The plugin rewrites these sections whenever it needs to, so don't edit them by hand.
+A screenshot embedded twice in one note gets one section beneath its first embed. Removing the last embed removes its section. **Remove image text from all notes** takes every section out again. The plugin updates these sections automatically. To keep your own corrections, [extract and insert the text](#reuse-text-from-a-visible-area).
+
+### Choose what to index
+
+Recognition reads the finished image with its crop and marks. To index just a dialog in a full-screen capture, draw a **Text recognition area** around it in the editor. You can draw several areas. The plugin reads them from top to bottom and hides their outlines in the note.
+
+By default, the plugin reads the entire visible screenshot or Frame if you haven't drawn any areas. To skip screenshots and Frames without areas, update every device that indexes the vault, then turn on **Recognize only inside text recognition areas**. Review the proposed changes to existing notes. If you skip that step, run **Index embedded images** later.
 
 ![Expanding the Image text section of a mailbox screenshot, which lists every folder and message, then drawing a Text recognition area around the open message in the editor and saving: the section now holds only that message](https://raw.githubusercontent.com/Venosta-web/editable-screenshots/main/docs/text-recognition-areas.gif)
 
@@ -446,7 +485,7 @@ Recognition reads English plus a **Second language** that defaults to the langua
 
 ### Network, files and privacy
 
-OCR runs on your device. Neither images nor notes leave it.
+Text recognition (OCR) runs on your device. The plugin never uploads images or notes for recognition.
 
 - **On Windows**, the plugin uses the OCR built into Windows. It starts Windows PowerShell in the background and hands it each screenshot through a pipe; PowerShell reads no files and writes none. It reads with the Windows OCR language that matches the plugin's second language, else English, else the languages of your Windows account. Add OCR languages in Windows under **Settings → Time & language → Language & region**.
 - **On macOS and Linux**, and on Windows when PowerShell can't start or no Windows OCR language is installed, it uses [Tesseract](https://github.com/tesseract-ocr/tesseract) compiled to WebAssembly ([Tesseract.js](https://github.com/naptha/tesseract.js)), which is part of the plugin.
@@ -459,20 +498,22 @@ When Tesseract reads, the first time it reads a language on a device, it downloa
 
 When a screenshot or its Text recognition areas change, the plugin clears outdated generated text in notes known to embed that image, including archived notes outside the Indexed folders. It leaves a pending marker until recognition succeeds. If a note can't be cleaned up, the plugin shows a notice. Check that note for old text. Cleanup also works when recognition is off. Only notes in scope get new recognition results.
 
-The plugin uses Obsidian's API for vault files. [Export documentation](#export-documentation) uses the desktop folder picker to check for name conflicts and write a new folder in the location you select. The plugin doesn't save access to that location or use Node's filesystem API.
+The plugin uses Obsidian's API for vault files. [Export documentation](#export-documentation) uses the desktop folder picker to check for name conflicts and write a new folder or ZIP archive in the location you select. The plugin doesn't save access to that location or use Node's filesystem API.
 
 To keep image text current, the plugin lists the vault's notes. **Remove image text from all notes** reads every note to find its Image text sections. Indexing and removal change only generated sections. The editor can also insert captions, instructions or reviewed text and update embeds when you request it. Obsidian's automated review reports this listing as "Vault Enumeration".
 
 ## Settings
 
 - **Folder for Originals**: the name of the folder created beside each edited image. The default is `_originals`. A name starting with a dot, such as `.original`, hides the folder in Obsidian, but **Obsidian Sync doesn't sync hidden folders**, so the marks wouldn't be editable on your other devices. When you change the name, the plugin offers to move the Originals you already have.
-- **Pixelation**: **Secure** burns pixelation into the Original as well, so the hidden data is kept nowhere. A pixelation can still be moved, but the area it covered stays coarse. **Reversible** keeps the clear pixels in the Original, so a pixelation can be removed without a trace. New installations start with Secure; installations that already had Originals before 0.4 keep Reversible. Switching to Secure offers to burn in the pixelation of existing Originals, which can't be undone. The editor's Pixelate hint says which mode is on, and the status line says so when moving or deleting a burned-in pixelation leaves its area coarse.
+- **Pixelation** defaults to **Secure** on new installations. It permanently pixelates the Original too, so the area stays coarse if you move or remove the mark. **Reversible** keeps the clear pixels in the Original. Installations with Originals from before 0.4 keep Reversible. Switching to Secure offers to pixelate existing Originals permanently. The **Pixelate** hint shows the current mode. For secrets, use [Redact](#redact-sensitive-information).
 - **Show edit button on hover**: a pen appears on an embedded screenshot under the pointer and opens the editor. On by default. Screenshots smaller than 48 px on a side don't get one.
+- **Default instruction format** sets the initial layout for [captions and step instructions](#write-captions-and-step-instructions) in this vault. **Manage templates** lets you create and edit [documentation templates](#prepare-a-guide-from-a-documentation-template).
 - **Open editor after pasting an image** opens a draft for review before saving an attachment. Off by default.
 - **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
 - **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
 - **Highlights** and **Arrows**: separate default sizes and colours for new marks.
-- **Text in screenshots** includes **Recognize text in screenshots**, **Show image text in Reading view**, **Indexed folders**, **Second language**, and whether this device indexes. See [Text in screenshots](#text-in-screenshots).
+- Under **Shortcuts in the editor**, [change tool shortcuts](#tools-and-shortcuts) on this device. Use Obsidian’s **Hotkeys** settings for command palette actions.
+- **Text in screenshots** lets you [set up search](#text-in-screenshots), [choose what to index](#choose-what-to-index), select a second language and control whether this device indexes.
 - **Language data on this device**: **Import language data file**, for a device without internet access. Otherwise language data downloads when first needed. See [Network, files and privacy](#network-files-and-privacy).
 
 The interface follows Obsidian's language: German or English.
