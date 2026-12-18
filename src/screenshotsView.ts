@@ -367,7 +367,7 @@ export class ScreenshotsView extends ItemView {
     const image = await createImageBitmap(new Blob([bytes], { type: imageType(path) }));
     try {
       const scale = Math.min(1, 160 / image.width, 120 / image.height);
-      const canvas = this.contentEl.doc.createElement('canvas');
+      const canvas = createEl('canvas');
       canvas.width = Math.max(1, Math.round(image.width * scale));
       canvas.height = Math.max(1, Math.round(image.height * scale));
       canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);

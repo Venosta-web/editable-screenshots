@@ -384,10 +384,6 @@
   background: var(--background-primary);
 }
 
-.editable-screenshots-extract-source:has(canvas[width="0"]) {
-  display: none;
-}
-
 .editable-screenshots-extract-source canvas {
   display: block;
   max-width: none;
@@ -482,7 +478,7 @@
 
 /* Keep the insertion action in view while the author scrolls through a long list. */
 @container screenshot-editor (width > 42rem) {
-  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open) {
+  .editable-screenshots-workspace.is-instructions-open {
     min-height: 12rem;
   }
 
@@ -736,11 +732,11 @@
     flex-basis: 42%;
   }
 
-  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open, .editable-screenshots-extract.is-open) {
+  .editable-screenshots-workspace:is(.is-instructions-open, .is-extract-open) {
     flex: 1 0 auto;
   }
 
-  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open, .editable-screenshots-extract.is-open) .editable-screenshots-stage {
+  .editable-screenshots-workspace:is(.is-instructions-open, .is-extract-open) .editable-screenshots-stage {
     flex: 1 0 9rem;
   }
 
@@ -1053,7 +1049,7 @@
 }
 
 /* Cover the other panel without resetting its fields, scroll position or tool state. */
-.editable-screenshots-workspace:has(.editable-screenshots-usage.is-open) > .editable-screenshots-tool-panel:not(.editable-screenshots-usage) {
+.editable-screenshots-workspace.is-usage-open > .editable-screenshots-tool-panel:not(.editable-screenshots-usage) {
   display: none;
 }
 
