@@ -1,7 +1,7 @@
 {
   "id": "editable-screenshots",
   "name": "Editable Screenshots",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "minAppVersion": "1.13.0",
   "description": "Annotate screenshots, redact sensitive details and make image text searchable. Edit marks later, turn numbered steps into Markdown and export a guide as a folder or ZIP.",
   "author": "Venosta-web",
