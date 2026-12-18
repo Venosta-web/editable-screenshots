@@ -12,7 +12,7 @@ import { EditorPreferences } from './editorPreferences';
 import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
-import { ExportModal } from './exportModal';
+import { ExportModal, type ExportOptions } from './exportModal';
 import { DetailsModal } from './detailsModal';
 import { prepareGuide } from './portableExport';
 import { guideItems, stepSuggestion } from './guide';
@@ -195,6 +195,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           const draft = draftAttachment('png', note.basename, this.store, target, () => verifySources(this.store, sources));
           this.openEditor({
             ...draft,
+            comparisonSources: sources.map(source => source.label),
             load: () => loadComparison(this.store, sources, t.comparisonCaptions),
             save: async (edited, _unchanged, _scope, caption) => { this.pastedFiles.add(await draft.save(edited, caption)); },
             noteImages: async () => [],
@@ -239,38 +240,46 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     for (const [id, name, mode] of [
       ['export-documentation', t.exportDocumentation, 'animated'],
       ['export-documentation-for-print', t.exportPrint, 'stills'],
-    ] as const) this.addCommand({
-      id, name,
-      checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-        if (!view?.file || this.exporting || this.guide || this.editor || this.documentation || this.preparing) return false;
-        if (checking) return true;
-        const { path } = view.file;
-        this.exporting = new ExportModal(this.app, t, {
-          mode,
-          guide: async () => prepareGuide(path, this.notes.liveText(path) ?? await this.notes.read(path),
-            (link) => this.notes.resolve(link, path), this.settings.originalsFolder, t),
-          inventory: (source) => this.store.sequenceInventory(source),
-          inspect: (source, missing) => this.store.inspectForExport(source, missing),
-          reviewStatus: source => this.store.details.read(source),
-          returnToGuide: (position) => {
-            if (view.file?.path !== path) return;
-            this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
-            if (!position) return;
-            if (view.getMode() === 'source') {
-              const { editor } = view;
-              editor.setCursor(position);
-              editor.scrollIntoView({ from: position, to: position }, true);
-              editor.focus();
-            } else view.setEphemeralState({ line: position.line });
-          },
-          read: (source) => this.storage.readScreenshot(source),
-          closed: () => { this.exporting = undefined; },
-        });
-        this.exporting.open();
-        return true;
-      },
-    });
+    ] as const) {
+      // Only a jump from review resumes this command. Never retain a report, note text or directory handle.
+      const paused = new WeakMap<TFile, ExportOptions>();
+      this.addCommand({
+        id, name,
+        checkCallback: (checking) => {
+          const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+          if (!view?.file || this.exporting || this.guide || this.editor || this.documentation || this.preparing) return false;
+          if (checking) return true;
+          const note = view.file;
+          const { path } = note;
+          const resume = paused.get(note);
+          paused.delete(note);
+          this.exporting = new ExportModal(this.app, t, {
+            mode, resume,
+            guide: async () => prepareGuide(path, this.notes.liveText(path) ?? await this.notes.read(path),
+              (link) => this.notes.resolve(link, path), this.settings.originalsFolder, t),
+            inventory: (source) => this.store.sequenceInventory(source),
+            inspect: (source, missing) => this.store.inspectForExport(source, missing),
+            reviewStatus: source => this.store.details.read(source),
+            returnToGuide: (position, options) => {
+              if (view.file !== note || note.path !== path) return;
+              paused.set(note, options);
+              this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
+              if (!position) return;
+              if (view.getMode() === 'source') {
+                const { editor } = view;
+                editor.setCursor(position);
+                editor.scrollIntoView({ from: position, to: position }, true);
+                editor.focus();
+              } else view.setEphemeralState({ line: position.line });
+            },
+            read: (source) => this.storage.readScreenshot(source),
+            closed: () => { this.exporting = undefined; },
+          });
+          this.exporting.open();
+          return true;
+        },
+      });
+    }
 
     this.addCommand({
       id: 'review-screenshots-in-note',
@@ -521,7 +530,8 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   private openEditor(source: Pick<EditorHost,
-    'name' | 'sourcePath' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages' | 'guide' | 'initialAction' | 'suggestStep' | 'caption'>): void {
+    'name' | 'sourcePath' | 'draft' | 'load' | 'save' | 'noteImages' | 'usage' | 'replacementImages'
+    | 'guide' | 'initialAction' | 'suggestStep' | 'caption' | 'comparisonSources'>): void {
     this.editor = new ScreenshotEditor(this.app, {
       ...source,
       templates: this.settings.documentationTemplates,

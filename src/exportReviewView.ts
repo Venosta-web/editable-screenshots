@@ -4,8 +4,12 @@ import type { Strings } from './i18n';
 import type { ReviewPosition } from './portableExport';
 
 /** Source links close the export. No editing action is triggered by inspecting a finding. */
-export function reviewPanel(parent: HTMLElement, t: Strings, go: (position?: ReviewPosition) => void) {
-  const back = parent.createEl('button', { cls: 'mod-subtle', text: t.exportReturn });
+export function reviewPanel(parent: HTMLElement, t: Strings, go: (position?: ReviewPosition) => void,
+  command: string, options: string) {
+  const header = parent.createDiv({ cls: 'editable-screenshots-export-mode' });
+  header.createEl('strong', { text: options });
+  const back = header.createEl('button', { cls: 'mod-subtle', text: t.exportReturn });
+  parent.createDiv({ cls: 'setting-item-description', text: t.exportResumeHint(command) });
   back.addEventListener('click', () => go());
   const limit = parent.createDiv({ cls: 'editable-screenshots-review-limit' });
   setIcon(limit.createSpan({ attr: { 'aria-hidden': 'true' } }), 'info');

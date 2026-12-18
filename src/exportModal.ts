@@ -6,10 +6,16 @@ import type { Strings } from './i18n';
 import type { prepareGuide, ReviewPosition } from './portableExport';
 import { IncompleteSequence, inspectSequences, type SequenceMode, type SequenceSource } from './sequenceExport';
 
+export interface ExportOptions {
+  format: ExportFormat;
+  layout: SequenceMode;
+}
+
 interface ExportHost extends SequenceSource, ReviewSource {
+  resume?: ExportOptions;
   mode: SequenceMode;
   guide(): Promise<ReturnType<typeof prepareGuide>>;
-  returnToGuide(position?: ReviewPosition): void;
+  returnToGuide(position: ReviewPosition | undefined, options: ExportOptions): void;
   closed(): void;
 }
 
@@ -70,9 +76,9 @@ export class ExportModal extends Modal {
     if (signal.aborted) return;
     root.empty();
     const contentEl = root.createDiv();
-    let plan = guide(this.host.mode, sequences);
+    let plan = guide(this.host.resume?.layout ?? this.host.mode, sequences);
     contentEl.createEl('p', { text: t.exportDestination });
-    let format: ExportFormat = 'folder';
+    let format: ExportFormat = this.host.resume?.format ?? 'folder';
     const formatPicker = exportOption<ExportFormat>(contentEl, t.exportFormat, t.exportFormats, format, value => {
       format = value;
       status.empty();
@@ -140,7 +146,7 @@ export class ExportModal extends Modal {
     const win: PickerWindow | null = contentEl.ownerDocument.defaultView;
     const go = (position?: ReviewPosition) => {
       this.close();
-      this.host.returnToGuide(position);
+      this.host.returnToGuide(position, { format, layout: plan.mode });
     };
     const title = this.titleEl.textContent;
     const toggleReview = async () => {
@@ -161,7 +167,8 @@ export class ExportModal extends Modal {
       this.reviewing = new AbortController();
       const scan = this.reviewing.signal;
       choose.disabled = true;
-      const panel = reviewPanel(review, t, go);
+      const options = sequences.size ? `${t.exportFormats[format]} · ${t.exportModes[plan.mode]}` : t.exportFormats[format];
+      const panel = reviewPanel(review, t, go, title ?? t.exportDocumentation, options);
       try {
         const report = await reviewExport(plan, this.host, scan);
         if (!scan.aborted) panel.show(report);
@@ -172,6 +179,7 @@ export class ExportModal extends Modal {
       }
     };
     inspect.addEventListener('click', () => void toggleReview());
+    if (this.host.resume) void toggleReview();
     if (!win?.showDirectoryPicker) {
       status.setText(t.exportPickerUnavailable);
       choose.disabled = true;
@@ -211,7 +219,7 @@ export class ExportModal extends Modal {
       }
     };
     choose.addEventListener('click', () => void run());
-    choose.focus();
+    if (!this.host.resume) choose.focus();
   }
 
   override onClose(): void {

@@ -23,6 +23,7 @@ const choices = new Map<string, () => void>();
 const buttons = new Map<string, Control>();
 let language = 'en';
 let stage: Control;
+let hint: Control;
 let canvas: Control;
 let reviewed: Control;
 let presetName: Control;
@@ -103,6 +104,7 @@ class Control extends EventTarget {
   createDiv(options?: { cls?: string }) {
     const child = new Control();
     if (options?.cls === 'editable-screenshots-stage') stage = child;
+    if (options?.cls === 'editable-screenshots-status') hint = child;
     if (options?.cls === 'editable-screenshots-extract-status') extractStatus = child;
     if (options?.cls?.includes('editable-screenshots-extract-markdown')) extractPreview = child;
     if (options?.cls === 'editable-screenshots-caption-preview') captionPreview = child;
@@ -1429,6 +1431,20 @@ describe('Keyboard guide review', () => {
     review.close();
   });
 
+  it('keeps Instructions available when its shortcut belongs to a tool', async () => {
+    const { review, editor, preferences, prefix } = await setup();
+    preferences.setShortcut('arrow', 'Shift+KeyI');
+    await key(review, 'e');
+    await key(editor(), 'I', { ctrlKey: true, shiftKey: true, code: 'KeyI' }, stage);
+    expect(stage.dataset).toMatchObject({ tool: 'arrow' });
+    expect(prefix).not.toHaveBeenCalled();
+    buttons.get(t.instructions)!.click();
+    expect(prefix).toHaveBeenCalledOnce();
+    editor().close();
+    await tick();
+    review.close();
+  });
+
   it('uses the reassigned shortcut on the canvas and respects the recognition setting', async () => {
     const { review, editor, preferences } = await setup();
     preferences.setShortcut('arrow', 'Shift+KeyK');
@@ -1440,6 +1456,7 @@ describe('Keyboard guide review', () => {
     expect(await key(editor(), 'K', { ctrlKey: true, shiftKey: true, code: 'KeyK' }, stage)).toBe(true);
     expect(stage.dataset).toMatchObject({ tool: 'arrow' });
     expect(preferences.recent).toEqual(['arrow']);
+    expect(hint.value).toContain('Ctrl+Shift+K');
     editor().close();
     await tick();
     review.close();

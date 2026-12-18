@@ -5,6 +5,8 @@ import { ExtractPanel, type ExtractionActions } from './extractPanel';
 import type { Strings } from './i18n';
 import { InstructionsPanel, type InstructionActions } from './instructionsPanel';
 import { StepList, type StepActions } from './stepList';
+import { Usage } from './usage';
+import type { ScreenshotUsage } from './embeds';
 import {
   ariaShortcut, saveCode, shortcutLabel, toolAriaKeys, toolKeys, undoCode, type Tool, type ToolId,
 } from './keys';
@@ -56,9 +58,14 @@ export class EditorToolbar {
   readonly redo: HTMLButtonElement;
   readonly save: HTMLButtonElement;
   readonly stage: HTMLElement;
+  private readonly workspace: HTMLElement;
+  usage?: Usage;
   readonly steps: StepList;
   readonly instructions: InstructionsPanel;
   readonly extraction: ExtractPanel;
+  private readonly bar: HTMLElement;
+  private readonly observer?: ResizeObserver;
+  private readonly writing?: HTMLButtonElement;
   private readonly tray: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly toggle: HTMLButtonElement;
@@ -80,7 +87,7 @@ export class EditorToolbar {
   constructor(parent: HTMLElement, private readonly t: Strings, private readonly prefs: EditorPreferences,
     private readonly available: Tool[], private readonly actions: ToolbarActions) {
     parent.addClass('editable-screenshots-editor');
-    const bar = parent.createDiv({ cls: 'editable-screenshots-editor-bar' });
+    const bar = this.bar = parent.createDiv({ cls: 'editable-screenshots-editor-bar' });
     const group = bar.createDiv({ cls: 'editable-screenshots-tools', attr: { role: 'group', 'aria-label': t.tools } });
     this.tray = group.createDiv({ cls: 'editable-screenshots-pins' });
     for (const tool of available) {
@@ -107,6 +114,14 @@ export class EditorToolbar {
       duplicate && shortcutLabel(t, duplicate), duplicate && ariaShortcut(duplicate));
     this.resetCrop = button(context, t.resetCrop, 'crop', actions.resetCrop);
     const end = bar.createDiv({ cls: 'editable-screenshots-actions' });
+    if (actions.instructions.destination) {
+      const shortcut = !available.some(tool => tool.code === 'KeyI' && tool.shift);
+      const keys = shortcut ? shortcutLabel(t, 'KeyI', true) : null;
+      this.writing = button(end, t.instructions, 'file-text', () => this.toggleInstructions(),
+        keys, shortcut ? ariaShortcut('KeyI', true) : null);
+      this.writing.addClass('es-instructions-toggle');
+      if (keys) this.writing.createEl('kbd', { text: keys, attr: { 'aria-hidden': 'true' } });
+    }
     this.toggle = button(end, t.toolPanel, 'panel-right', () =>
       this.setPanel(this.steps.open || this.instructions.open || this.active === 'extract' || !prefs.panelOpen));
     this.toggle.addClass('editable-screenshots-panel-toggle');
@@ -118,7 +133,7 @@ export class EditorToolbar {
     setIcon(this.redactionWarning.createSpan({ attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
     this.redactionText = this.redactionWarning.createSpan();
     this.redactionWarning.hide();
-    const workspace = parent.createDiv({ cls: 'editable-screenshots-workspace' });
+    const workspace = this.workspace = parent.createDiv({ cls: 'editable-screenshots-workspace' });
     this.stage = workspace.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
     this.steps = new StepList(workspace, t, actions.steps, () => this.closePanel());
     this.instructions = new InstructionsPanel(workspace, t, actions.instructions, () => this.closePanel());
@@ -151,6 +166,53 @@ export class EditorToolbar {
     this.context(null, false, false, false);
     this.setPanel(prefs.panelOpen, false);
     this.refreshRecent();
+    if (typeof ResizeObserver !== 'undefined') {
+      let width = 0;
+      this.observer = new ResizeObserver(() => {
+        if (width === bar.clientWidth) return;
+        width = bar.clientWidth;
+        this.fitLabels();
+      });
+      this.observer.observe(bar);
+    }
+  }
+
+  dispose(): void {
+    this.observer?.disconnect();
+    this.extraction.reset();
+  }
+
+  // Measure the actual pins, translations and theme before falling back to icons.
+  private fitLabels(): void {
+    const { bar, tray, prefs } = this;
+    const width = bar.clientWidth;
+    if (!width) return;
+    bar.addClass('es-fitting');
+    bar.removeClass('es-hide-actions');
+    const fit = (compact: boolean) => {
+      tray.toggleClass('is-compact', compact);
+      bar.removeClass('es-hide-keys');
+      if (bar.scrollWidth > width) bar.addClass('es-hide-keys');
+      return bar.scrollWidth <= width;
+    };
+    const labelsFit = prefs.labels && fit(false);
+    if (!labelsFit && !fit(true)) bar.addClass('es-hide-actions');
+    bar.removeClass('es-fitting');
+  }
+
+  addUsage(footer: HTMLElement, read: () => ScreenshotUsage): void {
+    this.usage = new Usage(footer, this.workspace, this.t, read, expanded => {
+      this.writing?.setAttribute('aria-pressed', String(!expanded && this.instructions.open));
+      this.toggle.setAttribute('aria-expanded', String(!expanded && this.prefs.panelOpen && !this.instructions.open
+        && !this.steps.open && this.active !== 'extract'));
+    });
+  }
+
+  addComparisonPreview(run: () => void): void {
+    const preview = button(this.save.parentElement!, this.t.comparisonPreview, 'eye', run);
+    preview.addClass('es-comparison-preview-button');
+    this.save.before(preview);
+    this.fitLabels();
   }
 
   showRedactionWarning(message: string): void {
@@ -166,6 +228,7 @@ export class EditorToolbar {
     this.save.setText(label);
     this.save.setAttribute('aria-label', label);
     this.save.toggleClass('mod-cta', !pending);
+    this.fitLabels();
     setTooltip(this.save, `${label} (${shortcutLabel(this.t, saveCode)})`, { placement: 'bottom' });
   }
 
@@ -208,9 +271,10 @@ export class EditorToolbar {
   }
 
   private setPanel(open: boolean, focus = true): void {
+    this.usage?.close();
     if (this.active === 'extract') this.actions.choose('select');
     this.steps.toggle(false);
-    this.instructions.hide();
+    this.hideInstructions();
     this.prefs.setPanel(open);
     this.toggle.setAttribute('aria-expanded', String(open));
     this.panel.toggle(open);
@@ -221,25 +285,36 @@ export class EditorToolbar {
   }
 
   showSteps(): void {
+    this.usage?.close();
     if (this.active === 'extract') this.actions.choose('select');
-    this.instructions.hide();
+    this.hideInstructions();
     this.panel.hide();
     this.toggle.setAttribute('aria-expanded', 'false');
     this.steps.toggle(true);
   }
 
+  private hideInstructions(): void {
+    this.writing?.setAttribute('aria-pressed', 'false');
+    this.instructions.hide();
+  }
+
   toggleInstructions(): void {
+    if (this.usage?.close() && this.instructions.open) {
+      this.instructions.root.focus();
+      return;
+    }
     if (this.active === 'extract') this.actions.choose('select');
     if (this.instructions.open) return this.closePanel();
     this.steps.toggle(false);
     this.panel.hide();
     this.toggle.setAttribute('aria-expanded', 'false');
+    this.writing?.setAttribute('aria-pressed', 'true');
     void this.instructions.show();
   }
 
   inPanel(node: Node): boolean {
     return this.panel.contains(node) || this.steps.root.contains(node) || this.instructions.root.contains(node)
-      || this.extraction.root.contains(node);
+      || this.extraction.root.contains(node) || !!this.usage?.contains(node);
   }
 
   closePanel(): void {
@@ -272,7 +347,7 @@ export class EditorToolbar {
       setTooltip(pin, pinned ? this.t.unpinTool(tool.label(this.t)) : this.t.pinTool(tool.label(this.t)));
     }
     this.labels.checked = this.prefs.labels;
-    this.tray.toggleClass('is-compact', !this.prefs.labels);
+    this.fitLabels();
   }
 
   private refreshRecent(): void {
@@ -289,8 +364,9 @@ export class EditorToolbar {
 
   setActive(id: ToolId, remember: boolean): void {
     if (id === 'extract') {
+      this.usage?.close();
       this.steps.toggle(false);
-      this.instructions.hide();
+      this.hideInstructions();
       this.panel.hide();
       this.toggle.setAttribute('aria-expanded', 'false');
       this.extraction.toggle(true);
@@ -320,6 +396,7 @@ export class EditorToolbar {
       this.remove.toggle(!cropping);
       this.duplicate.toggle(!cropping);
       this.resetCrop.toggle(cropping);
+      this.fitLabels();
     }
     this.remove.disabled = !selected;
     this.duplicate.disabled = !selected;

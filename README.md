@@ -49,7 +49,7 @@ If a record uses an unfamiliar format or mark, the editor asks you to update. Ed
 - put the cursor on an embedded image and run **Edit screenshot** from the command palette, or
 - turn on **Open editor after pasting an image** and paste a screenshot (for example after Win+Shift+S or Cmd+Shift+4).
 
-**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The editor marks the embed you opened. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed.
+**Show usage** beside the tool hint lists every note that embeds the screenshot. Each entry gives the line and column, so you can tell two embeds on the same line apart. The list starts with the note and embed you opened. Press **Esc** or choose **Hide usage** to return to the previous panel at the same scroll position. If a change to the note makes the selection unclear, reopen the screenshot from the intended embed.
 
 When you edit an embed of a shared screenshot, **Save** offers the choices that give different results.
 
@@ -64,6 +64,8 @@ Copies live beside the shared file and have their own Originals, marks, Frames a
 ### Tools and shortcuts
 
 Open **More** for every available tool, including **Pixelate** and, when recognition is on, **Text recognition area**. To keep the current tool on the toolbar, choose **More** and pin it. Unpin and pin it again to move it to the end.
+
+Tool names appear when the pinned tools fit on one row. In narrower windows the buttons switch to icons. Hover for the name and shortcut, or check the active tool’s shortcut in the hint below the image.
 
 Choose **More → Customize toolbar** to see your three most recent tools, change pins, show or hide tool names, or reset the toolbar. The panel sits beside the image in wide windows and below it in narrow ones. Press **Esc** inside the panel to collapse it. The layout, recent tools and open panel stay on this device. Default mark styles stay with the vault.
 
@@ -95,7 +97,7 @@ While typing in a field, you can paste, delete or undo text without editing the 
 | Text label | Choose **More → Text label** or assign a shortcut |
 | Magnifier | Choose **More → Magnifier** or assign a shortcut |
 | Spotlight | Choose **More → Spotlight** or assign a shortcut |
-| Write a caption or step instructions | Ctrl/Cmd+Shift+I or **More → Instructions** |
+| Write a caption or step instructions | Ctrl/Cmd+Shift+I or **Instructions** |
 | Describe the selected step or edit a text label, magnifier or Spotlight dimming level | F2 |
 | Extract text to copy, label or insert | Ctrl/Cmd+Shift+T or **More → Extract text** |
 | Text recognition area (only while text recognition is on) | Ctrl/Cmd+T |
@@ -150,7 +152,7 @@ Margins belong to the current Frame. Resizing them keeps marks aligned with the 
 
 ### Prepare a guide from a documentation template
 
-Put the cursor on a screenshot and run **Use documentation template** from the command palette. To include a caption or step descriptions you’re writing in the editor, choose **More → Instructions → Use documentation template**.
+Put the cursor on a screenshot and run **Use documentation template** from the command palette. To include a caption or step descriptions you’re writing in the editor, choose **Instructions** on the toolbar and then **Template** in the panel header.
 
 1. Pick **Installation**, **Configuration**, **Troubleshooting** or a named template from your vault.
 2. Edit the fields and check the Markdown preview. **Use indexed text** copies the current image text from this note for you to review. It doesn’t start recognition. You can also type or paste text, including for a new or edited screenshot.
@@ -166,7 +168,7 @@ Under **Settings → Editable Screenshots → In notes → Manage templates**, s
 
 ### Write captions and step instructions
 
-Open a screenshot from a note or paste a new draft, then choose **More → Instructions**. You can also put the cursor on an embed and run **Write screenshot instructions** or **Write screenshot caption** from the command palette. If you assigned **Ctrl/Cmd+Shift+I** to a tool, it keeps that shortcut.
+Open a screenshot from a note or paste a new draft, then choose **Instructions** on the toolbar (the document icon in narrow windows). The same action is available under **More**. To start from a note, put the cursor on an embed and run **Write screenshot instructions** or **Write screenshot caption** from the command palette. If you assigned **Ctrl/Cmd+Shift+I** to a tool, it keeps that shortcut.
 
 Choose **Numbered instructions**, **Checklist**, **Configuration table** or **Caption only**. A caption is optional with any of the first three formats. Set the vault default under **Settings → Editable Screenshots → In notes → Default instruction format**. Changing the format in the panel applies only to this insertion.
 
@@ -266,6 +268,10 @@ choose the note and position first.
 no editing record or Original is **Unedited**. Choose a filter under **All screenshots** to narrow
 the results. You can combine any filter with a search.
 
+Filtered results name a next action. For a missing Original, choose **Open in note** to check the
+embed or **Open image** to inspect an image with no embed in scope. For an outside edit or
+reversible pixelation, choose **Edit**. Choose **Review** to check an outdated image or its versions.
+
 - **Outside edit** means the finished image differs from the Fingerprint saved by the editor.
 - **Shared** finds images embedded in multiple notes. **Unused** finds images with no embeds anywhere
   in the vault. Repeating an image within one note increases its usage count.
@@ -322,9 +328,11 @@ portable exports skip them.
    command palette. Choose two still images from the vault. To compare a screenshot with an earlier
    capture, choose the same file twice and select a named version for one view. Check flagged
    versions in **Review and versions** before reusing them.
-2. Select either thumbnail to edit that view’s caption, marks and crop. The editor starts with
-   **Side by side** for tall dialogs and **Stacked** for wide windows. Change the layout at any time.
-3. Use **Preview comparison** to check the whole image. Click the preview to inspect it at actual
+2. Select either thumbnail to edit that view’s caption, marks and crop. While creating the comparison,
+   you’ll see the source path and any named version beside the caption. These labels stay out of the
+   saved comparison. The editor starts with **Side by side** for tall dialogs and **Stacked** for
+   wide windows. Change the layout at any time.
+3. Choose **Preview comparison** next to **Save** (the eye icon in narrow windows) to check the whole image. Click the preview to inspect it at actual
    size. Choose **Save** to insert a new PNG. Both views appear together in print and portable exports.
 4. Open **Edit screenshot** on the comparison to change either view later.
 
@@ -387,7 +395,9 @@ In either export command, select **Review before export** to check the guide bef
 
 Expand the groups under **Excluded from this copy** to see which embeds, Originals, editing files and generated Image text sections stay behind.
 
-Select a line number to close the export and jump to that part of the guide. **Back to options** keeps your format and layout. You can also **Cancel** or **Choose destination** directly from the report.
+Select a line number to jump to that part of the guide, or choose **Return to guide**. After editing, run the same export command in the same note. The review runs again on the current text with your previous format and sequence layout. These choices last only until you resume the review or reload the plugin.
+
+Choose **Back to options** to change the format or layout. **Cancel** clears the choices. **Choose destination** lets you continue directly from the report.
 
 > [!IMPORTANT]
 > A clean report can't certify privacy. Check the finished images and read your own text before sharing. A command in a code block can still contain an old password you redacted in a screenshot.
