@@ -36,10 +36,13 @@ export function keepInside(box: Rect, view: Rect): Point {
   };
 }
 
-/** Prefer a margin that fits the enlargement. Otherwise put it beside the source on the roomiest side. */
 export function newMagnifier(source: Rect, crop: Rect, view: Rect, colour: string): Magnifier {
   const mark: Magnifier = { type: 'magnifier', x: 0, y: 0, source, zoom: 2, colour, line: true };
-  const { w, h } = magnifierBox(mark);
+  return { ...mark, ...besideSource(magnifierBox(mark), source, view, crop) };
+}
+
+/** Prefer a margin that fits the callout. Extracted text can itself come from a margin. */
+export function besideSource({ w, h }: Rect, source: Rect, view: Rect, crop: Rect): Point {
   const x = source.x + (source.w - w) / 2, y = source.y + (source.h - h) / 2;
   const beside = (rect: Rect, centre: boolean) => {
     const right = rect.x + rect.w, bottom = rect.y + rect.h;
@@ -53,9 +56,11 @@ export function newMagnifier(source: Rect, crop: Rect, view: Rect, colour: strin
       { x, y: rect.y - h - gap(north), room: north },
     ].sort((a, b) => b.room - a.room)[0]!;
   };
+  const inside = source.x >= crop.x && source.y >= crop.y
+    && source.x + source.w <= crop.x + crop.w && source.y + source.h <= crop.y + crop.h;
   const margin = beside(crop, true);
-  const at = margin.room >= 0 ? margin : beside(source, false);
-  return { ...mark, ...keepInside({ ...at, w, h }, view) };
+  const at = inside && margin.room >= 0 ? margin : beside(source, false);
+  return keepInside({ ...at, w, h }, view);
 }
 
 /** Only whole pixels inside the Crop may be enlarged, even during a drag. */

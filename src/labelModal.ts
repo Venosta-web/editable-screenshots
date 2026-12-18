@@ -1,22 +1,29 @@
 import { Modal, type App } from 'obsidian';
 import { drawLabel, labelSize } from './drawLabel';
+import type { ReviewedSelection } from './extractPanel';
 import type { Strings } from './i18n';
 import { isMod } from './keys';
+import { besideSource } from './magnifier';
 import type { Point, Rect } from './marks';
 import { labelBox, labelStyles, labelTarget, type LabelContent, type LabelStyle, type TextLabel } from './textLabel';
 
-interface Placement {
+export interface LabelSource {
+  at?: Point;
+  previous?: TextLabel;
+  extracted?: ReviewedSelection;
+}
+
+interface Placement extends LabelSource {
   crop: Rect;
   view: Rect;
   unit: number;
   font: string;
-  at?: Point;
-  previous?: TextLabel;
 }
 
 /** Leave typing, paste and Undo to the native textarea. Only Apply changes the Screenshot. */
 export class LabelModal extends Modal {
   private choice?: TextLabel;
+  private readonly discard = () => this.close();
 
   constructor(app: App, private readonly t: Strings, private readonly placement: Placement,
     private readonly done: (label?: TextLabel) => void) {
@@ -25,12 +32,13 @@ export class LabelModal extends Modal {
 
   override onOpen(): void {
     const { contentEl, t } = this;
-    const { previous, crop, view, unit, font, at } = this.placement;
+    const { previous, crop, view, unit, font, at, extracted } = this.placement;
+    extracted?.signal.addEventListener('abort', this.discard, { once: true });
     this.modalEl.addClass('editable-screenshots-label');
     this.titleEl.setText(previous ? t.editLabel : t.addLabel);
     const field = contentEl.createEl('label', { text: t.labelText });
     const input = field.createEl('textarea', { attr: { rows: '4' } });
-    input.value = previous?.text ?? '';
+    input.value = previous?.text ?? extracted?.text ?? '';
     const group = contentEl.createDiv({
       cls: 'editable-screenshots-label-styles', attr: { role: 'group', 'aria-label': t.labelStyle },
     });
@@ -106,8 +114,10 @@ export class LabelModal extends Modal {
       } else {
         const scale = previous ? previous.h / labelSize(ctx, previous, font).height : unit;
         box = labelBox(size, scale, view, previous ?? at);
+        const area = extracted?.area;
+        if (area && (area.w < view.w || area.h < view.h)) Object.assign(box, besideSource(box, area, view, crop));
       }
-      const target = line.checked ? previous?.target ?? labelTarget(box, crop) : null;
+      const target = line.checked ? previous?.target ?? labelTarget(box, crop, extracted?.area) : null;
       this.choice = { type: 'label', ...box, ...draft, target };
       this.close();
     });
@@ -116,7 +126,10 @@ export class LabelModal extends Modal {
   }
 
   override onClose(): void {
+    // Applying a label changes the pixels and invalidates the extraction itself.
+    const signal = this.placement.extracted?.signal;
+    signal?.removeEventListener('abort', this.discard);
     this.contentEl.empty();
-    this.done(this.choice);
+    this.done(signal?.aborted ? undefined : this.choice);
   }
 }

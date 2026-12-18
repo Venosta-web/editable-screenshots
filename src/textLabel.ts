@@ -48,8 +48,12 @@ export function labelBox(size: Size, scale: number, view: Rect, at?: Point): Rec
   };
 }
 
-/** Start inside the captured image, on the side of the label with more room. */
-export function labelTarget(box: Rect, crop: Rect): Point {
+/** Point at the reviewed selection when visible, otherwise use the roomier side of the crop. */
+export function labelTarget(box: Rect, crop: Rect, source?: Rect): Point {
+  if (source) {
+    const centre = { x: Math.round(source.x + source.w / 2), y: Math.round(source.y + source.h / 2) };
+    if (lineStart(box, centre)) return centre;
+  }
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
   const tx = x < crop.x + crop.w / 2 ? crop.x + crop.w * 0.75 : crop.x + crop.w * 0.25;
   const ty = y < crop.y + crop.h / 2 ? crop.y + crop.h * 0.75 : crop.y + crop.h * 0.25;

@@ -11,7 +11,7 @@ import { stringsFor } from '../src/i18n';
 import { tools } from '../src/keys';
 import { defaultLineStyle } from '../src/lineStyle';
 import { MarkClipboard } from '../src/markClipboard';
-import { emptyAnnotations, type Annotations, type Mark } from '../src/marks';
+import { emptyAnnotations, readAnnotations, serializeAnnotations, type Annotations, type Mark } from '../src/marks';
 import { LanguageDataError } from '../src/ocr/languageStore';
 import * as render from '../src/render';
 import { defaultStepStyle } from '../src/stepStyle';
@@ -344,6 +344,113 @@ describe('Selecting marks in the editor', () => {
     review.close();
   });
 
+  it('styles, moves, undoes and reopens a corrected label without copying or inserting note text', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const writeText = vi.fn();
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const original = emptyAnnotations();
+    original.textAreas.push({ type: 'text', x: 50, y: 20, w: 230, h: 36 });
+    const states = [original];
+    const { editor, review, save, extract } = await setup(false, 'extract', states);
+    await key(review, 'e');
+    const useLabel = buttons.get(t.extractUseLabel)!;
+    expect(useLabel.disabled).toBe(true);
+    drawSelection();
+    await tick();
+    extracted.value = ' \t\n';
+    extracted.dispatchEvent(new Event('input'));
+    expect(useLabel.disabled).toBe(true);
+    const corrected = '  Grüße aus München\n\t`ipconfig /all`  ';
+    extracted.value = corrected;
+    extracted.dispatchEvent(new Event('input'));
+    extractFormat.value = 'quote';
+    extractFormat.dispatchEvent(new Event('change'));
+    await tick();
+    useLabel.click();
+    expect(labelText.value).toBe(corrected);
+    labelText.value = 'Discard this draft';
+    buttons.get(t.cancel)!.click();
+    expect(extracted.value).toBe(corrected);
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    useLabel.click();
+    expect(labelText.value).toBe(corrected);
+    buttons.get(t.labelStyles.code)!.click();
+    buttons.get(t.apply)!.click();
+    expect(stage.dataset).toMatchObject({ tool: 'select' });
+    expect(extracted.value).toBe('');
+    expect(useLabel.disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(await key(editor(), 'ArrowRight', {}, stage)).toBe(true);
+    await mod(editor(), 'z');
+    await mod(editor(), 'z');
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    expect(await key(editor(), 'Tab', {}, stage)).toBe(false);
+    await mod(editor(), 'y');
+    await mod(editor(), 'y');
+    await mod(editor(), 's');
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.anything(), false, 'everywhere', undefined);
+    expect(writeText).not.toHaveBeenCalled();
+    const saved = save.mock.calls[0]![0].frames[0]!.state;
+    expect(saved.textAreas).toEqual(original.textAreas);
+    expect(saved.marks).toMatchObject([{
+      type: 'label', text: corrected, style: 'code', monospace: true, x: 99, y: 176,
+    }]);
+    states[0] = readAnnotations(serializeAnnotations(saved), { width: 640, height: 480 });
+    await key(review, 'e');
+    buttons.get(t.extractClose)!.click();
+    await key(editor(), 'Tab', {}, stage);
+    expect(await key(editor(), 'F2', {}, stage)).toBe(true);
+    expect(labelText.value).toBe(corrected);
+    expect(extract).toHaveBeenCalledOnce();
+    buttons.get(t.cancel)!.click();
+    editor().dismiss();
+    review.close();
+  });
+
+  it('places a label in a free margin on the selected Frame and keeps recognition areas intact', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const second = emptyAnnotations();
+    second.margins = { left: 240, top: 0, right: 0, bottom: 0, fill: null };
+    second.textAreas.push({ type: 'text', x: 200, y: 120, w: 340, h: 140 });
+    const { editor, review, save } = await setup(true, 'extract', [emptyAnnotations(), second]);
+    await key(review, 'e');
+    buttons.get(t.frameLabel(2, 2))!.click();
+    pointer('pointerdown', 360, 160);
+    pointer('pointermove', 520, 230);
+    pointer('pointerup', 520, 230);
+    await tick();
+    buttons.get(t.extractUseLabel)!.click();
+    labelText.value = 'Updated in the label editor';
+    buttons.get(t.apply)!.click();
+    await mod(editor(), 's');
+    const frames = save.mock.calls[0]![0].frames;
+    expect(frames[0]!.state).toEqual(emptyAnnotations());
+    expect(frames[1]!.state.textAreas).toEqual(second.textAreas);
+    expect(frames[1]!.state.marks).toMatchObject([{
+      type: 'label', margin: true, x: -212, text: 'Updated in the label editor',
+    }]);
+    review.close();
+  });
+
+  it('allows a label without an embedding note and discards the open draft on an outside edit', async () => {
+    vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
+    const { editor, review, save, paths } = await setup(false, 'extract', undefined, undefined, undefined, { caption: undefined });
+    await key(review, 'e');
+    await key(editor(), ' ', {}, stage);
+    const useLabel = buttons.get(t.extractUseLabel)!;
+    useLabel.click();
+    expect(labelText.value).toBe('Extracted');
+    const apply = buttons.get(t.apply)!;
+    editor().sourceChanged(paths[0]!);
+    expect(extractStatus.value).toBe(t.extractChanged);
+    expect(useLabel.disabled).toBe(true);
+    apply.click();
+    expect(buttons.get(t.undo)!.disabled).toBe(true);
+    await mod(editor(), 's');
+    expect(save.mock.calls[0]![0].frames[0]!.state).toEqual(emptyAnnotations());
+    review.close();
+  });
+
   it('previews corrections in context and inserts only the chosen Markdown on explicit save', async () => {
     vi.spyOn(render, 'selectionPixels').mockReturnValue({} as ImageData);
     const { editor, review, save, prefix } = await setup(false, 'extract');
@@ -436,6 +543,7 @@ describe('Selecting marks in the editor', () => {
     const { editor, review, extract, save } = await setup(false, 'extract', [emptyAnnotations(), emptyAnnotations()]);
     await key(review, 'e');
     const copy = buttons.get(t.extractCopy)!;
+    const useLabel = buttons.get(t.extractUseLabel)!;
     let finish!: (value: string) => void;
     extract.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     drawSelection();
@@ -446,8 +554,10 @@ describe('Selecting marks in the editor', () => {
     finish('Older result');
     await tick();
     expect(extracted.value).toBe('Extracted');
+    expect(useLabel.disabled).toBe(false);
     buttons.get(t.frameLabel(2, 2))!.click();
     expect(extracted.value).toBe('');
+    expect(useLabel.disabled).toBe(true);
     expect(copy.disabled).toBe(true);
     extract.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     drawSelection();
@@ -456,6 +566,7 @@ describe('Selecting marks in the editor', () => {
     finish('Hidden password');
     await tick();
     expect(extracted.value).toBe('');
+    expect(useLabel.disabled).toBe(true);
     expect(copy.disabled).toBe(true);
     more(t.extractText);
     drawSelection();
@@ -465,6 +576,7 @@ describe('Selecting marks in the editor', () => {
     more(t.toolCrop);
     drawSelection();
     expect(extracted.value).toBe('');
+    expect(useLabel.disabled).toBe(true);
     expect(copy.disabled).toBe(true);
     expect(save).not.toHaveBeenCalled();
     editor().dismiss();
