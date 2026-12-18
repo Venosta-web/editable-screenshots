@@ -159,6 +159,21 @@ export function muxAnimated(stills: Uint8Array[], canvas: ImageSize, duration: n
   return riff(body);
 }
 
+/** Count finished Frames without copying their payloads. An interrupted save must never look like a still. */
+export function webpFrameCount(bytes: Uint8Array): number {
+  const chunks = webpChunks(bytes);
+  if (u32(bytes, 4) + 8 > bytes.length) throw new Error('Truncated WebP');
+  const count = chunks.filter(({ fourcc }) => fourcc === 'ANMF').length;
+  const header = chunks[0];
+  const animated = header?.fourcc === 'VP8X' && ((header.data[0] ?? 0) & flagAnimation);
+  if (animated || count) {
+    if (count < 2 || !chunks.some(({ fourcc }) => fourcc === 'ANIM')) throw new Error('Incomplete animation');
+    return count;
+  }
+  stillData(bytes);
+  return 1;
+}
+
 /** Whether a WebP image is animated. False for anything that is not WebP. */
 export function isAnimatedWebp(bytes: Uint8Array): boolean {
   try {

@@ -48,6 +48,21 @@ const framesFolder = '_originals/shot.frames';
 const framesIn = (storage: MemoryStorage) => Object.keys(storage.snapshot()).filter((path) => path.startsWith(`${framesFolder}/`));
 
 describe('the Screenshot store', () => {
+  it('reports the position of missing editable Frames without loading any Original pixels for export', async () => {
+    const { store, storage } = setup();
+    await sequence(store, storage);
+    const record = framesFolder + '/sequence.json';
+    const saved = readSequence(storage.text(record))!;
+    storage.files.delete(framesFolder + '/' + saved.frames[1]!.original);
+    const before = storage.snapshot();
+    storage.failOnce(operation => operation === 'readBinary');
+    expect(await store.sequenceInventory('shot.webp')).toEqual({ count: 2, missing: [2] });
+    expect(await store.sequenceInventory('shot.png')).toBeNull();
+    expect(storage.snapshot()).toEqual(before);
+    storage.put(record, JSON.stringify({ frames: [saved.frames[0], { original: '../private.png' }] }));
+    await expect(store.sequenceInventory('shot.webp')).rejects.toThrow('Incomplete sequence');
+  });
+
   it('never gives a PNG the Frames of the Screenshot sequence beside it', async () => {
     const { store, storage } = setup();
     await sequence(store, storage);

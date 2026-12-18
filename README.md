@@ -285,9 +285,23 @@ Open the guide and run **Export documentation** from the command palette. Expand
 
 Select **Choose destination** and pick a parent folder outside the vault. For `Setup.md`, the plugin creates `Setup/Setup.md` and `Setup/images/`. Share the entire `Setup` folder. A Markdown reader can open the guide offline using the relative image links. If `Setup` already exists, the next copy goes into `Setup (2)`. Cancelling leaves the source and earlier copies intact.
 
-- The copy includes the current editor text and finished PNG, JPEG and WebP images. Sequences keep their animation. Repeated embeds share one copy, and images with the same filename get distinct names.
-- Originals, individual Frames, editing data, Named versions, generated Image text sections and pending recognition records stay out of the copy.
+- The copy includes the current editor text and finished PNG, JPEG and WebP images. Repeated embeds share one copy, and images with the same filename get distinct names.
+- Originals, editable Frame files, editing data, Named versions, generated Image text sections and pending recognition records stay out of the copy.
 - Check your own instructions, code, properties and comments before sharing. They remain in the Markdown. The plugin leaves web links in place and never downloads remote images.
+
+### Print a guide or prepare a PDF
+
+Run **Export documentation for print** to start with one still per Frame. Choose a destination, open the exported folder as a vault in Obsidian, then open the copied note and choose **More options → Export to PDF**. The copy works with the plugin disabled.
+
+When the guide includes Screenshot sequences, either export command lets you change the layout before choosing a destination.
+
+| Layout | Output |
+| --- | --- |
+| Animated WebP | Keeps the animation and timing. This is the default for **Export documentation**. |
+| One still per Frame | Places a separate PNG for every Frame in playback order. This is the default for **Export documentation for print**. |
+| One contact sheet per sequence | Combines all Frames into a numbered PNG grid. The numbers above the images show playback order. |
+
+All layouts use the finished WebP, so the Crop, Step markers and concealed areas stay as saved. If an editable Original is missing, the preview lists its Frame number. You can still export when the finished animation is complete. If a Frame is missing or unreadable in the WebP, the export stops. Check the sequence and try again.
 
 ## Text in screenshots
 

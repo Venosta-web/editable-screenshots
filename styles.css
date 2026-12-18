@@ -214,6 +214,23 @@
   overflow-wrap: anywhere;
 }
 
+.editable-screenshots-export-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-export-mode select {
+  max-width: 100%;
+}
+
+.editable-screenshots-export-mode + p {
+  margin-top: var(--size-4-1);
+}
+
 .editable-screenshots-export-files {
   padding: var(--size-4-3);
   border-radius: var(--radius-m);
