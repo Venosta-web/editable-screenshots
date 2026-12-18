@@ -1,6 +1,6 @@
 {
   "name": "editable-screenshots",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Annotate screenshots, redact sensitive details and make image text searchable. Edit marks later, turn numbered steps into Markdown and export a guide as a folder or ZIP.",
   "main": "main.js",
   "private": true,
