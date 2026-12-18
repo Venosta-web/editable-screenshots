@@ -81,8 +81,8 @@ The renderer requires Chrome or Edge.
 ### Exact German labels and technical identifiers
 
 Run either command independently after `npm ci`. Both read the same 11 synthetic Screenshots and
-transcriptions in [exact-cases.json](tests/fixtures/ocr/exact-cases.json) offline. The Windows comparison
-report and the word and phrase baselines use their original fixture lists.
+transcriptions in [exact-cases.json](tests/fixtures/ocr/exact-cases.json) offline. The default Windows
+comparison and the word and phrase baselines use their original fixture lists.
 
 ```sh
 npm run benchmark:ocr -- --exact --engine tesseract
@@ -171,6 +171,31 @@ To share a result, review the Markdown report and copy just that file. It includ
 missed fixture phrases, with no Recognized text or image data. Keep private captures, transcriptions and
 any files from `--save` out of the repository. Run `npm test -- tests/ocrComparison.test.ts tests/ocrQualityScore.test.ts`
 to check scoring, timing and unavailable engines on any platform.
+
+#### Evaluate Windows preparation settings
+
+On the same Windows setup, run the [candidate comparison](docs/ocr-windows-candidates.md) offline.
+
+```sh
+npm run benchmark:ocr:compare -- --candidates
+```
+
+This writes `ocr-benchmark/out/candidates.md` and leaves the two-engine report alone. It adds the
+11 exact fixtures to the 15 above. Windows OCR reads all 26 with its current settings, with the
+scale cap raised to 3×, with Tesseract’s dark-theme preparation enabled and with both changes.
+Bundled Tesseract reads the same inputs with the plugin defaults. The five paths run one at a time.
+Add `--reverse` after `--candidates` to reverse path order within each language group and write
+`ocr-benchmark/out/candidates-reversed.md`. This helps check timing differences near the 2× limit.
+
+Word scores cover every Screenshot. The 11 exact fixtures also get the case-sensitive term score
+above. Their `identifiers` lists select which terms count as technical identifiers, including
+commands, flags, paths, filenames, hosts, addresses, ports and error codes. Each occurrence counts
+in the same alignment. A split filename can earn all its words and still miss its identifier.
+Keep those lists in the [scene definitions](scripts/ocr-scenes/scenes.json) when regenerating fixtures.
+
+Every read, including warm-up, uses only the visible pixels inside any Text recognition area.
+Returning excluded text on **any** read fails the command and invalidates that path’s total.
+The benchmark never substitutes Tesseract for a failed Windows run. The plugin’s fallback is unchanged.
 
 ### Baseline
 
