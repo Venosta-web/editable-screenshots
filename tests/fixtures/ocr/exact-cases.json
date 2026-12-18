@@ -1,0 +1,154 @@
+[
+  {
+    "file": "25-german-light.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "Übersicht der Geräte\nÄnderungen übernehmen\nÖffnen und prüfen\nBenutzer Müller und Muller\nGruppen Kuchen und Küchen\nGeräte für Müller"
+  },
+  {
+    "file": "25-german-light.jpg",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "Übersicht der Geräte\nÄnderungen übernehmen\nÖffnen und prüfen\nBenutzer Müller und Muller\nGruppen Kuchen und Küchen\nGeräte für Müller"
+  },
+  {
+    "file": "26-german-dark.png",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "Verfügbare Wörterbücher\nEintrag Apfel oder Äpfel\nEintrag Ofen oder Öfen\nEintrag Losung oder Lösung\nEintrag Wurde oder Würde\nWörterbücher aktualisieren"
+  },
+  {
+    "file": "26-german-dark.jpg",
+    "languages": [
+      "eng",
+      "deu"
+    ],
+    "words": "Verfügbare Wörterbücher\nEintrag Apfel oder Äpfel\nEintrag Ofen oder Öfen\nEintrag Losung oder Lösung\nEintrag Wurde oder Würde\nWörterbücher aktualisieren"
+  },
+  {
+    "file": "27-terminal-dark.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Test-NetConnection server01 -Port 443\nTarget server01.lab.test\nAddress 10.20.30.41\nError 0x80070005\nTest-NetConnection serverol -Port 443\nTarget serverol.lab.test\nRetry server01",
+    "identifiers": [
+      "Test-NetConnection",
+      "server01",
+      "-Port",
+      "443",
+      "server01.lab.test",
+      "10.20.30.41",
+      "0x80070005",
+      "serverol",
+      "serverol.lab.test"
+    ]
+  },
+  {
+    "file": "27-terminal-dark.jpg",
+    "languages": [
+      "eng"
+    ],
+    "words": "Test-NetConnection server01 -Port 443\nTarget server01.lab.test\nAddress 10.20.30.41\nError 0x80070005\nTest-NetConnection serverol -Port 443\nTarget serverol.lab.test\nRetry server01",
+    "identifiers": [
+      "Test-NetConnection",
+      "server01",
+      "-Port",
+      "443",
+      "server01.lab.test",
+      "10.20.30.41",
+      "0x80070005",
+      "serverol",
+      "serverol.lab.test"
+    ]
+  },
+  {
+    "file": "28-files-light.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Copy-Item C:\\Logs\\agent-01.log D:\\Backup\\\nOpen Report_2027.xlsx\nOpen Report_2072.xlsx\ncat /var/log/agent-01.log\nStatus ERR_IO-1042\nRetry Report_2027.xlsx",
+    "identifiers": [
+      "Copy-Item",
+      "C:\\Logs\\agent-01.log",
+      "D:\\Backup\\",
+      "Report_2027.xlsx",
+      "Report_2072.xlsx",
+      "cat",
+      "/var/log/agent-01.log",
+      "ERR_IO-1042"
+    ]
+  },
+  {
+    "file": "28-files-light.jpg",
+    "languages": [
+      "eng"
+    ],
+    "words": "Copy-Item C:\\Logs\\agent-01.log D:\\Backup\\\nOpen Report_2027.xlsx\nOpen Report_2072.xlsx\ncat /var/log/agent-01.log\nStatus ERR_IO-1042\nRetry Report_2027.xlsx",
+    "identifiers": [
+      "Copy-Item",
+      "C:\\Logs\\agent-01.log",
+      "D:\\Backup\\",
+      "Report_2027.xlsx",
+      "Report_2072.xlsx",
+      "cat",
+      "/var/log/agent-01.log",
+      "ERR_IO-1042"
+    ]
+  },
+  {
+    "file": "29-recognition-area.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Active connection\nHost server01\nPort 8443",
+    "area": {
+      "x": 10,
+      "y": 10,
+      "w": 360,
+      "h": 74
+    },
+    "excluded": [
+      "serverol",
+      "8448"
+    ],
+    "identifiers": [
+      "server01",
+      "8443"
+    ]
+  },
+  {
+    "file": "30-crop.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Recent files\nBudget-01.xlsx\nBudget-02.xlsx",
+    "excluded": [
+      "Archive",
+      "Budget-03.xlsx"
+    ],
+    "identifiers": [
+      "Budget-01.xlsx",
+      "Budget-02.xlsx"
+    ]
+  },
+  {
+    "file": "31-pixelation.png",
+    "languages": [
+      "eng"
+    ],
+    "words": "Service account\nHost server01\nAccess token",
+    "excluded": [
+      "HiddenKey",
+      "ZX9042"
+    ],
+    "identifiers": [
+      "server01"
+    ]
+  }
+]

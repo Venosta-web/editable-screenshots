@@ -97,6 +97,66 @@ To regenerate fixture images deliberately, render their synthetic HTML sources w
 `node scripts/render-ocr-scenes.mjs --quality`, then copy the updated PNGs and expected text back into `tests/fixtures/ocr/`.
 The renderer requires Chrome or Edge.
 
+### Exact German labels and technical identifiers
+
+Run either command independently after `npm ci`. Both read the same 11 synthetic Screenshots and
+transcriptions in [exact-cases.json](tests/fixtures/ocr/exact-cases.json) offline. The default Windows
+comparison and the word and phrase baselines use their original fixture lists.
+
+```sh
+npm run benchmark:ocr -- --exact --engine tesseract
+npm run benchmark:ocr -- --exact --engine windows
+```
+
+Tesseract reads German fixtures with `deu+eng` and the others with `eng`. Windows OCR requires Windows
+with German and English OCR support. The run stops if Windows selects a different language.
+Add `--only terminal-dark` for the PNG and JPEG of the same terminal, or `--only recognition-area --save`
+to inspect the prepared pixels and Recognized text in `ocr-benchmark/out/`.
+
+The score aligns whitespace-separated terms in reading order, minimizing the number of edits.
+It preserves case, umlauts and punctuation after Unicode NFC normalization. Each occurrence counts
+once. For example, reading `server01 serverol` as `server01 server01` gives one exact match and one
+wrong term. A skipped term is **missed**, a substitution is **wrong** and an insertion (including
+another copy or stray punctuation) is **extra**. The term error rate divides the sum of those three
+counts by the number of expected terms. An added word raises it even when every expected term matches.
+
+The Crop and Pixelation are already drawn into the PNGs. For the Text recognition area, both engines
+receive only the rectangle from the manifest, with the plugin's repeated edge pixels. The expected
+text omits the excluded row in each case. Any returned term containing excluded text, even with
+different case or surrounding punctuation, is also flagged as **EXCLUDED** and fails the run.
+
+#### Tesseract baseline for exact terms
+
+Recorded with Node 22.24.0 on Linux, Tesseract.js 7.0.0, Recognition version 7 and the pinned Language
+data. The term error rate was **13.5%** (21 edits in 156 terms). All 78 German terms matched, including
+the plain vowels in `Muller`, `Kuchen` and `Losung`. Tesseract read `server01.lab.test` as
+`server0l.lab.test` in the terminal PNG and split `Report_2027.xlsx` at the underscore in the file list.
+
+| Screenshot | Exact | Missed | Wrong | Extra | Excluded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 25 German light PNG | 19/19 | 0 | 0 | 0 | 0 |
+| 25 German light JPEG | 19/19 | 0 | 0 | 0 | 0 |
+| 26 German dark PNG | 20/20 | 0 | 0 | 0 | 0 |
+| 26 German dark JPEG | 20/20 | 0 | 0 | 0 | 0 |
+| 27 Dark terminal PNG | 16/18 | 0 | 2 | 0 | 0 |
+| 27 Dark terminal JPEG | 16/18 | 2 | 0 | 0 | 0 |
+| 28 Light file list PNG | 8/13 | 0 | 5 | 2 | 0 |
+| 28 Light file list JPEG | 8/13 | 0 | 5 | 3 | 0 |
+| 29 Text recognition area | 5/6 | 1 | 0 | 0 | 0 |
+| 30 Crop | 3/4 | 1 | 0 | 0 | 0 |
+| 31 Pixelation | 6/6 | 0 | 0 | 0 | 0 |
+| **Total** | **140/156** | **4** | **12** | **5** | **0** |
+
+Run `npm test -- tests/ocrExact.test.ts` to check the scoring and per-Screenshot limits. A control
+read removes the area boundary and verifies that the excluded `serverol` and `8448` trigger a failure.
+
+To regenerate these fixtures offline, run `node scripts/render-ocr-exact.mjs` with local Chrome or
+Edge (`CHROME_PATH`). It renders the [scene definitions](scripts/ocr-scenes/scenes.json) into
+`ocr-benchmark/exact/` using the plugin's canvas renderer and makes JPEG copies at quality 55 with
+`jpeg-js`. The checked-in images used Chromium 156 on Linux with DejaVu Sans at 12 px and DejaVu Sans
+Mono at 13 px. Fonts and browser versions can affect the pixels. Review the images and manifest
+before copying them into `tests/fixtures/ocr/`.
+
 ### Compare Windows OCR and Tesseract
 
 On one Windows device with English and German OCR support, install the locked dependencies with `npm ci`.
@@ -130,6 +190,51 @@ To share a result, review the Markdown report and copy just that file. It includ
 missed fixture phrases, with no Recognized text or image data. Keep private captures, transcriptions and
 any files from `--save` out of the repository. Run `npm test -- tests/ocrComparison.test.ts tests/ocrQualityScore.test.ts`
 to check scoring, timing and unavailable engines on any platform.
+
+#### Evaluate Windows preparation settings
+
+On the same Windows setup, run the [candidate comparison](docs/ocr-windows-candidates.md) offline.
+
+```sh
+npm run benchmark:ocr:compare -- --candidates
+```
+
+This writes `ocr-benchmark/out/candidates.md` and leaves the two-engine report alone. It adds the
+11 exact fixtures to the 15 above. Windows OCR reads all 26 with its current settings, with the
+scale cap raised to 3×, with Tesseract’s dark-theme preparation enabled and with both changes.
+Bundled Tesseract reads the same inputs with the plugin defaults. The five paths run one at a time.
+Add `--reverse` after `--candidates` to reverse path order within each language group and write
+`ocr-benchmark/out/candidates-reversed.md`. This helps check timing differences near the 2× limit.
+
+Word scores cover every Screenshot. The 11 exact fixtures also get the case-sensitive term score
+above. Their `identifiers` lists select which terms count as technical identifiers, including
+commands, flags, paths, filenames, hosts, addresses, ports and error codes. Each occurrence counts
+in the same alignment. A split filename can earn all its words and still miss its identifier.
+Keep those lists in the [scene definitions](scripts/ocr-scenes/scenes.json) when regenerating fixtures.
+
+Every read, including warm-up, uses only the visible pixels inside any Text recognition area.
+Returning excluded text on **any** read fails the command and invalidates that path’s total.
+The benchmark never substitutes Tesseract for a failed Windows run. The plugin’s fallback is unchanged.
+
+#### Check the 3× Windows scale cap
+
+For the [scale cap follow-up](docs/ocr-windows-scale-cap.md), run both orders on the same Windows
+device. Install English and German Windows OCR support and the locked dependencies first.
+
+```sh
+npm run benchmark:ocr:compare -- --scale-cap
+npm run benchmark:ocr:compare -- --scale-cap --reverse
+```
+
+These runs compare current Windows OCR, the unrestricted 3× cap, a selective 3× cap and bundled
+Tesseract on the same 26 Screenshots. Selective scaling raises the cap only for English-only
+reads when the whole input, including any repeated area edges, fits the 4000 px target at 3×.
+The plugin still uses its existing settings.
+
+Keep both `ocr-benchmark/out/scale-cap.md` and `ocr-benchmark/out/scale-cap-reversed.md` for each
+device. Check the Windows build, processor, selected languages and revision in each report.
+Compare each path with the Windows OCR column in the **same run**. Inspect both orders separately
+before combining times. An incomplete total cannot establish a speedup or a quality improvement.
 
 ### Baseline
 
