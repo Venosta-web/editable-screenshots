@@ -1,5 +1,5 @@
 import { Modal, Notice, setIcon, type App } from 'obsidian';
-import { exportFolder, fileError, IncompleteExport } from './exportFolder';
+import { exportFolder, exportName, fileError, IncompleteExport, type ExportFormat } from './exportFolder';
 import { reviewExport, type ReviewSource } from './exportReview';
 import { reviewPanel } from './exportReviewView';
 import type { Strings } from './i18n';
@@ -24,6 +24,18 @@ function failure(t: Strings, error: unknown, fallback: string): string {
 type PickerWindow = Window & {
   showDirectoryPicker?(options: { mode: 'readwrite' }): Promise<FileSystemDirectoryHandle>;
 };
+
+function exportOption<T extends string>(parent: HTMLElement, title: string, choices: Record<T, string>, initial: T,
+  change: (value: T) => void): HTMLSelectElement {
+  const label = parent.createEl('label', { cls: 'editable-screenshots-export-mode', text: title });
+  const select = label.createEl('select', { cls: 'dropdown', attr: { 'aria-label': title } });
+  for (const value of Object.keys(choices) as T[]) select.createEl('option', { text: choices[value], value });
+  select.value = initial;
+  select.addEventListener('change', () => {
+    if (!select.disabled) change(select.value as T);
+  });
+  return select;
+}
 
 export class ExportModal extends Modal {
   private readonly controller = new AbortController();
@@ -60,14 +72,20 @@ export class ExportModal extends Modal {
     const contentEl = root.createDiv();
     let plan = guide(this.host.mode, sequences);
     contentEl.createEl('p', { text: t.exportDestination });
-    const modes: SequenceMode[] = ['animated', 'stills', 'sheet'];
+    let format: ExportFormat = 'folder';
+    const formatPicker = exportOption<ExportFormat>(contentEl, t.exportFormat, t.exportFormats, format, value => {
+      format = value;
+      status.empty();
+      refreshDestination();
+    });
     let picker: HTMLSelectElement | undefined;
     let help: HTMLElement | undefined;
     if (sequences.size) {
-      const label = contentEl.createEl('label', { cls: 'editable-screenshots-export-mode', text: t.exportLayout });
-      picker = label.createEl('select', { cls: 'dropdown', attr: { 'aria-label': t.exportLayout } });
-      for (const mode of modes) picker.createEl('option', { text: t.exportModes[mode] });
-      picker.selectedIndex = modes.indexOf(plan.mode);
+      picker = exportOption<SequenceMode>(contentEl, t.exportLayout, t.exportModes, plan.mode, mode => {
+        plan = guide(mode, sequences);
+        status.empty();
+        refresh();
+      });
       help = contentEl.createEl('p', { cls: 'setting-item-description' });
     }
     const files = contentEl.createDiv({ cls: 'editable-screenshots-export-files' });
@@ -76,7 +94,14 @@ export class ExportModal extends Modal {
       setIcon(line.createSpan({ attr: { 'aria-hidden': 'true' } }), icon);
       line.createSpan({ text });
     };
-    row(files, 'folder', plan.folder + '/');
+    const destination = files.createDiv();
+    const icon = destination.createSpan({ attr: { 'aria-hidden': 'true' } });
+    const label = destination.createSpan();
+    const refreshDestination = () => {
+      setIcon(icon, format === 'zip' ? 'file-archive' : 'folder');
+      label.setText(exportName(plan.folder, format) + (format === 'folder' ? '/' : ''));
+    };
+    refreshDestination();
     row(files, 'file-text', plan.folder + '.md');
     const details = files.createEl('details');
     let count = 0;
@@ -108,12 +133,6 @@ export class ExportModal extends Modal {
     const review = root.createDiv({ cls: 'editable-screenshots-export-review' });
     review.toggle(false);
     const status = root.createDiv({ attr: { role: 'status' } });
-    picker?.addEventListener('change', () => {
-      if (picker.disabled) return;
-      plan = guide(modes[picker.selectedIndex], sequences);
-      status.empty();
-      refresh();
-    });
     const actions = root.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: t.cancel }).addEventListener('click', () => this.close());
     const inspect = actions.createEl('button', { text: t.exportReview });
@@ -156,33 +175,39 @@ export class ExportModal extends Modal {
     if (!win?.showDirectoryPicker) {
       status.setText(t.exportPickerUnavailable);
       choose.disabled = true;
+      formatPicker.disabled = true;
       if (picker) picker.disabled = true;
       return;
     }
     const pick = win.showDirectoryPicker.bind(win);
+    const setBusy = (busy: boolean) => {
+      choose.disabled = busy;
+      inspect.disabled = busy;
+      review.inert = busy;
+      formatPicker.disabled = busy;
+      if (picker) picker.disabled = busy;
+    };
     const run = async () => {
-      choose.disabled = true;
-      inspect.disabled = true;
-      review.inert = true;
+      setBusy(true);
       status.empty();
-      if (picker) picker.disabled = true;
+      let writing = false;
       try {
         const parent = await pick({ mode: 'readwrite' });
         if (signal.aborted) return;
+        writing = true;
         const name = await exportFolder(parent, plan, (path) => this.host.read(path), signal, (file, done) => {
           status.setText(t.exportProgress(file, done + 1, count + 1));
-        });
-        new Notice(t.exportComplete(parent.name, name));
+        }, format);
+        new Notice(t.exportComplete(parent.name, name + (format === 'folder' ? '/' : '')));
         this.close();
       } catch (error) {
-        if (error instanceof IncompleteExport) new Notice(t.exportIncomplete(error.folder));
-        else if (!signal.aborted && !fileError(error, 'AbortError')) {
+        if (error instanceof IncompleteExport) {
+          status.empty();
+          new Notice(t.exportIncomplete(error.destination));
+        } else if (!signal.aborted && (writing || !fileError(error, 'AbortError'))) {
           status.setText(failure(t, error, t.exportFailed));
         }
-        choose.disabled = false;
-        inspect.disabled = false;
-        review.inert = false;
-        if (picker) picker.disabled = false;
+        setBusy(false);
       }
     };
     choose.addEventListener('click', () => void run());

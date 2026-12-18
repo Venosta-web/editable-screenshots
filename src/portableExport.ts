@@ -1,7 +1,8 @@
-import { baseName, isScreenshotPath } from './files';
+import { baseName, imageType, isScreenshotPath } from './files';
 import type { Strings } from './i18n';
 import { containerPrefix, embedLinksAt, exportSource, type ExportSection, type Resolve } from './imageText';
-import type { ExportSequence, SequenceMode } from './sequenceExport';
+import { IncompleteSequence, sequenceImages, type ExportSequence, type SequenceMode } from './sequenceExport';
+import { screenshotMime } from './webp';
 
 export interface PortableImage {
   /** Vault path of the finished attachment. Never load the editor's Original for export. */
@@ -29,6 +30,46 @@ export interface PortableExport {
     placeholders: ReadonlyMap<string, ReviewPosition>;
     sections: readonly ExportSection[];
   };
+}
+
+export interface ExportFile {
+  directory: 'images' | '';
+  name: string;
+  data: Uint8Array<ArrayBuffer>;
+}
+
+/** Both destinations consume these exact files in order, one finished image or Frame at a time. */
+export async function* exportFiles(plan: PortableExport, read: (source: string) => Promise<ArrayBuffer>,
+  signal: AbortSignal, progress: (name: string, done: number) => void): AsyncGenerator<ExportFile> {
+  let done = 0;
+  for (const { source, names, sequence } of plan.images) {
+    signal.throwIfAborted();
+    progress(names[0]!, done);
+    signal.throwIfAborted();
+    const attachment = await read(source).catch((error: unknown) => {
+      if (sequence) throw new IncompleteSequence(source);
+      throw error;
+    });
+    signal.throwIfAborted();
+    const outputs = sequence ? sequenceImages(source, attachment, sequence, plan.mode, signal) : [attachment];
+    let index = 0;
+    for await (const bytes of outputs) {
+      signal.throwIfAborted();
+      const name = names[index++];
+      if (!name) throw new IncompleteSequence(source);
+      const data = new Uint8Array(bytes);
+      if (screenshotMime(data) !== imageType(name)) throw new Error('Unexpected image format');
+      yield { directory: 'images', name, data };
+      done++;
+      if (index < names.length) progress(names[index]!, done);
+    }
+    if (index !== names.length) throw new IncompleteSequence(source, index + 1);
+  }
+  signal.throwIfAborted();
+  const name = plan.folder + '.md';
+  progress(name, done);
+  signal.throwIfAborted();
+  yield { directory: '', name, data: new TextEncoder().encode(plan.markdown) };
 }
 
 // Make a single path component usable on Windows, macOS and Linux. Leave room for a suffix and extension.
