@@ -71,7 +71,7 @@ _Avoid_: Crop, Original
 
 **Mark**:
 An annotation on a Screenshot, such as a Step marker, Highlight, Arrow, Magnifier, Text label, Spotlight, Pixelation or Redaction.
-_Avoid_: Annotation, markup
+_Avoid_: Annotation, markup (the verb "annotate" stays in the one-line plugin pitch, where people search for it)
 
 **Step marker**:
 A numbered mark that identifies a step in a Screenshot. Its number follows its position in the ordered steps, and it keeps its own Step style.

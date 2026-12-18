@@ -74,6 +74,8 @@ After installing dependencies, run the benchmark before and after a recognition 
 npm run benchmark:ocr
 ```
 
+To measure your own screenshots, put them in a folder with a `cases.json` and run `node scripts/ocr-benchmark.mjs <folder>` (add `--engine windows` on Windows). The comment at the top of `scripts/ocr-benchmark.mjs` describes the file. Keep screenshots of real work out of git.
+
 The command runs offline. It builds the benchmark and its worker with esbuild in the ignored
 `ocr-benchmark/bin/` directory so Node can run both without loading the TypeScript compiler during the
 measurement. It uses the plugin's bundled Tesseract worker and WebAssembly core, with the same pixel
@@ -296,7 +298,18 @@ sets the layout for full pages. Retries always read a single line.
 
 ## Releases
 
-Releases are cut by the maintainer, as described in [README → Releasing](README.md#releasing). Contributors don't need to bump versions.
+Releases are cut by the maintainer. Contributors don't need to bump versions.
+
+1. On a branch, run `npm version <x.y.z> --no-git-tag-version`. It updates `package.json`, `manifest.json` and `versions.json`. Commit, open a PR, merge it.
+2. That's it: when the merge changes the version in `manifest.json` on `main`, the release workflow builds the plugin, tags the merge commit `<x.y.z>` (no `v` prefix: Obsidian looks the release up by the bare version) and publishes the GitHub release with `main.js`, `manifest.json` and `styles.css` attached and generated notes. Edit highlights into the notes afterwards if you like.
+
+Pushing a version tag by hand (`git tag <x.y.z> && git push origin <x.y.z>`) still works and releases that tag. If a release run fails, for example because the Language data release isn't out yet, fix the cause and re-run the failed run from the Actions tab; nothing was tagged.
+
+The Language data lives in a release of its own, tagged after the Tesseract model (`node language-data.mjs tag` prints it). The release workflow refuses to publish the plugin unless that release exists and its files match the hashes in `src/ocr/languageFiles.ts`. When an upgrade changes the language data, run `node language-data.mjs hashes`, merge, push the new tag (`git tag "$(node language-data.mjs tag)" && git push origin "$(node language-data.mjs tag)"`) and wait for the **Language data release** workflow before merging the plugin's version bump. It publishes the release without marking it Latest.
+
+The release workflow refuses a tag that doesn't match the version in `manifest.json`, `package.json` and `versions.json`. Once it has published, it checks the result. The **Release check** workflow runs the same check (`scripts/check-release.sh`) daily and whenever a release is created, edited or deleted. It fails if the release for the `manifest.json` version is missing, duplicated or not Latest, lacks `main.js`, `manifest.json` or `styles.css`, or if the Language data release that version pins lacks a file or has one whose SHA-256 differs from `src/ocr/languageFiles.ts`. For 0.5.2 and earlier, it checks the language data attached to the version's own release instead. Run it locally with `scripts/check-release.sh Venosta-web/editable-screenshots`.
+
+Never create the release by hand in GitHub's "Draft a new release" form: that makes a second release for the tag without the files, and Obsidian reports the files as missing.
 
 ## License
 
