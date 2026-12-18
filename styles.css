@@ -84,12 +84,32 @@
 
 .editable-screenshots-editor-bar {
   flex-wrap: wrap;
-  gap: var(--size-4-2) var(--size-4-3);
+  gap: var(--size-4-2);
 }
 
 .editable-screenshots-editor-bar .editable-screenshots-tools {
   min-width: 0;
   flex-wrap: nowrap;
+}
+
+.editable-screenshots-editor-bar.es-fitting,
+.es-fitting .editable-screenshots-pins {
+  flex-wrap: nowrap;
+}
+
+.es-fitting > *,
+.es-fitting .editable-screenshots-pins,
+.es-fitting button {
+  flex-shrink: 0;
+}
+
+.es-hide-keys kbd,
+.es-hide-actions :is(.es-instructions-toggle, .es-comparison-preview-button) .editable-screenshots-button-label {
+  display: none;
+}
+
+.es-instructions-toggle[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--interactive-accent);
 }
 
 .editable-screenshots-pins {
@@ -104,13 +124,19 @@
 
 .editable-screenshots-tool {
   position: relative;
+  gap: var(--size-4-1);
+}
+
+.editable-screenshots-pins button {
+  padding-inline: 6px;
 }
 
 .editable-screenshots-history button,
 .editable-screenshots-context button,
 .editable-screenshots-panel-toggle,
 .editable-screenshots-recent button,
-.editable-screenshots-pins.is-compact button {
+.editable-screenshots-pins.is-compact button,
+.es-hide-actions :is(.es-instructions-toggle, .es-comparison-preview-button) {
   padding-inline: var(--size-4-2);
 }
 
@@ -120,6 +146,10 @@
 .editable-screenshots-recent .editable-screenshots-button-label,
 .editable-screenshots-pins.is-compact .editable-screenshots-button-label {
   display: none;
+}
+
+.editable-screenshots-pins:not(.is-compact) .editable-screenshots-style-dot {
+  margin-inline-start: var(--size-2-1);
 }
 
 .editable-screenshots-pins.is-compact .editable-screenshots-style-dot {
@@ -297,7 +327,7 @@
 }
 
 .editable-screenshots-review-results {
-  max-height: clamp(10rem, 90vh - 16rem, 50vh);
+  max-height: clamp(10rem, 85vh - 20rem, 50vh);
   overflow-y: auto;
 }
 
@@ -319,8 +349,14 @@
   margin-block-start: var(--size-4-1);
 }
 
-.editable-screenshots-review-item button {
-  color: var(--text-accent);
+.editable-screenshots-export-review .editable-screenshots-export-mode {
+  margin-bottom: var(--size-4-2);
+}
+
+.editable-screenshots-review-item button.mod-subtle {
+  color: var(--text-normal);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
   flex-shrink: 0;
   gap: var(--size-4-1);
 }
@@ -690,25 +726,6 @@
   color: var(--text-error);
 }
 
-/* Preserve the action labels and the complete More menu as the available width shrinks. */
-@container screenshot-editor (max-width: 76rem) {
-  .editable-screenshots-pins button {
-    padding-inline: var(--size-4-2);
-  }
-
-  .editable-screenshots-pins .editable-screenshots-button-label {
-    display: none;
-  }
-
-  .editable-screenshots-pins .editable-screenshots-style-dot {
-    position: absolute;
-    inset-inline-end: 4px;
-    bottom: 4px;
-    width: 6px;
-    height: 6px;
-  }
-}
-
 @container screenshot-editor (max-width: 42rem) {
   .editable-screenshots-workspace {
     flex-direction: column;
@@ -767,18 +784,14 @@
     margin-inline-end: auto;
   }
 
-  .editable-screenshots-editor-bar button {
-    padding-inline: var(--size-4-2);
+  .editable-screenshots-editor-bar .editable-screenshots-button {
+    padding-inline: 6px;
   }
 }
 
 @container screenshot-editor (max-width: 26rem) {
   .editable-screenshots-editor-bar .editable-screenshots-tools {
     max-width: 100%;
-  }
-
-  .editable-screenshots-editor-bar button {
-    padding-inline: 6px;
   }
 }
 
@@ -906,6 +919,7 @@
   gap: var(--size-4-2);
 }
 
+.es-instructions-toggle kbd,
 .editable-screenshots-guide kbd {
   font-size: var(--font-ui-smaller);
   color: inherit;
@@ -1632,19 +1646,26 @@
   min-width: 0;
 }
 
+.es-comparison-label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-2-1) var(--size-4-2);
+}
+
+.es-comparison-label > :first-child {
+  flex-shrink: 0;
+}
+
+.es-comparison-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
 .es-comparison-caption input {
   width: 100%;
   min-width: 0;
-}
-
-@container screenshot-editor (width < 60rem) {
-  .es-comparison-preview-button {
-    padding-inline: var(--size-4-2);
-  }
-
-  .es-comparison-preview-button .editable-screenshots-button-label {
-    display: none;
-  }
 }
 
 .modal.es-comparison-preview {
@@ -1951,7 +1972,7 @@
   margin-top: var(--size-4-2);
 }
 
-.es-browser-actions .es-review-action {
+.es-browser-row .es-browser-next {
   font-size: var(--font-ui-small);
   font-weight: var(--font-semibold);
   color: var(--text-normal);

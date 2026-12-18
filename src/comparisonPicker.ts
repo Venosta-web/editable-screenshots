@@ -5,16 +5,19 @@ import type { Strings } from './i18n';
 import { VaultImagePicker } from './replacementPicker';
 import type { ScreenshotStore } from './store/store';
 
+// The name shown in the editor is local to this selection, never part of the saved comparison.
+type SelectedSource = ComparisonSource & { label: string };
+
 /** Read metadata only for chosen files. Historical pixels require an explicit selection. */
 export class ComparisonPicker extends Modal {
   private chooser?: VaultImagePicker;
-  private readonly sources: (ComparisonSource | undefined)[] = [];
+  private readonly sources: (SelectedSource | undefined)[] = [];
   private readonly previews = new Set<string>();
   private edit!: HTMLButtonElement;
   private closed = false;
 
   constructor(app: App, private readonly t: Strings, private readonly store: ScreenshotStore,
-    private readonly done: (sources?: Pair<ComparisonSource>) => void) {
+    private readonly done: (sources?: Pair<SelectedSource>) => void) {
     super(app);
   }
 
@@ -83,7 +86,8 @@ export class ComparisonPicker extends Modal {
         const image = preview.createEl('img', { attr: { src: url, alt: path } });
         await image.decode();
         if (this.closed) return;
-        this.sources[index] = source;
+        const label = source.version ? `${path} · ${versions.selectedOptions[0]!.text}` : path;
+        this.sources[index] = { ...source, label };
         status.setText(t.comparisonDimensions(image.naturalWidth, image.naturalHeight));
       } catch {
         status.setText(t.comparisonUnavailable);

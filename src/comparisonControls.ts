@@ -7,14 +7,18 @@ import { drawComparison, type MarkStyle } from './render';
 /** The two thumbnails select the view. Its caption follows the same Undo history as its marks. */
 export class ComparisonControls {
   private readonly label: HTMLElement;
+  private readonly source?: HTMLElement;
   private readonly caption: HTMLInputElement;
   private readonly layout: HTMLSelectElement;
   private preview?: Modal;
 
   constructor(parent: HTMLElement, private readonly session: EditSession, private readonly t: Strings,
-    changed: () => void, private readonly app: App, private readonly style: () => MarkStyle) {
+    changed: () => void, private readonly app: App, private readonly style: () => MarkStyle,
+    private readonly sources?: readonly string[]) {
     const caption = parent.createEl('label', { cls: 'es-comparison-caption' });
-    this.label = caption.createSpan();
+    const header = caption.createSpan({ cls: 'es-comparison-label' });
+    this.label = header.createSpan();
+    if (sources) this.source = header.createSpan({ cls: 'es-comparison-source-name' });
     this.caption = caption.createEl('input', { type: 'text' });
     this.caption.maxLength = captionLimit;
     this.caption.addEventListener('input', () => {
@@ -61,6 +65,11 @@ export class ComparisonControls {
     const { current, comparison } = this.session;
     if (!comparison) return;
     this.label.setText(`${this.t.comparisonSide(current + 1)} · ${this.t.caption}`);
+    if (this.source) {
+      const name = this.sources?.[current] ?? '';
+      this.source.setText(name);
+      this.source.title = name;
+    }
     if (this.caption.value !== comparison.captions[current]) this.caption.value = comparison.captions[current]!;
     this.layout.value = comparison.layout;
   }

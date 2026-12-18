@@ -57,9 +57,11 @@ results. With the same executable, run `npm run test:sidebar` to check each filt
 copy of the collection, including navigation, cancellation, thumbnail reads and unchanged vault files.
 After checking that browsing left the vault intact, it records a review, creates and previews a
 Named version, checks the export report and verifies that only the requested files appeared.
-It then creates a comparison from that version and another image, reopens it and edits one caption.
-It checks the comparison caption, usage list, draft scroll position, extraction and template controls
-at compact window sizes. Finally it checks draft protection, shared redactions and the link to earlier versions.
+It creates a comparison from that version and another image, checks the source names, reopens it
+and edits one caption. It checks toolbar labels, the comparison caption, usage list, draft scroll
+position, extraction and template controls at different window sizes. After checking draft protection,
+shared redactions and the link to earlier versions, it returns from a ZIP review to edit a missing
+link and verifies the updated findings when the same export command runs again.
 The redaction test checks the exported PNGs for both wide windows and tall dialogs.
 Run the OCR benchmark separately.
 

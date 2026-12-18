@@ -188,7 +188,7 @@ async function benchmark(root, executable) {
     const page = await connect(child);
     const { pid, userAgent } = await ready(page, vault);
     if (values.sidebar) {
-      const { checkSidebar, checkDetails, checkComparison, checkCompactEditor, checkEditorSafety } = await import('./check-sidebar.mjs');
+      const { checkSidebar, checkDetails, checkComparison, checkCompactEditor, checkEditorSafety, checkExportReturn } = await import('./check-sidebar.mjs');
       await checkSidebar(page, manifest);
       assert.deepEqual(snapshot(vault).hashes, before.hashes, 'Unexpected vault changes');
       console.log('Sidebar checks passed. Vault contents unchanged.');
@@ -215,6 +215,8 @@ async function benchmark(root, executable) {
       console.log('Compact editor checks passed.');
       await checkEditorSafety(page);
       console.log('Draft protection, permanent redaction and review checks passed.');
+      await checkExportReturn(page);
+      console.log('Export review resumed with updated findings.');
       return;
     }
     const machine = {

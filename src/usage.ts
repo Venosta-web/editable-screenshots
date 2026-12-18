@@ -13,7 +13,8 @@ export class Usage {
   private expanded = false;
   summary = '';
 
-  constructor(footer: HTMLElement, workspace: HTMLElement, private readonly t: Strings, private readonly read: () => ScreenshotUsage) {
+  constructor(footer: HTMLElement, workspace: HTMLElement, private readonly t: Strings, private readonly read: () => ScreenshotUsage,
+    private readonly onToggle: (expanded: boolean) => void) {
     this.button = footer.createEl('button', { attr: { type: 'button' } });
     this.warning = footer.createDiv({ cls: 'editable-screenshots-usage-warning', attr: { role: 'status' } });
     this.panel = workspace.createDiv({ cls: 'editable-screenshots-tool-panel editable-screenshots-usage' });
@@ -53,6 +54,7 @@ export class Usage {
     this.button.setAttribute('aria-expanded', String(expanded));
     this.panel.toggleClass('is-open', expanded);
     this.panel.toggle(expanded);
+    this.onToggle(expanded);
   }
 
   refresh(): void {

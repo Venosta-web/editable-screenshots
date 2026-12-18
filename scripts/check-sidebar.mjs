@@ -72,6 +72,9 @@ export async function checkSidebar(page, manifest) {
   })) {
     await filter.selectOption(value);
     if (value === 'older') await view.locator('input[type=date]').fill(manifest.olderThan);
+    if (value === 'reversible' || value === 'outside') {
+      assert.equal(await rows.first().locator('.es-browser-next').innerText(), 'Edit');
+    }
     const found = [];
     for (;;) {
       found.push(...await view.locator('.es-browser-preview').evaluateAll(nodes => nodes.map(node => node.dataset.path)));
@@ -86,6 +89,11 @@ export async function checkSidebar(page, manifest) {
   await search.fill('shot-0300');
   await view.locator('canvas').waitFor();
   assert.match(await rows.innerText(), /Missing Original/);
+  const inspect = rows.getByText('Open in note', { exact: true });
+  await inspect.click();
+  await page.locator('.suggestion-item').first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.suggestion-item').first().waitFor({ state: 'hidden' });
   const totals = () => page.evaluate(() => Object.values(reads).map(paths => paths.length));
   const before = await totals();
   await refresh.click();
@@ -134,6 +142,7 @@ export async function checkDetails(page) {
   await filter.selectOption('outdated');
   await view.getByText('Reviewed 2025-03-16').waitFor();
   await view.getByText('1 named version').waitFor();
+  assert.equal(await open.innerText(), 'Review');
   await page.evaluate(() => {
     app.workspace.setActiveLeaf(app.workspace.getLeavesOfType('markdown')[0], { focus: true });
     app.commands.executeCommandById('editable-screenshots:export-documentation');
@@ -211,6 +220,8 @@ export async function checkComparison(page) {
   const editor = page.locator('.editable-screenshots-modal');
   const caption = editor.locator('.es-comparison-caption input');
   const layout = editor.getByLabel('Comparison layout');
+  const source = editor.locator('.es-comparison-source-name');
+  assert.equal(await source.innerText(), 'Captures/shot-0003.png · Before migration');
   await caption.fill('Old configuration');
   for (const width of [740, 760, 800, 1024]) {
     await page.setViewportSize({ width, height: 600 });
@@ -223,8 +234,10 @@ export async function checkComparison(page) {
   await editor.locator('.modal-title').filter({ hasText: 'Edit comparison' }).waitFor();
   await layout.selectOption('vertical');
   assert.equal(await editor.getByRole('button', { name: 'Add frame' }).count(), 0);
-  const other = editor.getByRole('button', { name: 'View 2', exact: true });
+  const other = editor.getByRole('button', { name: /^View 2( · |$)/ });
+  assert.equal(await other.getAttribute('aria-label'), 'View 2 · Captures/shot-0002.png');
   await other.click();
+  assert.equal(await source.innerText(), 'Captures/shot-0002.png');
   assert.equal(await caption.inputValue(), 'After');
   await caption.fill('New configuration');
   await editor.locator('.editable-screenshots-editor-bar').getByRole('button', { name: 'Preview comparison' }).click();
@@ -246,6 +259,8 @@ export async function checkComparison(page) {
   });
   assert.match(path, /\.png$/);
   assert.equal(await caption.inputValue(), 'Old configuration');
+  assert.equal(await source.count(), 0, 'Reopened comparisons are independent of their source paths');
+  assert.equal(await other.getAttribute('aria-label'), 'View 2');
   assert.equal(await layout.inputValue(), 'vertical');
   await other.click();
   assert.equal(await caption.inputValue(), 'New configuration');
@@ -317,10 +332,13 @@ export async function checkCompactEditor(page) {
   assert.equal(await editor.locator('.es-usage-list li').count(), 301);
   assert.match(await editor.locator('.es-usage-list li').first().innerText(), /Selected/);
   assert.equal(await panel.isVisible(), false);
+  const writing = editor.locator('.es-instructions-toggle');
+  assert.equal(await writing.getAttribute('aria-pressed'), 'false');
   assert.ok(await exposed(editor.locator('button[aria-keyshortcuts="Control+S"]')), 'Usage pushed Save out of view');
   assert.ok((await stage.boundingBox()).height >= height, 'Usage shrank the work area');
   await page.keyboard.press('Escape');
   await caption.waitFor();
+  assert.equal(await writing.getAttribute('aria-pressed'), 'true');
   assert.ok(await showUsage.evaluate(button => button === document.activeElement));
   assert.equal(await caption.inputValue(), draft);
   assert.equal(await body.evaluate(el => el.scrollTop), position);
@@ -351,7 +369,7 @@ export async function checkCompactEditor(page) {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
-// Run last. The test deliberately redacts a shared image and inserts text in the disposable guide.
+// The test deliberately redacts a shared image and inserts text in the disposable guide.
 export async function checkEditorSafety(page) {
   const editor = page.locator('.editable-screenshots-modal');
   const dialog = page.locator('.es-unsaved');
@@ -364,6 +382,24 @@ export async function checkEditorSafety(page) {
   };
   const draft = 'Check VLAN 7 · München';
   await open('write-screenshot-caption');
+  const toolbar = editor.locator('.editable-screenshots-editor-bar');
+  const writing = toolbar.getByRole('button', { name: /^Instructions/ });
+  const labels = toolbar.locator('.editable-screenshots-pins .editable-screenshots-button-label:visible');
+  await labels.first().waitFor();
+  assert.equal(await labels.count(), 6);
+  assert.equal(await writing.getAttribute('aria-keyshortcuts'), 'Control+Shift+I');
+  assert.equal(await writing.getAttribute('aria-pressed'), 'true');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await writing.locator('kbd').waitFor();
+  assert.equal(await writing.locator('kbd').innerText(), 'Ctrl+Shift+I');
+  await writing.click();
+  assert.equal(await writing.getAttribute('aria-pressed'), 'false');
+  await page.setViewportSize({ width: 800, height: 600 });
+  await labels.first().waitFor({ state: 'hidden' });
+  await writing.click();
+  assert.equal(await writing.getAttribute('aria-pressed'), 'true');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await labels.first().waitFor();
   const field = editor.getByRole('textbox', { name: 'Caption', exact: true });
   await field.fill(draft);
   await editor.getByText('Unsaved changes').waitFor();
@@ -410,4 +446,59 @@ export async function checkEditorSafety(page) {
   assert.equal(await page.locator('.es-redaction-warning:visible').count(), 0);
   await button('Everywhere').click();
   await editor.waitFor({ state: 'hidden' });
+}
+
+// Run last. Change an unresolved embed in the disposable guide without opening a folder picker.
+export async function checkExportReturn(page) {
+  const review = page.locator('.editable-screenshots-export');
+  const run = () => page.evaluate(() => {
+    const leaf = app.workspace.getLeavesOfType('markdown')[0];
+    app.workspace.setActiveLeaf(leaf, { focus: true });
+    return app.commands.executeCommandById('editable-screenshots:export-documentation-for-print');
+  });
+  await page.evaluate(() => {
+    const ed = app.workspace.getLeavesOfType('markdown')[0].view.editor;
+    ed.replaceRange('![[Captures/shot-0030.webp]]\n', { line: 1, ch: 0 });
+  });
+  const format = review.getByLabel('Export format');
+  const layout = review.getByLabel('Screenshot sequences');
+  assert.ok(await run());
+  await format.selectOption('zip');
+  await layout.selectOption('sheet');
+  await review.getByRole('button', { name: 'Review before export' }).click();
+  const missing = review.locator('.editable-screenshots-review-item').filter({ hasText: 'Missing/lost-0001.png' });
+  const link = missing.getByRole('button');
+  await link.waitFor();
+  const destination = review.getByRole('button', { name: 'Choose destination…' });
+  assert.ok(await destination.evaluate(el => {
+    const { left, bottom, width } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(left + width / 2, bottom - 2));
+  }), 'Export actions are clipped');
+  await link.click();
+  await review.waitFor({ state: 'hidden' });
+  const line = await page.evaluate(() => {
+    const ed = app.workspace.getLeavesOfType('markdown')[0].view.editor;
+    const { line } = ed.getCursor();
+    const text = ed.getLine(line);
+    if (text.includes('Missing/lost-0001.png')) {
+      ed.replaceRange('![[Missing/rechecked.png]]', { line, ch: 0 }, { line, ch: text.length });
+    }
+    return text;
+  });
+  assert.match(line, /Missing\/lost-0001\.png/);
+  assert.ok(await run());
+  const report = review.locator('.editable-screenshots-export-review');
+  await report.getByText('Missing/rechecked.png', { exact: true }).waitFor();
+  assert.equal(await missing.count(), 0);
+  assert.match(await report.innerText(), /ZIP archive · One contact sheet per sequence/);
+  await review.getByRole('button', { name: 'Back to options' }).click();
+  assert.equal(await format.inputValue(), 'zip');
+  assert.equal(await layout.inputValue(), 'sheet');
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await review.waitFor({ state: 'hidden' });
+  assert.ok(await run());
+  await format.waitFor();
+  assert.equal(await format.inputValue(), 'folder');
+  assert.equal(await layout.inputValue(), 'stills');
+  await page.keyboard.press('Escape');
 }

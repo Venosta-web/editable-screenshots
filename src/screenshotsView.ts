@@ -342,15 +342,23 @@ export class ScreenshotsView extends ItemView {
       }
     }
     const actions = row.createDiv({ cls: 'es-browser-actions' });
-    iconButton(actions, 'pencil', `${t.editScreenshot} · ${item.path}`, () => this.choose(item, true));
+    const edit = iconButton(actions, 'pencil', `${t.editScreenshot} · ${item.path}`, () => this.choose(item, true));
     const label = item.reviewVersions ? t.reviewEarlier : t.screenshotDetails;
     const details = iconButton(actions, 'clipboard-check', `${label} · ${item.path}`, () => {
       const file = this.app.vault.getFileByPath(item.path);
       if (file) this.host.details(file);
     });
-    if (item.reviewVersions) {
+    // Name one next step. A missing Original cannot be recovered by entering the editor.
+    const { filter } = this;
+    if (item.reviewVersions || filter === 'versions' || filter === 'outdated' || filter === 'older'
+      || (filter === 'all' && item.outdated)) {
       details.setText(t.reviewAction);
-      details.addClass('es-review-action');
+      details.addClass('es-browser-next');
+    } else if (filter === 'outside' || filter === 'reversible') {
+      edit.setText(t.editAction);
+      edit.addClass('es-browser-next');
+    } else if (filter !== 'all' || item.status === 'missing' || item.unchecked || item.pending || item.outside || item.reversible) {
+      info.createSpan({ cls: 'es-browser-next', text: action });
     }
   }
 

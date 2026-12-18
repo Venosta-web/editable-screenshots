@@ -74,13 +74,48 @@ it('plans an export from the active editor and reads finished attachments only o
   expect(readBinary).toHaveBeenCalledExactlyOnceWith({ path: 'a.png' });
   host.closed();
   const position = exportPlan.review.placeholders.get('gone.jpg')!;
-  host.returnToGuide(position);
+  host.returnToGuide(position, { format: 'zip', layout: 'sheet' });
   expect(editor.setCursor).toHaveBeenCalledWith({ line: 0, ch: getValue().indexOf('![[gone.jpg]]') });
   expect(editor.focus).toHaveBeenCalledOnce();
   expect(command(true)).toBe(true);
   const print = registered.get('export-documentation-for-print')!.checkCallback!;
   expect(print(false)).toBe(true);
   expect(vi.mocked(ExportModal).mock.calls[1]![2].mode).toBe('stills');
+});
+
+it('resumes only a paused review of this note with the same command and reads live edits again', async () => {
+  const { registered, active } = await setup();
+  const file = { path: 'Guide.md' };
+  const editor = { getValue: vi.fn(() => '![[gone.jpg]]') };
+  const view = { file, editor, getMode: () => 'source' };
+  active.mockReturnValue(view);
+  const open = (id = 'export-documentation-for-print') => {
+    const run = registered.get(id)!.checkCallback!;
+    expect(run(true)).toBe(true);
+    expect(run(false)).toBe(true);
+    return vi.mocked(ExportModal).mock.lastCall![2];
+  };
+  const options = { format: 'zip', layout: 'sheet' } as const;
+  const first = open();
+  expect((await first.guide())().missing).toEqual(['gone.jpg']);
+  first.closed();
+  first.returnToGuide(undefined, options);
+  for (const other of [{ path: 'Other.md' }, { path: file.path }]) {
+    view.file = other;
+    const separate = open();
+    expect(separate.resume).toBeUndefined();
+    separate.closed();
+  }
+  view.file = file;
+  const regular = open('export-documentation');
+  expect(regular.resume).toBeUndefined();
+  regular.closed();
+  editor.getValue.mockReturnValue('![[a.png]]');
+  const resumed = open();
+  expect(resumed.resume).toEqual(options);
+  expect((await resumed.guide())().missing).toEqual([]);
+  resumed.closed();
+  expect(open().resume).toBeUndefined();
 });
 
 describe('Screenshot commands at the cursor', () => {
