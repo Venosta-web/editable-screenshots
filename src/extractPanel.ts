@@ -20,6 +20,7 @@ export interface ExtractionActions {
 export class ExtractPanel {
   readonly root: HTMLElement;
   private readonly field: HTMLTextAreaElement;
+  private readonly source: HTMLElement;
   private readonly preview: HTMLCanvasElement;
   private readonly status: HTMLElement;
   private readonly retry: HTMLButtonElement;
@@ -50,7 +51,7 @@ export class ExtractPanel {
     setIcon(dismiss, 'x');
     dismiss.addEventListener('click', close);
     this.status = this.root.createDiv({ cls: 'editable-screenshots-extract-status', attr: { role: 'status' } });
-    const source = this.root.createDiv({ cls: 'editable-screenshots-extract-source', attr: { tabindex: '0' } });
+    const source = this.source = this.root.createDiv({ cls: 'editable-screenshots-extract-source', attr: { tabindex: '0' } });
     this.preview = source.createEl('canvas', { attr: { role: 'img', 'aria-label': t.extractSelection } });
     const label = this.root.createEl('label', { text: t.extractResult });
     this.field = label.createEl('textarea', {
@@ -104,6 +105,7 @@ export class ExtractPanel {
   toggle(open: boolean): void {
     this.reset();
     this.root.toggleClass('is-open', open);
+    this.root.parentElement?.toggleClass('is-extract-open', open);
     this.root.toggle(open);
   }
 
@@ -122,6 +124,7 @@ export class ExtractPanel {
     this.area = undefined;
     this.preview.width = 0;
     this.preview.height = 0;
+    this.source.hide();
     this.field.value = '';
     this.field.rows = 8;
     this.field.disabled = true;
@@ -142,7 +145,10 @@ export class ExtractPanel {
     this.request = request;
     this.status.setText(this.t.extractReading);
     try {
-      const text = await this.extraction.read(area, this.preview, request.signal);
+      const reading = this.extraction.read(area, this.preview, request.signal);
+      // The selection is drawn before the text is read, so the source can show while recognition runs.
+      this.source.toggle(this.preview.width > 0);
+      const text = await reading;
       if (request.signal.aborted) return;
       this.field.value = text;
       this.field.disabled = false;

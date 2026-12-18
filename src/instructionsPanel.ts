@@ -87,6 +87,7 @@ export class InstructionsPanel {
     this.request++;
     this.open = false;
     this.root.toggleClass('is-open', false);
+    this.root.parentElement?.toggleClass('is-instructions-open', false);
     this.root.hide();
   }
 
@@ -95,6 +96,7 @@ export class InstructionsPanel {
     const request = ++this.request;
     this.open = true;
     this.root.toggleClass('is-open', true);
+    this.root.parentElement?.toggleClass('is-instructions-open', true);
     this.root.toggle(true);
     this.prefix = undefined;
     this.status.setText(destination ? this.t.loading : this.t.captionNeedsNote);

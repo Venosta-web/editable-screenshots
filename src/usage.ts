@@ -53,6 +53,7 @@ export class Usage {
     this.button.setText(`${label} · ${this.summary}`);
     this.button.setAttribute('aria-expanded', String(expanded));
     this.panel.toggleClass('is-open', expanded);
+    this.panel.parentElement?.toggleClass('is-usage-open', expanded);
     this.panel.toggle(expanded);
     this.onToggle(expanded);
   }
