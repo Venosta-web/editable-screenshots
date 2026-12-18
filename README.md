@@ -283,7 +283,12 @@ Frames of different sizes aren't scaled. The widest Frame sets the width and the
 
 Open the guide and run **Export documentation** from the command palette. Expand **images/** to check the file list. The preview flags missing and excluded attachments. You can cancel to fix them or continue with text placeholders.
 
-Select **Choose destination** and pick a parent folder outside the vault. For `Setup.md`, the plugin creates `Setup/Setup.md` and `Setup/images/`. Share the entire `Setup` folder. A Markdown reader can open the guide offline using the relative image links. If `Setup` already exists, the next copy goes into `Setup (2)`. Cancelling leaves the source and earlier copies intact.
+Choose an **Export format**, then select **Choose destination** and pick a parent folder outside the vault. Both formats contain the same files and use the same relative image links.
+
+- **Folder** (default) creates `Setup/Setup.md` and `Setup/images/` for a guide named `Setup.md`. Share the entire `Setup` folder.
+- **ZIP archive** creates `Setup.zip`. Extract it into a new folder before opening `Setup.md` so the `images/` folder is beside the note. The guide works offline without the plugin.
+
+If the name is taken, the next copy is called `Setup (2)` or `Setup (2).zip`. Cancelling leaves the source and earlier copies intact. If the plugin can't remove an incomplete export, it tells you which copy to discard.
 
 - The copy includes the current editor text and finished PNG, JPEG and WebP images. Repeated embeds share one copy, and images with the same filename get distinct names.
 - Originals, editable Frame files, editing data, Named versions, generated Image text sections and pending recognition records stay out of the copy.
@@ -295,14 +300,14 @@ In either export command, select **Review before export** to check the guide bef
 
 Expand the groups under **Excluded from this copy** to see which embeds, Originals, editing files and generated Image text sections stay behind.
 
-Select a line number to close the export and jump to that part of the guide. **Back to options** keeps your layout. You can also **Cancel** or **Choose destination** directly from the report.
+Select a line number to close the export and jump to that part of the guide. **Back to options** keeps your format and layout. You can also **Cancel** or **Choose destination** directly from the report.
 
 > [!IMPORTANT]
 > A clean report can't certify privacy. Check the finished images and read your own text before sharing. A command in a code block can still contain an old password you redacted in a screenshot.
 
 ### Print a guide or prepare a PDF
 
-Run **Export documentation for print** to start with one still per Frame. Choose a destination, open the exported folder as a vault in Obsidian, then open the copied note and choose **More options → Export to PDF**. The copy works with the plugin disabled.
+Run **Export documentation for print** to start with one still per Frame. Choose a destination and extract the ZIP if you used that format. Open the exported folder as a vault in Obsidian, then open the copied note and choose **More options → Export to PDF**. The copy works with the plugin disabled.
 
 When the guide includes Screenshot sequences, either export command lets you change the layout before choosing a destination.
 
@@ -422,5 +427,7 @@ Never create the release by hand in GitHub's "Draft a new release" form: that ma
 ## License
 
 MIT
+
+ZIP export bundles [zip.js](https://github.com/gildas-lormeau/zip.js) (BSD 3-Clause License).
 
 Text recognition bundles [Tesseract.js](https://github.com/naptha/tesseract.js) and [Tesseract.js-core](https://github.com/naptha/tesseract.js-core) (Apache License 2.0), and its Language data release holds language data from [tessdata](https://github.com/tesseract-ocr/tessdata_best) (Apache License 2.0).

@@ -227,6 +227,11 @@
   max-width: 100%;
 }
 
+.editable-screenshots-export-mode + .editable-screenshots-export-mode,
+.editable-screenshots-export-mode + .editable-screenshots-export-files {
+  margin-top: var(--size-4-3);
+}
+
 .editable-screenshots-export-mode + p {
   margin-top: var(--size-4-1);
 }

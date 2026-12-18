@@ -25,9 +25,11 @@ in [ADR 9](0009-publish-language-data-in-a-release-of-its-own.md).
 
 ## Consequences
 
-Create a fresh folder on every run. Write the Markdown last so its local image links have targets.
-If the author cancels or a write fails, remove only entries created for this run. Report incomplete
-cleanup if another file or a change in permissions prevents it.
+Create a fresh folder or ZIP in the selected directory on every run. Both formats consume the same
+files in order, with the Markdown last so its local image links have targets. Stream the ZIP to one
+writable file and close it only after the central directory is complete. If the author cancels or a
+write fails, remove only entries created for this run. Report incomplete cleanup if another file or
+a change in permissions prevents it.
 
 Export requires a window that supports the directory picker. The author still needs to review
 the finished images and authored text, including properties, comments and commands, before sharing.

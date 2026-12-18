@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSyn
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipReader } from '@zip.js/zip.js/lib/zip-core-custom.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportFolder, IncompleteExport } from '../src/exportFolder';
+import { reviewExport } from '../src/exportReview';
 import { withImageText } from '../src/imageText';
 import { prepareGuide } from '../src/portableExport';
 import { IncompleteSequence, inspectSequences, sheetLayout } from '../src/sequenceExport';
@@ -180,7 +182,7 @@ describe('Sequence layouts', () => {
 });
 
 // Exercise the browser directory contract against real files in a disposable folder.
-function directory(path: string, failWrite?: string): FileSystemDirectoryHandle {
+function directory(path: string, failWrite?: string, failClose = false): FileSystemDirectoryHandle {
   return {
     name: basename(path),
     async getDirectoryHandle(name: string, options?: { create?: boolean }) {
@@ -188,17 +190,22 @@ function directory(path: string, failWrite?: string): FileSystemDirectoryHandle 
       if (!existsSync(target) && options?.create) mkdirSync(target);
       if (!existsSync(target)) throw new DOMException('Missing', 'NotFoundError');
       if (!statSync(target).isDirectory()) throw new DOMException('File', 'TypeMismatchError');
-      return directory(target, failWrite);
+      return directory(target, failWrite, failClose);
     },
     async getFileHandle(name: string) {
       const target = join(path, name);
       writeFileSync(target, '', { flag: 'wx' });
-      return { name, createWritable: async () => ({
-        write: async (bytes: ArrayBuffer | string) => {
+      const chunks: Uint8Array[] = [];
+      return { name, kind: 'file', getFile: async () => statSync(target), createWritable: async () => ({
+        write: async (bytes: Uint8Array) => {
           if (name === failWrite) throw new DOMException('No space', 'QuotaExceededError');
-          writeFileSync(target, typeof bytes === 'string' ? bytes : new Uint8Array(bytes));
+          chunks.push(bytes.slice());
         },
-        close: async () => {}, abort: async () => {},
+        close: async () => {
+          if (failClose) throw new DOMException('Could not commit', 'NotAllowedError');
+          writeFileSync(target, Buffer.concat(chunks));
+        },
+        abort: async () => {},
       }) };
     },
     async removeEntry(name: string) {
@@ -209,7 +216,22 @@ function directory(path: string, failWrite?: string): FileSystemDirectoryHandle 
   } as unknown as FileSystemDirectoryHandle;
 }
 
-describe('Export folder', () => {
+// Read the archive as a recipient would, verifying each entry's checksum before comparing bytes.
+async function extract(file: string, root: string) {
+  const zip = new ZipReader(new Uint8ArrayReader(readFileSync(file)), { useWebWorkers: false, checkCrc32: true });
+  try {
+    for (const entry of await zip.getEntries()) {
+      expect(entry.filename).toMatch(/^(?:images\/(?:[^/\\]+)?|[^/\\]+\.md)$/);
+      const target = join(root, entry.filename);
+      if (entry.directory) mkdirSync(target);
+      else writeFileSync(target, await entry.getData(new Uint8ArrayWriter()), { flag: 'wx' });
+    }
+  } finally {
+    await zip.close();
+  }
+}
+
+describe('Portable export destinations', () => {
   const dirs: string[] = [];
   function destination() {
     const root = mkdtempSync(join(tmpdir(), 'portable-guide-'));
@@ -217,12 +239,115 @@ describe('Export folder', () => {
     return root;
   }
   afterEach(() => {
+    vi.unstubAllGlobals();
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
   const guide = plan('![[a/Größe 1.png]] ![[b/Größe 1.png]]\n![[a/Größe 1.png]] ![[steps.webp]]\n![[Backups/hidden.png]]');
   const bytes = [fixture('still.png'), fixture('animated.png'), fixture('animated.webp')];
   const read = async (path: string) => new Uint8Array(bytes[guide.images.findIndex(image => image.source === path)]!).buffer;
+
+  it.each(['animated', 'stills', 'sheet'] as const)('extracts the same files and bytes with or without review (%s)', async mode => {
+    // Node has no WebCodecs or OffscreenCanvas. Give the real sequence exporter two distinct decoded Frames.
+    vi.stubGlobal('ImageDecoder', class {
+      tracks = { ready: Promise.resolve(), selectedTrack: { frameCount: 2 } };
+      async decode({ frameIndex }: { frameIndex: number }) {
+        return { complete: true, image: { displayWidth: 160, displayHeight: 100, frameIndex, close() {} } };
+      }
+      close() {}
+    });
+    vi.stubGlobal('OffscreenCanvas', class {
+      frame = 0;
+      getContext() { return this; }
+      fillRect() {}
+      fillText() {}
+      drawImage(image: { frameIndex: number }) { this.frame = image.frameIndex; }
+      async convertToBlob() { return new Blob([new Uint8Array(bytes[this.frame]!)]); }
+    });
+    const root = destination();
+    const { signal } = new AbortController();
+    const build = prepareGuide(note, [
+      '![[a/Größe 1.png]] ![[b/Größe 1.png]]', '![[a/Größe 1.png]]', '![[steps.webp]]',
+      '<!-- image-text-pending: 7 screenshot: steps.webp -->', '> [!image-text]- Image text', '> private OCR',
+      '', '![[Backups/hidden.png]] ![[missing.png]]', '```sh', 'echo Grüße', '```',
+    ].join('\r\n'), link => link === 'missing.png' ? null : link, 'Backups', t);
+    const sequences = await inspectSequences(build().images, { read, inventory: async () => null }, signal);
+    const selected = build(mode, sequences);
+    const folder = join(root, await exportFolder(directory(root), selected, read, signal, () => {}));
+    const paths = (dir: string) => readdirSync(dir, { recursive: true, encoding: 'utf8' }).sort();
+    for (const review of [false, true]) {
+      if (review) {
+        const report = await reviewExport(selected, {
+          inspect: async () => ({ reversible: true, excluded: ['Backups/hidden.json'] }),
+        }, signal);
+        expect(report.findings.pending).toHaveLength(1);
+      }
+      const name = await exportFolder(directory(root), selected, read, signal, () => {}, 'zip');
+      const extracted = destination();
+      await extract(join(root, name), extracted);
+      expect(paths(extracted)).toEqual(paths(folder));
+      for (const path of paths(folder)) {
+        if (path !== 'images') expect(readFileSync(join(extracted, path))).toEqual(readFileSync(join(folder, path)));
+      }
+      const file = pathToFileURL(join(extracted, selected.folder + '.md'));
+      const text = readFileSync(file, 'utf8');
+      expect(text).toContain('echo Grüße');
+      expect(text).not.toMatch(/private OCR|image-text-pending|Backups/);
+      const links = [...text.matchAll(/!\[.*?\]\((.*?)\)/g)];
+      expect(links).toHaveLength(mode === 'stills' ? 5 : 4);
+      for (const link of links) expect(existsSync(new URL(link[1]!, file))).toBe(true);
+    }
+  });
+
+  it('reserves names taken by files or directories and includes an empty images folder', async () => {
+    const root = destination(), extracted = destination();
+    writeFileSync(join(root, guide.folder + '.zip'), 'existing');
+    mkdirSync(join(root, guide.folder + ' (2).zip'));
+    const name = await exportFolder(directory(root), plan('Text only'), read, new AbortController().signal, () => {}, 'zip');
+    expect(name).toBe(guide.folder + ' (3).zip');
+    await extract(join(root, name), extracted);
+    expect(readdirSync(extracted)).toEqual([guide.folder + '.md', 'images']);
+    expect(readFileSync(join(extracted, guide.folder + '.md'), 'utf8')).toBe('Text only');
+    expect(readFileSync(join(root, guide.folder + '.zip'), 'utf8')).toBe('existing');
+  });
+
+  it.each(['before', 'midway', 'write', 'close', 'source'])('never publishes a failed ZIP (%s)', async failure => {
+    const root = destination();
+    const previous = guide.folder + '.zip';
+    const next = guide.folder + ' (2).zip';
+    writeFileSync(join(root, previous), 'earlier archive');
+    const controller = new AbortController();
+    if (failure === 'before') controller.abort();
+    const load = vi.fn(async (path: string) => {
+      if (path === guide.images[1]!.source) {
+        if (failure === 'source') throw new Error('Removed during export');
+        if (failure === 'midway') controller.abort();
+      }
+      return read(path);
+    });
+    const parent = directory(root, failure === 'write' ? next : undefined, failure === 'close');
+    await expect(exportFolder(parent, guide, load, controller.signal, () => {}, 'zip')).rejects.toThrow();
+    if (failure === 'midway') expect(load).toHaveBeenCalledTimes(2);
+    if (failure === 'close') expect(load).toHaveBeenCalledTimes(3);
+    expect(readdirSync(root)).toEqual([previous]);
+    expect(readFileSync(join(root, previous), 'utf8')).toBe('earlier archive');
+  });
+
+  it('leaves a ZIP alone if another writer replaces it while the export is in progress', async () => {
+    const root = destination();
+    const target = join(root, guide.folder + '.zip');
+    await expect(exportFolder(directory(root), guide, read, new AbortController().signal, (_file, done) => {
+      if (done === 1) writeFileSync(target, 'user edit');
+    }, 'zip')).rejects.toThrow('Archive changed');
+    expect(readFileSync(target, 'utf8')).toBe('user edit');
+  });
+
+  it('names the incomplete ZIP when destination access is lost during cleanup', async () => {
+    const parent = directory(destination(), guide.folder + '.zip');
+    parent.removeEntry = async () => { throw new DOMException('Permission lost', 'NotAllowedError'); };
+    await expect(exportFolder(parent, guide, read, new AbortController().signal, () => {}, 'zip'))
+      .rejects.toMatchObject({ destination: guide.folder + '.zip' });
+  });
 
   it('rolls back earlier files if an animation changes between preview and writing', async () => {
     const root = destination();
