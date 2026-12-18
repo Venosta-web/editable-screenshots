@@ -70,7 +70,8 @@ describe('Screenshots collection', () => {
     expect(await scan('note')).toMatchObject([{ path: 'a.png', total: 3 }]);
     expect(source).toHaveBeenCalledTimes(4);
     for (const [change, path] of [['b.jpg', 'b.jpg'], ['Private/a.json', 'a.png'],
-      ['Private/b.jpg', 'b.jpg'], ['Private/c.frames/second.png', 'c.webp']] as const) {
+      ['Private/b.jpg', 'b.jpg'], ['Private/c.frames/second.png', 'c.webp'],
+      ['Private/b.jpg.versions/details.json', 'b.jpg']] as const) {
       inspectForCollection.mockClear();
       collection.invalidate(change);
       await scan('vault');
@@ -118,6 +119,17 @@ describe('Screenshots collection', () => {
       expect(searchCollection(rows, 'b.jpg', filter)).toEqual([]);
     }
     expect(searchCollection(rows, '', 'unused')).toMatchObject([{ path: 'Docs/deep/unused.png' }]);
+  });
+
+  it('distinguishes manual review status from versions needing a separate check', async () => {
+    const { scan, inspectForCollection } = setup();
+    inspectForCollection.mockResolvedValueOnce({ ...unedited, outdated: true, reviewedOn: '2000-01-01', versionCount: 1 })
+      .mockResolvedValueOnce({ ...unedited, reviewedOn: '1999-01-01', versionCount: 2, reviewVersions: 1 });
+    const rows = await scan('note');
+    expect(searchCollection(rows, '', 'outdated')).toEqual([rows[0]]);
+    expect(searchCollection(rows, '', 'versions')).toEqual(rows);
+    expect(searchCollection(rows, '', 'reviewVersions')).toEqual([rows[1]]);
+    expect((await scan('note')).map(row => row.reviewedOn)).toEqual(['2000-01-01', '1999-01-01']);
   });
 
   it('uses a strict modification cutoff without changing an image or marking it outdated', async () => {

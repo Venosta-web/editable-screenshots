@@ -1,16 +1,18 @@
 import type { PortableExport, ReviewPosition } from './portableExport';
 import type { ExportInspection } from './store/store';
+import type { ReviewStatus } from './store/details';
 
 export interface ReviewSource {
   inspect(path: string, missingFrames?: readonly number[]): Promise<ExportInspection>;
   /** Manual review status is optional. A file's age says nothing about whether it is outdated. */
-  isOutdated?(path: string): Promise<boolean>;
+  reviewStatus?(path: string): Promise<ReviewStatus>;
 }
 
 export interface ReviewItem {
   path: string;
   position: ReviewPosition;
   frames?: readonly number[];
+  reviewedOn?: string;
 }
 
 export type Finding = 'missing' | 'missingOriginal' | 'reversible' | 'pending' | 'outdated' | 'unchecked';
@@ -19,12 +21,14 @@ export type Exclusion = 'attachment' | 'privateFiles' | 'imageText';
 export interface ExportReport {
   findings: Record<Finding, ReviewItem[]>;
   exclusions: Record<Exclusion, ReviewItem[]>;
+  reviewed: ReviewItem[];
 }
 
 /** Work from the exact export snapshot. Never scan the vault, run OCR or pass authored text to the report. */
 export async function reviewExport(plan: PortableExport, source: ReviewSource, signal: AbortSignal): Promise<ExportReport> {
   signal.throwIfAborted();
   const { note, locations, placeholders, sections } = plan.review;
+  const reviewed: ReviewItem[] = [];
   const placeholder = (path: string): ReviewItem => ({ path, position: placeholders.get(path)! });
   const findings: ExportReport['findings'] = {
     missing: plan.missing.map(placeholder), missingOriginal: [], reversible: [], pending: [], outdated: [], unchecked: [],
@@ -58,12 +62,15 @@ export async function reviewExport(plan: PortableExport, source: ReviewSource, s
     }
     signal.throwIfAborted();
     try {
-      if (await source.isOutdated?.(image.source)) findings.outdated.push(target);
+      const status = await source.reviewStatus?.(image.source);
+      const item = status?.reviewedOn ? { ...target, reviewedOn: status.reviewedOn } : target;
+      if (status?.outdated) findings.outdated.push(item);
+      else if (status?.reviewedOn) reviewed.push(item);
     } catch {
       unchecked = true;
     }
     if (unchecked) findings.unchecked.push(target);
   }
   signal.throwIfAborted();
-  return { findings, exclusions };
+  return { findings, exclusions, reviewed };
 }

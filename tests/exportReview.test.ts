@@ -10,6 +10,19 @@ const signal = new AbortController().signal;
 const inspect = async () => ({ excluded: [] });
 
 describe('Review before export', () => {
+  it('shows manual dates once, alongside the flag if present, without exporting review or version records', async () => {
+    const plan = prepare('![[photo.png]] ![[current.png]] ![[photo.png]]')();
+    const report = await reviewExport(plan, {
+      inspect,
+      reviewStatus: async path => ({ reviewedOn: '2004-02-29', outdated: path === 'Assets/photo.png',
+        versions: [{ name: 'Private history' }] }),
+    }, signal);
+    expect(report.findings.outdated).toMatchObject([{ path: 'Assets/photo.png', reviewedOn: '2004-02-29' }]);
+    expect(report.reviewed).toMatchObject([{ path: 'current.png', reviewedOn: '2004-02-29' }]);
+    expect(JSON.stringify(report)).not.toContain('Private history');
+    expect(plan.markdown).not.toContain('2004-02-29');
+  });
+
   it('can have no findings even when an old value remains in an authored code sample', async () => {
     const example = [
       '```sh', 'connect --password old-sample-value', '![[absent.png]]',
@@ -37,7 +50,7 @@ describe('Review before export', () => {
       : { excluded: [] });
     const source: ReviewSource = {
       inspect: check,
-      isOutdated: async path => path === 'pending.webp',
+      reviewStatus: async path => ({ outdated: path === 'pending.webp' }),
     };
     const report = await reviewExport(plan, source, signal);
     expect(check).toHaveBeenCalledTimes(2);
@@ -84,9 +97,9 @@ describe('Review before export', () => {
         return { missing: path === 'gone.png', unchecked: path === 'future.jpg',
           missingOriginal: path === 'lost.png', excluded: [] };
       },
-      isOutdated: async path => {
+      reviewStatus: async path => {
         if (path === 'future.jpg') throw new Error('Review status unavailable');
-        return path === 'bad.png';
+        return { outdated: path === 'bad.png' };
       },
     }, signal);
     expect(findings.missing.map(item => item.path)).toEqual(['gone.png']);

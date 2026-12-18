@@ -269,12 +269,42 @@ the results. You can combine any filter with a search.
 - **Reversible pixelation** warns that the Original can still show the pixels beneath a pixelated area.
 - **Modified before…** uses the finished image’s last modification date. The cutoff defaults to
   one year ago. Choose any date to review older captures. Age never marks a screenshot outdated.
+- **Marked outdated** finds screenshots an author flagged. **Named versions** finds screenshots
+  with saved copies. **Versions to review** narrows these to copies awaiting a redaction check.
 - **Incomplete check** identifies results where a note, image or editing record couldn’t be checked.
   Refresh to retry.
 
 The sidebar reads editing records and compares finished images with saved Fingerprints when
 available. Thumbnails load as they come into view. Browsing and cancelling a scan leave vault files
 unchanged. Refresh to restart a cancelled scan.
+
+### Record a review
+
+Choose **Review and versions** from the screenshot’s context menu or use the clipboard icon in
+the sidebar. Enter a date or choose **Today**. You can also select **Mark as outdated**. Choose
+**Save review** to apply either change. To remove a date, choose **Clear date** and save.
+Uncheck the flag and save to clear it independently.
+
+The review follows the image when you rename it in Obsidian. Every note that embeds it shares
+the same status. Browsing, editing and exporting leave the review date alone.
+
+### Keep a named version
+
+Before replacing a screenshot, open **Review and versions**, enter a name such as `Before migration`
+and choose **Save named version**. This keeps the finished image with its current crop and marks.
+Ordinary saves and replacements create no history. Use **Preview** to inspect a saved image.
+**Create separate image** makes a new attachment beside the current one and leaves the current
+image intact. The new attachment can be indexed and exported like any other screenshot.
+
+The plugin stores review details and named versions in `<filename>.versions` inside the Originals
+folder. Anyone with access to the vault can read these files. Automatic text recognition and
+portable exports skip them.
+
+> [!WARNING]
+> A later redaction leaves earlier copies unchanged. A password may be in a different place in
+> each capture. Open **Versions to review** in the sidebar and preview each flagged version.
+> Check the whole image and every Frame. Only choose **Mark checked** if that version is safe to
+> reuse. Check separate attachments, backups and previously shared exports independently.
 
 ## Review a guide
 
@@ -326,7 +356,7 @@ If the name is taken, the next copy is called `Setup (2)` or `Setup (2).zip`. Ca
 
 ### Review before export
 
-In either export command, select **Review before export** to check the guide before choosing a destination. The report lists missing files, Reversible pixelation, Pending recognition and any editing data it couldn't check. It includes screenshots marked outdated when that information is available.
+In either export command, select **Review before export** to check the guide before choosing a destination. The report lists missing files, Reversible pixelation, Pending recognition and any editing data it couldn't check. **Marked outdated** shows flags with any recorded review dates. Expand **Review dates** to see dates for other screenshots.
 
 Expand the groups under **Excluded from this copy** to see which embeds, Originals, editing files and generated Image text sections stay behind.
 

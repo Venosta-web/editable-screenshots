@@ -560,7 +560,69 @@ async function checkSequenceExport() {
   }
 }
 
+async function checkNamedVersions() {
+  const storage = new MemoryStorage();
+  const store = new ScreenshotStore(storage, renderer, () => ({
+    originalsFolder: '_originals', pixelation: 'reversible',
+    stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+  }));
+  const path = 'migration.png';
+  const images = new Set<ImageBitmap>();
+  const capture = async (x: number) => {
+    const ctx = surface();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 64, 40);
+    ctx.fillStyle = '#ff0000';
+    ctx.fillRect(x, 8, 8, 8);
+    const blob = await new Promise<Blob>(resolve => ctx.canvas.toBlob(blob => resolve(blob!)));
+    const shot = await store.frameFromBytes(await blob.arrayBuffer(), 'image/png');
+    images.add(shot.image);
+    const state = emptyAnnotations();
+    state.crop = { x: 0, y: 0, w: 48, h: 40 };
+    state.marks.push({ type: 'redact', x, y: 8, w: 8, h: 8, fill: '#000000' });
+    return { shot, state };
+  };
+  const verify = async (bytes: ArrayBuffer, field: number) => {
+    const bitmap = await renderer.decode(bytes, 'image/png');
+    images.add(bitmap);
+    assert(bitmap.width === 48, 'A version included pixels outside the Crop');
+    const ctx = surface();
+    ctx.drawImage(bitmap, 0, 0);
+    for (const x of [4, 36]) for (let y = 8; y < 16; y++) {
+      const pixels = ctx.getImageData(x, y, 8, 1).data;
+      assert(pixels.every((byte, i) => byte === (i % 4 === 3 || x !== field ? 255 : 0)),
+        'The version exposed a field or covered the wrong location');
+    }
+    checked++;
+  };
+  try {
+    const first = await capture(4);
+    await store.saveDraft(path, { frames: [first], interval: 1000 }, () => {});
+    images.add(first.shot.image);
+    await store.details.capture(path, 'Before migration');
+    const version = (await store.details.read(path)).versions[0]!;
+    await verify(await store.details.version(path, version.id), 4);
+    const { frames, still } = await store.load(path);
+    for (const frame of frames) images.add(frame.image);
+    const second = await capture(36);
+    const saved = await store.save(path, { frames: [second], interval: 1000, replacement: still });
+    images.add(second.shot.image);
+    const data = await store.details.read(path);
+    assert(saved.reviewVersions === 1 && data.versions.length === 1 && data.versions[0]?.needsReview,
+      'Replacement lost the review warning or created history');
+    await verify(await storage.readScreenshot(path), 36);
+    await verify(await store.details.version(path, version.id, 'preview'), 4);
+    await store.details.checkVersion(path, version.id, data.revision!);
+    const copy = await store.copyVersion(path, version.id);
+    await verify(await storage.readScreenshot(copy), 4);
+    await verify(await storage.readScreenshot(path), 36);
+  } finally {
+    for (const image of images) image.close();
+  }
+}
+
 async function run() {
+  await checkNamedVersions();
   await checkSequenceExport();
   await checkExtraction();
   await checkSpotlight();

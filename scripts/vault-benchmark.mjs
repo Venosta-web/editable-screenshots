@@ -188,10 +188,21 @@ async function benchmark(root, executable) {
     const page = await connect(child);
     const { pid, userAgent } = await ready(page, vault);
     if (values.sidebar) {
-      const { checkSidebar } = await import('./check-sidebar.mjs');
+      const { checkSidebar, checkDetails } = await import('./check-sidebar.mjs');
       await checkSidebar(page, manifest);
       assert.deepEqual(snapshot(vault).hashes, before.hashes, 'Unexpected vault changes');
       console.log('Sidebar checks passed. Vault contents unchanged.');
+      await checkDetails(page);
+      const after = snapshot(vault).hashes;
+      const added = Object.keys(after).filter(path => !(path in before.hashes));
+      const prefix = 'Captures/_originals/shot-0003.png.versions/';
+      assert.equal(added.length, 2);
+      assert.ok(added.includes(prefix + 'details.json'));
+      assert.ok(added.some(path => path.startsWith(prefix) && path.endsWith('.bin') &&
+        after[path] === before.hashes['Captures/shot-0003.png']));
+      for (const path of added) delete after[path];
+      assert.deepEqual(after, before.hashes, 'Unexpected changes after review');
+      console.log('Review and version checks passed. Only the requested records were created.');
       return;
     }
     const machine = {

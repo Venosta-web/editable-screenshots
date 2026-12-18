@@ -55,6 +55,8 @@ creates a separate profile and vault.
 See the [vault benchmark](docs/vault-benchmark.md) for the expected findings, measurement method and
 results. With the same executable, run `npm run test:sidebar` to check each filter against a fresh
 copy of the collection, including navigation, cancellation, thumbnail reads and unchanged vault files.
+After checking that browsing left the vault intact, it records a review, creates and previews a
+Named version, checks the export report and verifies that only the requested files appeared.
 Run the OCR benchmark separately.
 
 ## OCR quality benchmark
