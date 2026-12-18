@@ -57,7 +57,8 @@ export async function benchmarkEngine({ windows, langPath, psm, prepare, minConf
         return native.start(codes);
       },
       async read(pixels, encodeImage = encode) {
-        const png = encodeImage(prepareForOcr(pixels, prepare ?? windowsPrepare));
+        const options = typeof prepare === 'function' ? prepare(languages, pixels) : prepare ?? windowsPrepare;
+        const png = encodeImage(prepareForOcr(pixels, options));
         return textFromLines(await native.recognize(languages, png), minConfidence);
       },
       terminate: () => native.terminate(),

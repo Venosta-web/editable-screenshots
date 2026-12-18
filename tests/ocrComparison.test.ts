@@ -1,7 +1,11 @@
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import { describe, expect, it, vi } from 'vitest';
-import { comparisonCases, comparisonTables, measure, repeats, total, windowsUnavailable, type Fixture } from '../scripts/ocr-comparison';
-import { areaMargin } from '../src/ocr/prepare';
+import {
+  comparisonCases, comparisonTables, measure, repeats, selectiveScale, total, windowsUnavailable, type Fixture, type Run,
+} from '../scripts/ocr-comparison';
+import { areaMargin, windowsPrepare } from '../src/ocr/prepare';
 
 const dialog = { file: 'dialog.png', words: 'Über Filter', languages: ['eng', 'deu'] };
 const search = { ...dialog, phrases: ['filter ÜBER', 'Filter.xlsx'] };
@@ -55,6 +59,13 @@ describe('same-device OCR comparison', () => {
       expect(run.startupMs).toBe(100);
       expect(total([run])).toMatchObject({ ms: 10, reads: [8, 10, 12] });
       expect(total([run, run])).toMatchObject({ ms: 20, reads: [16, 20, 24] });
+      const slower = engine('de-DE');
+      slower.read.mockImplementation(() => { vi.advanceTimersByTime(21); return Promise.resolve('Filter'); });
+      const candidate = await measure(slower, cases, pixels, true);
+      const report = comparisonTables([{
+        cases: comparisonCases([], [], [dialog]), runs: { Candidate: candidate, 'Windows OCR': run },
+      }]);
+      expect(report).toContain('| Relative to Windows OCR | 2.100× | 1.000× |');
     } finally {
       vi.useRealTimers();
     }
@@ -93,6 +104,42 @@ describe('same-device OCR comparison', () => {
 });
 
 describe('Windows preparation candidates', () => {
+  it('keeps the original scale for second languages and images too large for a full 3× enlargement', () => {
+    const small = { width: 500, height: 215 };
+    expect(selectiveScale(['deu', 'eng'], small)).toEqual(windowsPrepare);
+    expect(selectiveScale(['eng', 'fra'], small)).toEqual(windowsPrepare);
+    expect(selectiveScale(['eng'], { width: 1920, height: 1080 })).toEqual(windowsPrepare);
+    expect(selectiveScale(['eng'], { width: 720, height: 1334 })).toEqual(windowsPrepare);
+    expect(selectiveScale(['eng'], { width: 1333, height: 720 })).toEqual({ ...windowsPrepare, maxScale: 3 });
+    expect(selectiveScale(['eng'], small)).toEqual({ ...windowsPrepare, maxScale: 3 });
+  });
+
+  const folder = new URL('./fixtures/ocr/', import.meta.url);
+  const manifest = (name: string) => JSON.parse(readFileSync(new URL(`${name}.json`, folder), 'utf8')) as Fixture[];
+
+  it.skipIf(process.platform !== 'win32')('reads every German dialog word and adds none with selective scaling', async t => {
+    const fixture = comparisonCases(manifest('quality-cases'), []).find(f => f.file === '19-german-dialog.png')!;
+    const images = new Map([[fixture.file, readFileSync(new URL(fixture.file, folder))]]);
+    const worker = new Worker(new URL('../scripts/ocr-compare-worker.mjs', import.meta.url), {
+      execArgv: ['--experimental-strip-types'],
+      workerData: { windows: true, selective: true, cases: [fixture], images },
+    });
+    try {
+      const [run] = await once(worker, 'message') as [Run];
+      if (run.error?.startsWith('requested de,') || run.error === 'failed during startup') {
+        t.skip('German Windows OCR unavailable');
+      }
+      expect(run.error).toBeUndefined();
+      const score = run.scores.get(fixture.file)!;
+      expect(score.found).toBe(score.expected);
+      expect(score.accented.found).toBe(score.accented.expected);
+      expect(score.extra).toBe(0);
+      expect(score.junk).toBe(0);
+    } finally {
+      await worker.terminate();
+    }
+  }, 30_000);
+
   const area = { x: 1, y: 0, w: 1, h: 1 };
   const image = () => ({ width: 2, height: 1, data: new Uint8ClampedArray([0, 0, 0, 0, 1, 1, 1, 1]) });
   const scoped = comparisonCases([], [], [{
@@ -100,9 +147,6 @@ describe('Windows preparation candidates', () => {
   }]);
 
   it('counts the shared images once and requires identifiers to come from the transcription', () => {
-    const manifest = (name: string) => JSON.parse(readFileSync(
-      new URL(`./fixtures/ocr/${name}.json`, import.meta.url), 'utf8',
-    )) as Fixture[];
     const fixtures = comparisonCases(manifest('quality-cases'), manifest('cases'), manifest('exact-cases'));
     expect(fixtures).toHaveLength(26);
     for (const fixture of fixtures) {

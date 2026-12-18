@@ -1,4 +1,4 @@
-import { areaPixels, type Area, type Pixels } from '../src/ocr/prepare.ts';
+import { areaPixels, windowsPrepare, type Area, type Pixels } from '../src/ocr/prepare.ts';
 import { readingOrder } from '../src/ocr/readingOrder.ts';
 import { windowsLanguagePrefixes } from '../src/ocr/windowsOcr.ts';
 import { scoreExact } from './ocr-exact-score.ts';
@@ -58,6 +58,14 @@ interface Engine {
 }
 
 export const repeats = 3;
+
+/** Benchmark only. Keep the existing pixels for second languages and avoid fractional enlargements. */
+export function selectiveScale(languages: string[], { width, height }: Pick<Pixels, 'width' | 'height'>) {
+  const englishOnly = languages.length === 1 && languages[0] === 'eng';
+  return englishOnly && Math.max(width, height) * 3 <= windowsPrepare.targetSide
+    ? { ...windowsPrepare, maxScale: 3 }
+    : windowsPrepare;
+}
 
 function scopedPixels(entry: Fixture, pixelsOf: (file: string) => Pixels): Pixels {
   const image = pixelsOf(entry.file);
@@ -213,6 +221,7 @@ const exactMetrics: Metric[] = [
 export function comparisonTables(groups: Group[]): string {
   const names = Object.keys(groups[0]!.runs);
   const totals = names.map(name => total(groups.map(g => g.runs[name]!)));
+  const baseline = totals[names.indexOf('Windows OCR')];
   const exact = groups.some(group => group.cases.some(entry => entry.exact));
   const columns = exact ? [...metrics, ...exactMetrics] : metrics;
   const row = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`;
@@ -221,6 +230,8 @@ export function comparisonTables(groups: Group[]): string {
     row(['Total', ...names]),
     row(['---', ...names.map(() => '---:')]),
     ...columns.map(([label, value]) => row([label, ...totals.map(s => s ? value(s) : 'Incomplete')])),
+    ...(exact && baseline?.ms ? [row(['Relative to Windows OCR', ...totals.map(s =>
+      s ? `${(s.ms / baseline.ms).toFixed(3)}×` : 'Incomplete')])] : []),
     '',
     exact ? 'Identifiers are a subset of exact terms. A dash means the check does not apply.'
       : 'Each cell below shows **Windows OCR · Tesseract**. A dash means no expected phrases or accented words.',
