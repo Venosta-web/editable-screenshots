@@ -369,6 +369,52 @@ export async function checkCompactEditor(page) {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
+// Let Chromium resolve the theme's color spaces and composite translucent fills over the dialog.
+function draftButtonContrast(button) {
+  const context = document.createElement('canvas').getContext('2d');
+  const luminance = color => {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, channel => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const style = getComputedStyle(button);
+  luminance(getComputedStyle(button.closest('.modal')).backgroundColor);
+  const background = luminance(style.backgroundColor);
+  const text = luminance(style.color);
+  return (Math.max(background, text) + 0.05) / (Math.min(background, text) + 0.05);
+}
+
+async function checkDraftContrast(page, dialog) {
+  const setDark = dark => page.evaluate(enabled => {
+    document.body.classList.toggle('theme-light', !enabled);
+    document.body.classList.toggle('theme-dark', enabled);
+  }, dark);
+  const wasDark = await page.evaluate(() => document.body.classList.contains('theme-dark'));
+  const buttons = [dialog.locator('button.mod-destructive'), dialog.locator('button.mod-cta')];
+  await buttons[0].waitFor();
+  try {
+    for (const dark of [false, true]) {
+      await setDark(dark);
+      for (const button of buttons) {
+        for (const hover of [false, true]) {
+          if (hover) await button.hover();
+          else await page.mouse.move(0, 0);
+          await button.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+          const ratio = await button.evaluate(draftButtonContrast);
+          assert.ok(ratio >= 4.5,
+            `${await button.innerText()} in ${dark ? 'dark' : 'light'} mode${hover ? ' on hover' : ''} has ${ratio.toFixed(2)}:1 contrast`);
+        }
+      }
+    }
+  } finally {
+    await setDark(wasDark);
+  }
+}
+
 // The test deliberately redacts a shared image and inserts text in the disposable guide.
 export async function checkEditorSafety(page) {
   const editor = page.locator('.editable-screenshots-modal');
@@ -404,6 +450,7 @@ export async function checkEditorSafety(page) {
   await field.fill(draft);
   await editor.getByText('Unsaved changes').waitFor();
   await editor.getByRole('button', { name: /^Save…/ }).click();
+  await checkDraftContrast(page, dialog);
   await dialog.getByRole('button', { name: 'Keep editing' }).click();
   assert.equal(await field.inputValue(), draft);
   assert.ok(!(await noteText()).includes(draft));

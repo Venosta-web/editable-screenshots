@@ -59,9 +59,10 @@ After checking that browsing left the vault intact, it records a review, creates
 Named version, checks the export report and verifies that only the requested files appeared.
 It creates a comparison from that version and another image, checks the source names, reopens it
 and edits one caption. It checks toolbar labels, the comparison caption, usage list, draft scroll
-position, extraction and template controls at different window sizes. After checking draft protection,
-shared redactions and the link to earlier versions, it returns from a ZIP review to edit a missing
-link and verifies the updated findings when the same export command runs again.
+position, extraction and template controls at different window sizes. It verifies at least 4.5:1
+contrast for the draft dialog’s discard and insert buttons in both default themes, including on hover.
+After checking draft protection, shared redactions and the link to earlier versions, it returns from
+a ZIP review to edit a missing link and verifies the updated findings on the next export.
 The redaction test checks the exported PNGs for both wide windows and tall dialogs.
 Run the OCR benchmark separately.
 

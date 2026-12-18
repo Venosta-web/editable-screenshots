@@ -1038,6 +1038,20 @@
   overflow-wrap: anywhere;
 }
 
+/* Keep the discard and insert labels readable against their button fills in both themes. */
+.es-unsaved button.mod-destructive {
+  color: color-mix(in srgb, var(--text-error) 65%, var(--text-normal));
+}
+
+.es-unsaved button.mod-cta {
+  color: white;
+  background-color: color-mix(in srgb, var(--interactive-accent) 78%, black);
+}
+
+.es-unsaved button.mod-cta:hover {
+  background-color: color-mix(in srgb, var(--interactive-accent) 70%, black);
+}
+
 /* Cover the other panel without resetting its fields, scroll position or tool state. */
 .editable-screenshots-workspace:has(.editable-screenshots-usage.is-open) > .editable-screenshots-tool-panel:not(.editable-screenshots-usage) {
   display: none;
