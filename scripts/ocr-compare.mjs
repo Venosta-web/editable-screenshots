@@ -3,15 +3,34 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
+import { parseArgs } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { recognitionVersion } from '../src/imageText.ts';
 import { languageDataRelease } from '../src/ocr/languageFiles.ts';
+import { windowsPrepare } from '../src/ocr/prepare.ts';
 import { comparisonCases, comparisonTables, windowsUnavailable } from './ocr-comparison.ts';
 
 const require = createRequire(import.meta.url);
 const folder = new URL('../tests/fixtures/ocr/', import.meta.url);
 const manifest = async name => JSON.parse(await readFile(new URL(name, folder), 'utf8'));
-const cases = comparisonCases(await manifest('quality-cases.json'), await manifest('cases.json'));
+const { values: { candidates, reverse } } = parseArgs({
+  options: { candidates: { type: 'boolean' }, reverse: { type: 'boolean' } },
+});
+if (reverse && !candidates) throw new Error('--reverse needs --candidates');
+const cases = comparisonCases(await manifest('quality-cases.json'), await manifest('cases.json'),
+  candidates ? await manifest('exact-cases.json') : []);
+
+// Vary one Windows preparation setting at a time, then both. Leave the two plugin defaults untouched.
+const paths = [{ name: 'Windows OCR', windows: true }];
+if (candidates) {
+  paths.push(
+    { name: '3× cap', windows: true, prepare: { ...windowsPrepare, maxScale: 3 } },
+    { name: 'Invert dark', windows: true, prepare: { ...windowsPrepare, invertDark: true } },
+    { name: 'Both', windows: true, prepare: { ...windowsPrepare, maxScale: 3, invertDark: true } },
+  );
+}
+paths.push({ name: 'Tesseract', windows: false });
+if (reverse) paths.reverse();
 
 function pluginRevision() {
   try {
@@ -51,7 +70,7 @@ try {
 }
 const unavailable = error => ({ error, scores: new Map(), missed: [] });
 
-function run(windows, cases, images) {
+function run({ windows, prepare }, cases, images) {
   if (windows) {
     if (process.platform !== 'win32') return unavailable('Windows OCR requires Windows');
     const reason = windowsUnavailable(cases[0].languages, available);
@@ -61,7 +80,7 @@ function run(windows, cases, images) {
   }
   return new Promise(resolve => {
     const worker = new Worker(new URL('./ocr-compare-worker.mjs', import.meta.url), {
-      workerData: { windows, cases, images },
+      workerData: { windows, prepare, cases, images },
     });
     const timer = setTimeout(() => {
       resolve(unavailable('engine timed out'));
@@ -80,12 +99,14 @@ const groups = [];
 for (const [order, fixtures] of Map.groupBy(cases, entry => entry.languages.join('+'))) {
   const images = new Map();
   for (const { file } of fixtures) images.set(file, await readFile(new URL(file, folder)));
-  console.error(`Windows OCR (${order}), ${fixtures.length} Screenshots`);
-  const windows = await run(true, fixtures, images);
-  console.error(`Tesseract (${order}), ${fixtures.length} Screenshots`);
-  const tesseract = await run(false, fixtures, images);
-  if (windows.error || tesseract.error) process.exitCode = 1;
-  groups.push({ cases: fixtures, windows, tesseract });
+  const runs = {};
+  for (const path of paths) {
+    console.error(`${path.name} (${order}), ${fixtures.length} Screenshots`);
+    const result = await run(path, fixtures, images);
+    if (result.error) process.exitCode = 1;
+    runs[path.name] = result;
+  }
+  groups.push({ cases: fixtures, runs });
 }
 
 const report = [
@@ -94,9 +115,15 @@ const report = [
   `- Editable Screenshots ${require('../package.json').version}, revision \`${pluginRevision()}\`, Recognition version ${recognitionVersion}`,
   `- Windows OCR languages available — ${available ? available.join(', ') || 'none' : 'unavailable'}`,
   `- Tesseract.js ${tesseractVersion ?? 'unavailable'}, ${languageDataRelease}`,
-  `- ${cases.length} synthetic Screenshots from both fixture lists, counted once each`, '',
+  `- ${cases.length} synthetic Screenshots, counted once each`, '',
+  ...(candidates ? [
+    'Windows OCR uses the plugin defaults. The three Windows candidates raise the scale cap from 2× to 3×,',
+    'enable dark-theme preparation or do both. Tesseract uses its own plugin defaults.',
+    'Each language group runs in column order. Excluded text on any read invalidates that total.', '',
+  ] : []),
   comparisonTables(groups), '',
 ].join('\n');
 await mkdir('ocr-benchmark/out', { recursive: true });
-await writeFile('ocr-benchmark/out/comparison.md', report);
+const filename = reverse ? 'candidates-reversed' : candidates ? 'candidates' : 'comparison';
+await writeFile(`ocr-benchmark/out/${filename}.md`, report);
 console.log(report);

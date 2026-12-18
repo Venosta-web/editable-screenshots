@@ -14,7 +14,9 @@ for (const [i, { scene, languages, exact }] of scenes.entries()) {
   const file = scene + '.png';
   const bytes = Buffer.from(images[i], 'base64');
   await writeFile(path.join(out, file), bytes);
-  const entry = { file, languages, words: exact.lines.join('\n'), area: exact.area, excluded: exact.excluded };
+  const entry = {
+    file, languages, words: exact.lines.join('\n'), area: exact.area, excluded: exact.excluded, identifiers: exact.identifiers,
+  };
   cases.push(entry);
   if (exact.jpeg) {
     const compressed = scene + '.jpg';

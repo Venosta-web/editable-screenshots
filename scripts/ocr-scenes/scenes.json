@@ -57,34 +57,41 @@
       "Wörterbücher aktualisieren"
     ] } },
   { "scene": "27-terminal-dark", "width": 460, "height": 192, "languages": ["eng"],
-    "exact": { "dark": true, "mono": true, "jpeg": 55, "lines": [
-      "Test-NetConnection server01 -Port 443",
-      "Target server01.lab.test",
-      "Address 10.20.30.41",
-      "Error 0x80070005",
-      "Test-NetConnection serverol -Port 443",
-      "Target serverol.lab.test",
-      "Retry server01"
-    ] } },
+    "exact": { "dark": true, "mono": true, "jpeg": 55,
+      "identifiers": ["Test-NetConnection", "server01", "-Port", "443", "server01.lab.test", "10.20.30.41", "0x80070005", "serverol", "serverol.lab.test"],
+      "lines": [
+        "Test-NetConnection server01 -Port 443",
+        "Target server01.lab.test",
+        "Address 10.20.30.41",
+        "Error 0x80070005",
+        "Test-NetConnection serverol -Port 443",
+        "Target serverol.lab.test",
+        "Retry server01"
+      ] } },
   { "scene": "28-files-light", "width": 460, "height": 168, "languages": ["eng"],
-    "exact": { "mono": true, "jpeg": 55, "lines": [
-      "Copy-Item C:\\Logs\\agent-01.log D:\\Backup\\",
-      "Open Report_2027.xlsx",
-      "Open Report_2072.xlsx",
-      "cat /var/log/agent-01.log",
-      "Status ERR_IO-1042",
-      "Retry Report_2027.xlsx"
-    ] } },
+    "exact": { "mono": true, "jpeg": 55,
+      "identifiers": ["Copy-Item", "C:\\Logs\\agent-01.log", "D:\\Backup\\", "Report_2027.xlsx", "Report_2072.xlsx", "cat", "/var/log/agent-01.log", "ERR_IO-1042"],
+      "lines": [
+        "Copy-Item C:\\Logs\\agent-01.log D:\\Backup\\",
+        "Open Report_2027.xlsx",
+        "Open Report_2072.xlsx",
+        "cat /var/log/agent-01.log",
+        "Status ERR_IO-1042",
+        "Retry Report_2027.xlsx"
+      ] } },
   { "scene": "29-recognition-area", "width": 380, "height": 144, "languages": ["eng"],
     "exact": { "area": { "x": 10, "y": 10, "w": 360, "h": 74 },
+      "identifiers": ["server01", "8443"],
       "lines": ["Active connection", "Host server01", "Port 8443"],
       "excluded": ["serverol", "8448"] } },
   { "scene": "30-crop", "width": 380, "height": 144, "languages": ["eng"],
     "exact": { "crop": { "x": 0, "y": 0, "w": 380, "h": 84 },
+      "identifiers": ["Budget-01.xlsx", "Budget-02.xlsx"],
       "lines": ["Recent files", "Budget-01.xlsx", "Budget-02.xlsx"],
       "excluded": ["Archive", "Budget-03.xlsx"] } },
   { "scene": "31-pixelation", "width": 380, "height": 144, "languages": ["eng"],
     "exact": { "dark": true, "pixelation": { "x": 10, "y": 88, "w": 230, "h": 26 },
+      "identifiers": ["server01"],
       "lines": ["Service account", "Host server01", "Access token"],
       "excluded": ["HiddenKey", "ZX9042"] } }
 ]
