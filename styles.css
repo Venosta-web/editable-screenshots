@@ -1598,3 +1598,117 @@
   font-weight: var(--font-semibold);
   color: var(--text-muted);
 }
+
+/* Screenshots sidebar */
+.view-content.editable-screenshots-browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  padding: var(--size-4-3);
+  overflow: hidden;
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-browser > :not(.es-browser-results) {
+  flex: none;
+  width: 100%;
+}
+
+.es-browser-bar,
+.es-browser-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+}
+
+.es-browser-bar > :first-child {
+  margin-inline-end: auto;
+}
+
+.es-browser-bar > strong {
+  font-size: var(--font-ui-medium);
+}
+
+.es-browser-context,
+.es-browser-info > strong,
+.es-browser-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.es-browser-bar span,
+.es-browser-context,
+.es-browser-info {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.es-browser-results {
+  overflow-y: auto;
+  min-height: 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.es-browser-row {
+  padding-block: var(--size-2-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.es-browser-row button.es-browser-open {
+  display: grid;
+  grid-template-columns: min(30%, 80px) minmax(0, 1fr);
+  gap: var(--size-4-2);
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  text-align: start;
+  white-space: normal;
+  padding: var(--size-2-2);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.es-browser-row button.es-browser-open:hover {
+  background: var(--background-modifier-hover);
+}
+
+.es-browser-row button:focus-visible,
+.es-browser-bar button:focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: -2px;
+}
+
+.es-browser-preview {
+  display: grid;
+  place-items: center;
+  height: 60px;
+  background: var(--background-primary-alt);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+
+.es-browser-preview canvas {
+  width: 100%;
+  height: 60px;
+  object-fit: contain;
+}
+
+.es-browser-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.es-browser-info strong {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+
+.es-browser-info .is-missing,
+.es-browser-info .is-unknown {
+  color: var(--text-warning);
+  font-weight: var(--font-semibold);
+}

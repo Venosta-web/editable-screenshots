@@ -246,6 +246,22 @@ Check each transferred redaction on the new image and confirm the checkbox befor
 
 **Undo** brings back the previous capture and your edits. **Discard changes** leaves the vault untouched. On **Save**, choose which embeds to update. **Everywhere** keeps the filename and format of the still. Local choices use an independent copy. If the screenshot, Original or editing records have changed since you opened the editor, reopen it to review the latest version before replacing it.
 
+## Browse screenshots
+
+Run **Browse screenshots** from the command palette to open the **Screenshots** sidebar. Search by
+image name, path or note name. **Current note** follows the order of the embeds. **Current folder**
+includes images stored in that folder and its subfolders, plus images embedded by notes there.
+**Whole vault** also finds images with no embeds.
+
+Each image appears once. The count includes repeated embeds across the vault. When fewer occur in
+the selected scope, **here** shows the local count. Click an image to open its note at the embed,
+or the image itself if there’s no embed in scope. Use the pencil to edit. For repeated images,
+choose the note and position first.
+
+**Missing Original** means an editing record points to a missing Original or Frame. An image with
+no editing record or Original is **Unedited**. Browsing and cancelling a scan leave vault files
+unchanged. Refresh to restart a cancelled scan. Thumbnails load as they come into view.
+
 ## Review a guide
 
 Open a note and run **Review screenshots in this note** from the command palette. The review follows document order, including repeated embeds of the same image. Each preview shows its position, the current heading and nearby instructions. Browsing and skipping leave the note and attachments unchanged.

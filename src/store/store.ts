@@ -720,16 +720,29 @@ export class ScreenshotStore {
     return Boolean(frames && await this.storage.exists(frames.record));
   }
 
-  /** Check the expected Frame count and missing files without reading any Original pixels for export. */
-  async sequenceInventory(path: string): Promise<{ count: number; missing: number[] } | null> {
+  /** Check the expected Frame count and missing files without reading any Original pixels. */
+  async sequenceInventory(path: string, signal?: AbortSignal): Promise<{ count: number; missing: number[] } | null> {
     const frames = framesPaths(this.originalPaths(path));
     if (!frames || !await this.storage.exists(frames.record)) return null;
+    signal?.throwIfAborted();
     const originals = sequenceOriginals(await this.storage.read(frames.record));
     const missing: number[] = [];
     for (const [index, file] of originals.entries()) {
+      signal?.throwIfAborted();
       if (!await this.storage.exists(frames.folder + '/' + file)) missing.push(index + 1);
     }
     return { count: originals.length, missing };
+  }
+
+  /** Browsing must never open or pair an image. Only a record makes an absent Original a problem. */
+  async originalStatus(path: string, signal?: AbortSignal): Promise<'unedited' | 'saved' | 'missing'> {
+    const sequence = await this.sequenceInventory(path, signal);
+    if (sequence) return sequence.missing.length ? 'missing' : 'saved';
+    signal?.throwIfAborted();
+    const paths = this.originalPaths(path);
+    if (await this.storage.exists(paths.image)) return 'saved';
+    signal?.throwIfAborted();
+    return await this.storage.exists(paths.marks) ? 'missing' : 'unedited';
   }
 
   /** Inspect only the records for this attachment. Opening it for editing could pair or move Originals. */

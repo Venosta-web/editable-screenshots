@@ -11,6 +11,7 @@ vi.mock('obsidian', () => ({
   getLanguage: () => 'en',
   getLinkpath: (path: string) => path,
   MarkdownView: class {},
+  ItemView: class {},
   Modal: class {},
   FuzzySuggestModal: class {},
   PluginSettingTab: class {},
@@ -18,6 +19,7 @@ vi.mock('obsidian', () => ({
     constructor(readonly app: App) {}
     async loadData() { return {}; }
     addSettingTab() {}
+    registerView() {}
     registerMarkdownPostProcessor() {}
     registerDomEvent() {}
     registerEvent() {}

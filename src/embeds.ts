@@ -9,7 +9,7 @@ import type { NoteEmbed, NotesPort } from './notes';
 /** What Embeds reads of notes. */
 export type NoteLinks = Pick<NotesPort, 'linkingTo' | 'embedsIn' | 'resolve'>;
 
-interface EmbeddingNote {
+export interface EmbeddingNote {
   note: string;
   occurrences: NoteEmbed[];
 }
@@ -32,11 +32,11 @@ export type EmbedLocation =
   | { line: number; ch: number }
   | { lineStart: number; lineEnd: number; index: number; count: number };
 
-function byPosition(a: NoteEmbed, b: Pick<NoteEmbed, 'line' | 'ch'>): number {
+export function byPosition(a: NoteEmbed, b: Pick<NoteEmbed, 'line' | 'ch'>): number {
   return a.line - b.line || a.ch - b.ch;
 }
 
-function targetOf(note: string, embeds: NoteEmbed[], selected?: NoteEmbed): EmbedTarget {
+export function targetOf(note: string, embeds: NoteEmbed[], selected?: NoteEmbed): EmbedTarget {
   return { note, selected: selected ?? null, identical: embeds.filter((embed) => embed.original === selected?.original) };
 }
 

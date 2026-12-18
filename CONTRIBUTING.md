@@ -52,7 +52,9 @@ Use `npm run fixture:vault` to generate a disposable collection of 1,500 synthet
 On Linux, set `OBSIDIAN_PATH` to the installed Obsidian executable and run `npm run benchmark:vault`
 to time the editor and review during collection work. The runner creates a separate profile and vault.
 See the [vault benchmark](docs/vault-benchmark.md) for the expected findings, measurement method and
-baseline. Run the OCR benchmark separately.
+baseline. With the same executable, run `npm run test:sidebar` to check the sidebar against a fresh
+copy of the collection, including navigation, cancellation, thumbnail reads and unchanged vault files.
+Run the OCR benchmark separately.
 
 ## OCR quality benchmark
 
