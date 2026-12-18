@@ -1,5 +1,6 @@
 // Measures OCR with the plugin's preparation and engines (ADR 0011).
 //   npm run benchmark:ocr  scores the checked-in quality fixtures, using bundled Tesseract and local Language data.
+//   npm run benchmark:ocr -- --exact  scores exact-cases.json, with the same --engine, --only and --save options.
 // With --quality, a custom folder needs quality-cases.json with each Screenshot's file, languages and words.
 //   node scripts/ocr-benchmark.mjs [folder, default ocr-benchmark] [--engine tesseract|windows] [--only <name part>]
 //        [--x-height <px>] [--target <px>] [--max-scale <n>] [--max-side <px>] [--max-pixels <n>]
@@ -17,9 +18,11 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { tesseractMinConfidence, tesseractPrepare, windowsPrepare } from '../src/ocr/prepare.ts';
+import { areaPixels, tesseractMinConfidence, tesseractPrepare, windowsPrepare } from '../src/ocr/prepare.ts';
 import { readingOrder } from '../src/ocr/readingOrder.ts';
+import { windowsLanguagePrefixes } from '../src/ocr/windowsOcr.ts';
 import { benchmarkEngine, decode, encode } from './ocr-benchmark-engine.mjs';
+import { scoreExact } from './ocr-exact-score.ts';
 import { foundPhrases, scoreQuality } from './ocr-quality-score.ts';
 
 const { values, positionals } = parseArgs({
@@ -36,6 +39,7 @@ const { values, positionals } = parseArgs({
     'min-confidence': { type: 'string' },
     psm: { type: 'string' },
     quality: { type: 'boolean', default: false },
+    exact: { type: 'boolean', default: false },
     'check-limits': { type: 'boolean', default: false },
     save: { type: 'boolean', default: false },
     second: { type: 'string' },
@@ -43,6 +47,9 @@ const { values, positionals } = parseArgs({
 });
 if (!['tesseract', 'windows'].includes(values.engine)) throw new Error(`Unknown OCR engine: ${values.engine}`);
 const windows = values.engine === 'windows';
+if (windows && values.exact && process.platform !== 'win32') {
+  throw new Error('Windows OCR needs a Windows device with the requested OCR languages installed.');
+}
 const preset = windows ? windowsPrepare : tesseractPrepare;
 const prepare = {
   xHeight: values['x-height'] ? Number(values['x-height']) : preset.xHeight,
@@ -53,15 +60,16 @@ const prepare = {
   invertDark: values.invert === undefined ? preset.invertDark : values.invert === 'yes',
 };
 const minConfidence = Number(values['min-confidence'] ?? (windows ? 0 : tesseractMinConfidence));
-const folder = path.resolve(positionals[0] ?? (values.quality ? 'tests/fixtures/ocr' : 'ocr-benchmark'));
-const manifest = values.quality ? 'quality-cases.json' : 'cases.json';
+const bundled = values.quality || values.exact;
+const folder = path.resolve(positionals[0] ?? (bundled ? 'tests/fixtures/ocr' : 'ocr-benchmark'));
+const manifest = values.exact ? 'exact-cases.json' : values.quality ? 'quality-cases.json' : 'cases.json';
 const cases = JSON.parse(await readFile(path.join(folder, manifest), 'utf8'))
   .filter((entry) => !values.only || entry.file.includes(values.only));
 if (!cases.length) throw new Error(`No Screenshots match in ${manifest}`);
-if (values['check-limits'] && (!values.quality || cases.length !== 1 || windows)) {
+if (values['check-limits'] && (!values.quality || values.exact || cases.length !== 1 || windows)) {
   throw new Error('--check-limits needs one Tesseract quality fixture in a fresh process');
 }
-if (values.quality && cases.some(({ words }) => typeof words !== 'string' || !/[\p{L}\p{N}]/u.test(words))) {
+if (bundled && cases.some(({ words }) => typeof words !== 'string' || !/[\p{L}\p{N}]/u.test(words))) {
   throw new Error(`Each Screenshot in ${manifest} needs expected words`);
 }
 
@@ -82,29 +90,37 @@ function score(text, { phrases, words }) {
 
 const engine = await benchmarkEngine({
   windows, prepare, minConfidence, psm: values.psm,
-  langPath: values.quality ? undefined : path.join(folder, '.lang'),
+  langPath: bundled ? undefined : path.join(folder, '.lang'),
 });
 let active = '';
 
-const outDir = values.quality && !positionals[0]
+const outDir = bundled && !positionals[0]
   ? path.resolve('ocr-benchmark', 'out')
   : path.join(folder, 'out');
 const percent = (found, total) => (total ? 100 * found / total : 0).toFixed(1);
 const formatQuality = ({ found, expected, extra, junk, accented }) =>
   `word recall ${percent(found, expected)}% (${found}/${expected}) | accented ${accented.found}/${accented.expected} | extra words ${extra} | junk lines ${junk}`;
+const formatExact = ({ found, expected, missed, wrong, extra, excluded }) =>
+  `exact ${found}/${expected} | missed ${missed} | wrong ${wrong} | extra ${extra} | excluded ${excluded} | term error rate ${percent(missed + wrong + extra, expected)}%`;
 
 let phrasesTotal = 0, phrasesFound = 0, wordsTotal = 0, garbageTotal = 0, seconds = 0;
 const qualityTotal = { found: 0, expected: 0, extra: 0, junk: 0, accented: { found: 0, expected: 0 } };
+const exactTotal = { found: 0, expected: 0, missed: 0, wrong: 0, extra: 0, excluded: 0 };
 try {
   if (values.save) await mkdir(outDir, { recursive: true });
   for (const entry of cases) {
     const second = values.second ?? (entry.languages ?? []).find((code) => code !== 'eng') ?? 'none';
     const languages = readingOrder(second === 'none' ? ['eng'] : ['eng', second]);
-    const pixels = decode(await readFile(path.join(folder, entry.file)), entry.file);
+    const whole = decode(await readFile(path.join(folder, entry.file)), entry.file);
+    const pixels = entry.area ? areaPixels(whole, entry.area) : whole;
+    if (!pixels) throw new Error(`Empty Text recognition area in ${entry.file}`);
     let started = performance.now();
     if (active !== languages.join('+')) {
       await engine.terminate();
-      await engine.start(languages);
+      const selected = await engine.start(languages);
+      if (windows && values.exact && selected.toLowerCase().split('-')[0] !== windowsLanguagePrefixes(languages)[0]) {
+        throw new Error(`Windows selected ${selected} for ${languages.join('+')}. Install the requested OCR language.`);
+      }
       active = languages.join('+');
     }
     // Preserve the single-engine benchmark's historical timing (Tesseract includes worker startup).
@@ -121,7 +137,22 @@ try {
     seconds += elapsed;
     const label = `${entry.file} (${languages.join('+')})`.padEnd(44);
     let output = text;
-    if (values.quality) {
+    if (values.exact) {
+      const result = scoreExact(text, entry.words, entry.excluded);
+      const counts = {
+        found: result.found, expected: result.expected, missed: result.missed.length,
+        wrong: result.wrong.length, extra: result.extra.length, excluded: result.excluded.length,
+      };
+      for (const key of Object.keys(counts)) exactTotal[key] += counts[key];
+      console.log(`${label} ${formatExact(counts)} | ${dimensions} ${elapsed.toFixed(1)} s`);
+      if (result.missed.length) console.log('  missed:', result.missed.join(' · '));
+      if (result.wrong.length) console.log('  wrong:', result.wrong.map(w => `${w.expected} → ${w.actual}`).join(' · '));
+      if (result.extra.length) console.log('  extra:', result.extra.join(' · '));
+      if (result.excluded.length) {
+        console.error('  EXCLUDED:', result.excluded.join(' · '));
+        process.exitCode = 1;
+      }
+    } else if (values.quality) {
       const result = scoreQuality(text, entry.words);
       qualityTotal.found += result.found;
       qualityTotal.expected += result.expected;
@@ -151,7 +182,9 @@ try {
 } finally {
   await engine.terminate();
 }
-if (values.quality) {
+if (values.exact) {
+  console.log(`\n${'Total'.padEnd(44)} ${formatExact(exactTotal)} | ${seconds.toFixed(1)} s`);
+} else if (values.quality) {
   console.log(`\n${'Total'.padEnd(44)} ${formatQuality(qualityTotal)} | ${seconds.toFixed(1)} s`);
   // Peak memory of the whole process, the Tesseract worker thread included.
   const peakMB = Math.round(process.resourceUsage().maxRSS / 1024);
