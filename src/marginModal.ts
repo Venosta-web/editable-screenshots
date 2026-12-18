@@ -2,7 +2,7 @@ import { Modal, type App } from 'obsidian';
 import type { Strings } from './i18n';
 import { fitsCanvas, sides, validMargins, type Margins } from './margins';
 import { canvasOf, type Annotations } from './marks';
-import { drawShot, type MarkStyle } from './render';
+import { drawPreview, type MarkStyle } from './render';
 
 /** Preview a single Frame without changing the session until Apply. Null removes the margins. */
 export class MarginModal extends Modal {
@@ -58,15 +58,7 @@ export class MarginModal extends Modal {
       apply.disabled = !!message;
       if (message) return;
       size.setText(t.canvasSize(view.w, view.h));
-      // Only allocate a thumbnail even when the author is typing a large number.
-      const scale = Math.min(900 / view.w, 400 / view.h, 1);
-      canvas.width = Math.max(1, Math.round(view.w * scale));
-      canvas.height = Math.max(1, Math.round(view.h * scale));
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.scale(canvas.width / view.w, canvas.height / view.h);
-        drawShot(ctx, image, draft, this.style, { view, firstStep: this.firstStep });
-      }
+      drawPreview(canvas, image, draft, this.style, this.firstStep);
       return draft.margins ?? null;
     };
     contentEl.addEventListener('input', update);

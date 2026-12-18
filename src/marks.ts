@@ -2,6 +2,9 @@
 // Original, so moving the crop never moves a mark. Nothing here touches Obsidian or the DOM.
 import { defaultStepStyle, isColour, isStepSize, stepRadii, type StepStyle } from './stepStyle';
 import { isStartingNumber, numbering } from './stepNumbering';
+import { readLabel, type TextLabel } from './textLabel';
+import { magnifierBox, readMagnifier, type Magnifier } from './magnifier';
+import { defaultDimming, readSpotlight, type Spotlight } from './spotlight';
 import { itemView, usesMargin, validMargins, withMargins, type Margins } from './margins';
 import { arrowHeadAngle, arrowHeads, defaultLineStyle, type LineStyle } from './lineStyle';
 
@@ -17,7 +20,7 @@ export type LineMark = ArrowMark | HighlightMark;
 export interface RedactionMark extends Rect { type: 'redact'; fill: string }
 export type StyledMark = StepMark | LineMark | RedactionMark;
 export interface PixelateMark extends Rect { type: 'pixelate' }
-export type Mark = StyledMark | PixelateMark;
+export type Mark = StyledMark | PixelateMark | TextLabel | Magnifier | Spotlight;
 export type MarkType = Mark['type'];
 
 // A Text area limits Recognized text to what the Screenshot shows inside it (ADR 0012). It is not a Mark: the
@@ -27,7 +30,7 @@ export interface TextArea extends Rect { type: 'text' }
 export type Item = Mark | TextArea;
 
 // Stills and sequences share the Editing format (ADR 25).
-export const editingFormatVersion = 4;
+export const editingFormatVersion = 7;
 
 export interface Annotations {
   version: 1 | 2;
@@ -38,13 +41,16 @@ export interface Annotations {
 }
 
 // A Redaction covers everything underneath it, including other marks.
-export const markOrder: MarkType[] = ['pixelate', 'highlight', 'arrow', 'step', 'redact'];
+export const markOrder: MarkType[] = ['pixelate', 'spotlight', 'magnifier', 'highlight', 'arrow', 'step', 'label', 'redact'];
 
 export const markFields: Record<MarkType, string[]> = {
   step: ['x', 'y'],
   arrow: ['x1', 'y1', 'x2', 'y2'],
   highlight: ['x', 'y', 'w', 'h'],
   pixelate: ['x', 'y', 'w', 'h'],
+  spotlight: ['x', 'y', 'w', 'h'],
+  magnifier: ['x', 'y'],
+  label: ['x', 'y', 'w', 'h'],
   redact: ['x', 'y', 'w', 'h'],
 };
 
@@ -71,7 +77,10 @@ export function formatFor(state: Annotations): Annotations['version'] {
 }
 
 export function recordVersion(state: Annotations, startingNumber?: number): number {
-  if (state.margins || state.marks.some(usesMargin)) return editingFormatVersion;
+  if (state.marks.some((mark) => mark.type === 'spotlight')) return editingFormatVersion;
+  if (state.marks.some((mark) => mark.type === 'magnifier')) return 6;
+  if (state.marks.some((mark) => mark.type === 'label')) return 5;
+  if (state.margins || state.marks.some(usesMargin)) return 4;
   return startingNumber ? 3 : formatFor(state);
 }
 
@@ -112,6 +121,8 @@ function isMarkType(value: unknown): value is MarkType {
   return typeof value === 'string' && Object.hasOwn(markFields, value);
 }
 
+const markReaders = { label: readLabel, magnifier: readMagnifier, spotlight: readSpotlight };
+
 // Check the raw record before the tolerant reader discards anything. Missing versions are legacy records,
 // including individual Frames under the sequence's version. Missing fields on a known mark remain repairable.
 export function supportsAnnotations(record: unknown): boolean {
@@ -121,12 +132,20 @@ export function supportsAnnotations(record: unknown): boolean {
   if (version !== undefined) {
     if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || version > editingFormatVersion) return false;
     if (version === 3 && !isStartingNumber(startingNumber)) return false;
-    if (version === 4 && startingNumber !== undefined && !isStartingNumber(startingNumber)) return false;
+    if (version >= 4 && startingNumber !== undefined && !isStartingNumber(startingNumber)) return false;
   }
   if (marks === undefined) return true;
+  let intensity: number | undefined;
   return Array.isArray(marks) && marks.every((mark: unknown) => {
     if (!mark || typeof mark !== 'object') return false;
     const { type, margin } = mark as Record<string, unknown>;
+    if (type === 'label' || type === 'magnifier' || type === 'spotlight') {
+      const item = markReaders[type](mark as Record<string, unknown>);
+      if (!item) return false;
+      if (item.type !== 'spotlight') return true;
+      intensity ??= item.intensity;
+      return intensity === item.intensity;
+    }
     return isMarkType(type) && (margin === undefined || (margin === true && (type === 'step' || type === 'arrow' || type === 'highlight')));
   });
 }
@@ -155,6 +174,11 @@ export function readAnnotations(text: string, image: Size, stepFallback = defaul
     if (!isMarkType(type)) continue;
     const fields = markFields[type];
     const values = mark as Record<string, unknown>;
+    if (type === 'label' || type === 'magnifier' || type === 'spotlight') {
+      const item = markReaders[type](values);
+      if (item) state.marks.push(item);
+      continue;
+    }
     if (!fields.every((key) => finite(values[key]))) continue;
     const read = Object.fromEntries([['type', type], ...fields.map((key) => [key, values[key]])]) as Mark;
     if (read.type === 'step') {
@@ -277,7 +301,8 @@ export function markVisible(mark: Item, capture: Rect, margins?: Margins): boole
   const inside = (x: number, y: number) => x >= crop.x && x <= crop.x + crop.w && y >= crop.y && y <= crop.y + crop.h;
   if (mark.type === 'step') return inside(mark.x, mark.y);
   if (mark.type === 'arrow') return inside(mark.x2, mark.y2);
-  return mark.x < crop.x + crop.w && mark.x + mark.w > crop.x && mark.y < crop.y + crop.h && mark.y + mark.h > crop.y;
+  const box = mark.type === 'magnifier' ? magnifierBox(mark) : mark;
+  return box.x < crop.x + crop.w && box.x + box.w > crop.x && box.y < crop.y + crop.h && box.y + box.h > crop.y;
 }
 
 // Step markers follow their order in the marks array, so deleting one closes the gap. In a Screenshot sequence
@@ -294,6 +319,7 @@ export function markBounds(mark: Item, unit: number): Rect {
     return { x: mark.x - radius, y: mark.y - radius, w: radius * 2, h: radius * 2 };
   }
   if (mark.type === 'arrow') return rectBetween({ x: mark.x1, y: mark.y1 }, { x: mark.x2, y: mark.y2 });
+  if (mark.type === 'magnifier') return magnifierBox(mark);
   return mark;
 }
 
@@ -331,8 +357,9 @@ export function hitMark(marks: Mark[], point: Point, unit: number): Mark | null 
       }
       // A highlight is picked at its outline, so the steps inside it stay clickable.
       if (mark.type === 'highlight' && onOutline(mark, point, reach)) return mark;
-      const inside = point.x >= mark.x && point.x <= mark.x + mark.w && point.y >= mark.y && point.y <= mark.y + mark.h;
-      if ((mark.type === 'pixelate' || mark.type === 'redact') && inside) return mark;
+      const box = mark.type === 'magnifier' ? magnifierBox(mark) : mark;
+      const inside = point.x >= box.x && point.x <= box.x + box.w && point.y >= box.y && point.y <= box.y + box.h;
+      if (mark.type !== 'highlight' && inside) return mark;
     }
   }
   return null;
@@ -353,8 +380,14 @@ export function rectHandles({ x, y, w, h }: Rect): HandlePoint[] {
 
 export function markHandles(mark: Item): HandlePoint[] {
   if (mark.type === 'step') return [];
+  if (mark.type === 'magnifier') {
+    const { x, y, w, h } = mark.source;
+    return [...rectHandles(mark.source), { handle: 'start', x: x + w / 2, y: y + h / 2 }];
+  }
   if (mark.type === 'arrow') return [{ handle: 'start', x: mark.x1, y: mark.y1 }, { handle: 'end', x: mark.x2, y: mark.y2 }];
-  return rectHandles(mark);
+  const handles = rectHandles(mark);
+  if (mark.type === 'label' && mark.target) handles.push({ handle: 'end', ...mark.target });
+  return handles;
 }
 
 // The handle nearest to a point, if one lies within reach.
@@ -384,9 +417,23 @@ export function resizeRect(rect: Rect, handle: Handle, point: Point, minimum: nu
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
-// Drags one handle of a mark to a point: an end of an arrow, or the edges of a rectangle.
+// Drag a line endpoint or one of the handles on a rectangle.
 export function dragHandle(mark: Item, handle: Handle, point: Point, minimum: number): void {
   if (mark.type === 'step') return;
+  if (mark.type === 'magnifier') {
+    const source = mark.source;
+    if (handle === 'start') {
+      source.x = Math.round(point.x - source.w / 2);
+      source.y = Math.round(point.y - source.h / 2);
+    } else {
+      mark.source = resizeRect(source, handle, point, minimum);
+    }
+    return;
+  }
+  if (mark.type === 'label' && handle === 'end') {
+    mark.target = { x: Math.round(point.x), y: Math.round(point.y) };
+    return;
+  }
   if (mark.type === 'arrow') {
     if (handle === 'start') { mark.x1 = point.x; mark.y1 = point.y; }
     if (handle === 'end') { mark.x2 = point.x; mark.y2 = point.y; }
@@ -395,9 +442,15 @@ export function dragHandle(mark: Item, handle: Handle, point: Point, minimum: nu
   Object.assign(mark, resizeRect(mark, handle, point, minimum));
 }
 
-// Resizes a mark from the keyboard: a rectangle by its bottom-right corner, an arrow by its tip. A step marker keeps its size.
+// The keyboard moves a line endpoint or the bottom right corner of a rectangle. A step marker keeps its size.
 export function resizeMark(mark: Item, dx: number, dy: number, minimum: number): void {
-  if (mark.type === 'arrow') {
+  if (mark.type === 'magnifier') {
+    mark.source.x += dx;
+    mark.source.y += dy;
+  } else if (mark.type === 'label' && mark.target) {
+    mark.target.x += dx;
+    mark.target.y += dy;
+  } else if (mark.type === 'arrow') {
     mark.x2 += dx; mark.y2 += dy;
   } else if (mark.type !== 'step') {
     mark.w = Math.max(minimum, mark.w + dx);
@@ -406,20 +459,34 @@ export function resizeMark(mark: Item, dx: number, dy: number, minimum: number):
 }
 
 // A mark placed from the keyboard, in the middle of what is visible, to be moved and resized from there.
-export function placedMark<T extends Item['type']>(type: T, view: Rect, stepStyle?: StepStyle, lineStyle?: LineStyle): Extract<Item, { type: T }>;
-export function placedMark(type: Item['type'], view: Rect, stepStyle = defaultStepStyle, lineStyle = defaultLineStyle): Item {
+type SimplePlacement = Exclude<Item['type'], 'label' | 'magnifier'>;
+export function placedMark<T extends SimplePlacement>(type: T, view: Rect, stepStyle?: StepStyle, lineStyle?: LineStyle): Extract<Item, { type: T }>;
+export function placedMark(type: SimplePlacement, view: Rect, stepStyle = defaultStepStyle, lineStyle = defaultLineStyle): Item {
   const cx = Math.round(view.x + view.w / 2);
   const cy = Math.round(view.y + view.h / 2);
   if (type === 'step') return { type, x: cx, y: cy, ...stepStyle };
   if (type === 'arrow') return { type, x1: Math.round(cx - view.w * 0.12), y1: Math.round(cy + view.h * 0.12), x2: cx, y2: cy, ...lineStyle };
-  const w = Math.round(view.w * 0.2);
-  const h = Math.round(view.h * 0.12);
+  const w = Math.max(1, Math.round(view.w * 0.2));
+  const h = Math.max(1, Math.round(view.h * 0.12));
   const rect = { x: cx - Math.round(w / 2), y: cy - Math.round(h / 2), w, h };
+  if (type === 'spotlight') return { type, ...rect, intensity: defaultDimming };
   if (type === 'redact') return { type, ...rect, fill: '#000000' };
   return type === 'highlight' ? { type, ...rect, ...lineStyle } : { type, ...rect };
 }
 
-export function moveMark(mark: Item, dx: number, dy: number): void {
+export function moveMark(mark: Item, dx: number, dy: number, moveTarget = true): void {
+  if (mark.type === 'magnifier') {
+    dx = Math.round(dx);
+    dy = Math.round(dy);
+    if (moveTarget) {
+      mark.source.x += dx;
+      mark.source.y += dy;
+    }
+  }
+  if (mark.type === 'label' && mark.target && moveTarget) {
+    mark.target.x += dx;
+    mark.target.y += dy;
+  }
   if (mark.type === 'arrow') {
     mark.x1 += dx; mark.x2 += dx; mark.y1 += dy; mark.y2 += dy;
   } else {
@@ -428,6 +495,9 @@ export function moveMark(mark: Item, dx: number, dy: number): void {
 }
 
 export function roundMark(mark: Item): void {
+  if (mark.type === 'magnifier') {
+    for (const key of ['x', 'y', 'w', 'h'] as const) mark.source[key] = Math.round(mark.source[key]);
+  }
   const values = mark as unknown as Record<string, number>;
   for (const key of mark.type === 'text' ? markFields.highlight : markFields[mark.type]) values[key] = Math.round(values[key] ?? 0);
 }

@@ -47,20 +47,28 @@ const fingerprintLine = new RegExp(`^<!-- fingerprint: ([0-9a-f]+) languages: ([
 // On a line of its own, so plugin versions before it still read the fingerprint line and leave the section alone.
 const recognitionLine = /^<!-- recognition: (\d+) -->$/;
 const pendingLine = /^([ \t>]*?)<!-- image-text-pending: (\d+) screenshot: (\S+) -->$/;
-const fence = /^[\s>]*(`{3,}|~{3,})/;
+// A backtick fence cannot have backticks in its info string. Long inline spans can start a line.
+const fence = /^[\s>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})/;
+const closingFence = /^[\s>]*(`{3,}|~{3,})[ \t]*$/;
 
 // The prefix that keeps a section inside the same blockquote, callout or list item as its embed line. Null for a
 // line a section can't follow, such as a table row.
-function containerPrefix(line: string): string | null {
-  const quote = /^(?:[ \t]*>[ \t]?)*/.exec(line)?.[0] ?? '';
-  const rest = line.slice(quote.length);
+export function containerPrefix(line: string): string | null {
+  // Lists and blockquotes can nest in either order. Continue list markers as whitespace.
+  let rest = line, prefix = '';
+  for (;;) {
+    const part = /^([ \t]*)(>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))/.exec(rest);
+    if (!part) break;
+    const marker = part[2]!;
+    prefix += part[1]! + (marker === '>' ? '>' : ' '.repeat(marker.length));
+    rest = rest.slice(part[0].length);
+  }
   if (rest.trimStart().startsWith('|')) return null;
-  const item = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)/.exec(rest);
-  const indent = item ? ' '.repeat(item[0].length) : (/^[ \t]*/.exec(rest)?.[0] ?? '');
-  return quote.replace(/[ \t]*$/, quote ? ' ' : '') + indent;
+  prefix += /^[ \t]*/.exec(rest)?.[0] ?? '';
+  return prefix.endsWith('>') ? prefix + ' ' : prefix;
 }
 
-function blankLine(prefix: string): string {
+export function blankLine(prefix: string): string {
   return prefix.includes('>') ? prefix.replace(/[ \t]*$/, '') : '';
 }
 
@@ -85,23 +93,51 @@ function escaped(text: string, at: number): boolean {
   return (at - start) % 2 !== 0;
 }
 
+/** A code span ends at a run of exactly the opening length. Keep note columns intact. */
+function maskInlineCode(line: string): string {
+  if (!line.includes('`')) return line;
+  const runs = [...line.matchAll(/`+/g)];
+  const last = new Map(runs.map((run) => [run[0].length, run.index]));
+  let visible = '', start = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i]!;
+    if (last.get(open[0].length) === open.index || escaped(line, open.index)) continue;
+    // The last occurrence check above guarantees a matching closer.
+    do { i++; } while (runs[i]![0] !== open[0]);
+    const end = runs[i]!.index + open[0].length;
+    visible += line.slice(start, open.index) + ' '.repeat(end - open.index);
+    start = end;
+  }
+  return visible + line.slice(start);
+}
+
+// Match both forms in one pass so a wiki example inside an image title never becomes a second attachment.
+// Allow brackets in the label, parentheses in local filenames and closing parentheses inside quoted titles.
+const wikiImage = /!\[\[(?<wiki>[^\]\n]+?)\]\]/;
+const imageLabel = /!\[(?:\\.|[^[\]\\\n]|\[[^\]\n]*\])*\]/;
+const imageTarget = /\(\s*(?<target><[^>\n]+>|(?:\\.|[^\\\s()]|\([^()\n]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)/;
+const imagePattern = new RegExp(imageLabel.source + imageTarget.source + '|' + wikiImage.source, 'g');
+
 /** The image embeds on one line in order, from the exclamation mark to the end of the embed. */
 export function embedLinksAt(line: string): EmbedLink[] {
-  const text = line.replace(/(`+)[^`]*?\1/g, (code) => ' '.repeat(code.length));
+  const text = maskInlineCode(line);
   const links: EmbedLink[] = [];
-  for (const match of text.matchAll(/!\[\[([^\]\n]+?)\]\]/g)) {
-    // Inside a table the pipe before a wiki embed's display size is escaped.
-    const link = match[1]?.split('|')[0]?.split('#')[0]?.replace(/\\$/, '').trim();
-    if (!link || escaped(line, match.index)) continue;
-    const start = match.index + match[0].indexOf(link, 3);
-    links.push({ at: match.index, end: match.index + match[0].length, link, destination: link, start, wiki: true });
-  }
-  for (const match of text.matchAll(/!\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)[^)\n]*\)/g)) {
-    const raw = match[1]?.replace(/^<|>$/g, '') ?? '';
-    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw) || escaped(line, match.index)) continue;
+  for (const match of text.matchAll(imagePattern)) {
+    if (escaped(line, match.index)) continue;
+    const { wiki, target } = match.groups!;
+    if (wiki) {
+      // Inside a table the pipe before a wiki embed's display size is escaped.
+      const link = wiki.split('|')[0]?.split('#')[0]?.replace(/\\$/, '').trim();
+      if (!link) continue;
+      const start = match.index + match[0].indexOf(link, 3);
+      links.push({ at: match.index, end: match.index + match[0].length, link, destination: link, start, wiki: true });
+      continue;
+    }
+    const raw = target?.replace(/^<|>$/g, '') ?? '';
+    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
     let link = raw;
     try {
-      link = decodeURIComponent(raw);
+      link = decodeURIComponent(raw.replace(/\\([()])/g, '$1'));
     } catch {
       // Not percent-encoded after all: use it as written.
     }
@@ -109,7 +145,7 @@ export function embedLinksAt(line: string): EmbedLink[] {
     links.push({ at: match.index, end: match.index + match[0].length, link: link.split('#')[0]!,
       destination: raw.split('#')[0]!, start, wiki: false });
   }
-  return links.sort((a, b) => a.at - b.at);
+  return links;
 }
 
 interface Section {
@@ -177,6 +213,17 @@ interface ParsedSection {
   raw: string[];
 }
 
+/** Skip complete generated blocks, including the blank lines the indexer owns. */
+export function afterImageText(lines: readonly string[], embedLine: number): number {
+  let at = embedLine + 1;
+  while (at < lines.length) {
+    const section = readSection(lines, at) ?? readSection(lines, at + 1);
+    if (!section || section.from !== at) break;
+    at = section.to;
+  }
+  return at;
+}
+
 interface Parsed {
   /** The note's lines without any Image text section. */
   lines: string[];
@@ -186,13 +233,13 @@ interface Parsed {
 
 // Takes every Image text section out of the note. Sections inside fenced code are text, not sections.
 function parse(markdown: string): Parsed {
-  const source = markdown.split('\n');
+  const source = markdown.split(/\r?\n/);
   const lines: string[] = [];
   const sections: Parsed['sections'] = [];
   let fenced: string | null = null;
   for (let index = 0; index < source.length; index++) {
     const line = source[index] ?? '';
-    const marker = fence.exec(line)?.[1];
+    const marker: string | undefined = (fenced ? closingFence : fence).exec(line)?.[1];
     if (fenced) {
       if (marker && marker[0] === fenced[0] && marker.length >= fenced.length) fenced = null;
       lines.push(line);
@@ -229,22 +276,66 @@ export function noteEmbeds(lines: readonly string[]): NoteEmbed[] {
 /** Leave source positions intact while excluding code, comments and generated Image text from guide instructions. */
 export function noteSource(lines: readonly string[]): { embeds: NoteEmbed[]; prose: string[] } {
   const prose: string[] = new Array<string>(lines.length).fill('');
-  return { embeds: scanNote(lines, prose), prose };
+  return { embeds: scanNote(lines, { prose }), prose };
 }
 
-function scanNote(lines: readonly string[], prose?: string[]): NoteEmbed[] {
+/** Keep positions, never the recognized text itself, for inspection of omitted sections. */
+export interface ExportSection {
+  line: number;
+  pendingPath?: string;
+}
+
+/** Find the edits needed for a standalone Markdown reader, including lines owned by the indexer. */
+export function exportSource(lines: readonly string[]) {
+  const generated = { lines: new Set<number>(), sections: [] as ExportSection[] };
+  return { embeds: scanNote(lines, { generated }), generated: generated.lines, sections: generated.sections };
+}
+
+interface ScanOptions {
+  prose?: string[];
+  generated?: { lines: Set<number>; sections: ExportSection[] };
+}
+
+function scanNote(lines: readonly string[], { prose, generated }: ScanOptions = {}): NoteEmbed[] {
   const found: NoteEmbed[] = [];
   const frontmatterEnd = lines[0]?.trim() === '---' ? lines.findIndex((line, i) => i > 0 && line.trim() === '---') : -1;
   let fenced: string | null = null;
   let commentEnd: string | null = null;
   let sectionEnd = 0;
+  let listIndent = 0, indented = false, blank = true;
   lines.forEach((text, line) => {
     if (line <= frontmatterEnd || line < sectionEnd) return;
-    const marker = !commentEnd && fence.exec(text)?.[1];
     if (fenced) {
-      if (marker && marker[0] === fenced[0] && marker.length >= fenced.length) fenced = null;
+      const marker = closingFence.exec(text)?.[1];
+      if (marker && marker[0] === fenced[0] && marker.length >= fenced.length) {
+        fenced = null;
+        blank = true;
+      }
       return;
     }
+    if (generated && !commentEnd) {
+      // Standalone Markdown treats four spaces after a blank line as code. Obsidian allows tab-indented
+      // embeds, so only apply this rule to the export. Count from the content column inside a list.
+      const content = text.replace(/^(?: {0,3}> ?)+/, '').replace(/^\t/, '    ');
+      if (content.trim()) {
+        const indent = content.length - content.trimStart().length;
+        if (indent < listIndent) listIndent = 0;
+        indented = (indented || blank) && indent >= listIndent + 4;
+        blank = false;
+        const list = /^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(content);
+        if (list && !indented) listIndent = list[0].length;
+      } else blank = true;
+      const section = readSection(lines, line);
+      if (section && (!indented || section.content.pending || section.content.fingerprint)) {
+        sectionEnd = section.to;
+        generated.sections.push({ line, pendingPath: section.path });
+        for (let i = section.from; i < sectionEnd; i++) generated.lines.add(i);
+        blank = true;
+        return;
+      }
+      if (indented) return;
+    }
+    const marker = !commentEnd && fence.exec(text)?.[1];
     if (marker) {
       fenced = marker;
       return;
@@ -257,7 +348,7 @@ function scanNote(lines: readonly string[], prose?: string[]): NoteEmbed[] {
     let visible = text;
     if (commentEnd || text.includes('%%') || text.includes('<!--')) {
       let start = 0;
-      for (const token of text.matchAll(/(`+)[^`]*?\1|<!--|-->|%%/g)) {
+      for (const token of maskInlineCode(text).matchAll(/<!--|-->|%%/g)) {
         if (commentEnd) {
           if (token[0] !== commentEnd) continue;
           const end = token.index + token[0].length;
@@ -399,7 +490,7 @@ export function withImageText(
       : sectionLines(prefix, content, path);
     byLine.set(line, [...(byLine.get(line) ?? []), block]);
   }
-  return joinSections(lines, byLine, '\n');
+  return joinSections(lines, byLine, markdown.includes('\r\n') ? '\r\n' : '\n');
 }
 
 function joinSections(lines: string[], byLine: Map<number, string[][]>, newline: string): string {
@@ -420,7 +511,8 @@ function preservesNewerSection(prior: Section, prefix: string, content: ImageTex
 
 /** The note without any Image text section. */
 export function withoutImageText(markdown: string): string {
-  return parse(markdown).lines.join('\n');
+  const { lines, sections } = parse(markdown);
+  return sections.length ? lines.join(markdown.includes('\r\n') ? '\r\n' : '\n') : markdown;
 }
 
 /** How many Image text sections a note holds. */

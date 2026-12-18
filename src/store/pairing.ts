@@ -14,7 +14,7 @@ export interface Clock {
 export interface PairingOptions {
   store: ScreenshotStore;
   clock: Clock;
-  /** Whether a vault event for this path comes from a rename the store is making itself. */
+  /** Whether a vault event for this path comes from the store itself. */
   isOwnChange(path: string): boolean;
   /** An Original could not follow its Screenshot to `path`. */
   onMoveFailed(path: string, error: unknown): void;
@@ -62,7 +62,7 @@ export class OriginalPairing {
 
   /** A file appeared. Report creates only once the vault has loaded, when Obsidian reports every file as created. */
   created(path: string): void {
-    if (!this.store.isScreenshot(path)) return;
+    if (!this.store.isScreenshot(path) || this.options.isOwnChange(path)) return;
     const now = this.clock.now();
     for (const [created, time] of this.recentCreates) if (now - time > this.grace) this.recentCreates.delete(created);
     this.recentCreates.set(path, now);
@@ -95,8 +95,8 @@ export class OriginalPairing {
 
   private async hold(path: string): Promise<void> {
     const saved = await this.store.savedFingerprint(path);
-    if (!saved) return;
-    const { fingerprint } = saved;
+    const fingerprint = saved ? saved.fingerprint : (await this.store.details.read(path)).fingerprint;
+    if (fingerprint === undefined) return;
     // Its create may already have been reported.
     if (fingerprint) {
       for (const [created, time] of this.recentCreates) {
@@ -116,7 +116,7 @@ export class OriginalPairing {
     this.held.delete(path);
     // Back under the same name, as after a Git checkout: nothing to throw away.
     if (await this.store.screenshotFingerprint(path) !== null) return;
-    await this.store.trashOriginal(path);
+    await this.store.trashOriginal(path, true);
   }
 
   // A new Screenshot whose bytes match a held Original is the same Screenshot under another name.

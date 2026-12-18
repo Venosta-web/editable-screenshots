@@ -9,8 +9,8 @@ import { createWorker, type Worker } from 'tesseract.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readingOrder } from '../src/ocr/readingOrder';
 import { scoreQuality } from '../scripts/ocr-quality-score';
-import { tesseractMinConfidence, textFromLines, toRgba } from '../src/ocr/prepare';
-import { readTesseractLines, tesseractOem, tesseractParameters } from '../src/ocr/tesseract';
+import { areaPixels, tesseractMinConfidence, textFromLines, toRgba, type Gray } from '../src/ocr/prepare';
+import { readTesseractLines, readTesseractSelection, tesseractOem, tesseractParameters } from '../src/ocr/tesseract';
 
 interface Case {
   file: string;
@@ -32,16 +32,24 @@ const allowedErrors: Record<string, { missing: number; extra: number }> = {
   '21-dense-full-window.png': { missing: 8, extra: 6 },
 };
 
+function fixturePixels(file: string) {
+  const png = PNG.sync.read(readFileSync(new URL(file, folder)));
+  return { width: png.width, height: png.height, data: new Uint8ClampedArray(png.data) };
+}
+
+function encode(image: Gray) {
+  const prepared = toRgba(image);
+  const out = new PNG({ width: prepared.width, height: prepared.height });
+  out.data = Buffer.from(prepared.data.buffer);
+  return PNG.sync.write(out, { colorType: 0 });
+}
+
 async function readFixture(worker: Worker, entry: Case, failFirstRetry = false): Promise<string> {
-  const png = PNG.sync.read(readFileSync(new URL(entry.file, folder)));
-  const pixels = { width: png.width, height: png.height, data: new Uint8ClampedArray(png.data) };
+  const pixels = fixturePixels(entry.file);
   let calls = 0;
   const lines = await readTesseractLines(worker, pixels, image => {
     if (failFirstRetry && ++calls === 2) return Buffer.from('invalid retry PNG');
-    const prepared = toRgba(image);
-    const out = new PNG({ width: prepared.width, height: prepared.height });
-    out.data = Buffer.from(prepared.data.buffer);
-    return PNG.sync.write(out, { colorType: 0 });
+    return encode(image);
   }, entry.languages);
   return textFromLines(lines, tesseractMinConfidence);
 }
@@ -71,6 +79,17 @@ describe('Tesseract recognition of the OCR fixtures', () => {
     for (const worker of workers.values()) await worker.terminate();
     rmSync(langPath, { recursive: true, force: true });
   });
+
+  it('reads a temporary selection with punctuation, line breaks and German characters', async () => {
+    const terminal = areaPixels(fixturePixels('04-terminal.png'), { x: 4, y: 189, w: 850, h: 62 }, 0)!;
+    const command = await readTesseractSelection(await workerFor(['eng']), terminal, encode);
+    expect(command).toContain('Restart-Service -Name WSearch\nRestart-Service :');
+    expect(command).not.toContain('Test-NetConnection');
+    const settings = areaPixels(fixturePixels('20-german-drive-properties.png'), { x: 17, y: 147, w: 280, h: 60 }, 0)!;
+    const text = await readTesseractSelection(await workerFor(['deu', 'eng']), settings, encode);
+    expect(text).toContain('Größe der Benutzeroberfläche:');
+    expect(text).toContain('Dienstag, 4. März');
+  }, 30_000);
 
   it('keeps automatic layout on the next screenshot after a failed single-line retry', async () => {
     // Let the real worker reject the bad image after applying its layout options.

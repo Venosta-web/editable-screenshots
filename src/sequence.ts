@@ -1,5 +1,6 @@
 // A Screenshot sequence: its Frames, their order and the interval, kept in `sequence.json` in the sequence's own
 // folder beside the Originals (ADR 0014). Nothing here touches Obsidian or the DOM.
+import { comparisonVersion, parseComparison } from './comparison';
 import {
   clampRect, recordVersion, readAnnotations, screenshotTextAreas, supportsAnnotations,
   type Annotations, type Point, type Rect, type Size,
@@ -53,9 +54,28 @@ export function supportsEditingFormat(text: string): boolean {
   } catch {
     return false;
   }
+  if (record && typeof record === 'object' && ('comparison' in record || ('version' in record && record.version === comparisonVersion))) {
+    return !!parseComparison(record);
+  }
   if (!supportsAnnotations(record)) return false;
   const { frames } = record as { frames?: unknown };
   return frames === undefined || (Array.isArray(frames) && frames.every(supportsAnnotations));
+}
+
+function validFrame(frame: unknown): frame is { id: string; original: string; burned?: unknown; source?: unknown } {
+  if (!frame || typeof frame !== 'object') return false;
+  const { id, original } = frame as { id?: unknown; original?: unknown };
+  return typeof id === 'string' && frameIdPattern.test(id)
+    && typeof original === 'string' && originalPattern.exec(original)?.[1] === id;
+}
+
+/** Export checks every position in the record. Never silently drop a damaged Frame or import editing data. */
+export function sequenceOriginals(text: string): string[] {
+  const record = JSON.parse(text) as { frames?: unknown } | null;
+  const frames = record?.frames;
+  if (!Array.isArray(frames) || frames.length < 2 || !frames.every(validFrame)
+    || new Set(frames.map(frame => frame.id)).size !== frames.length) throw new Error('Incomplete sequence record');
+  return frames.map(frame => frame.original);
 }
 
 /**
@@ -76,10 +96,8 @@ export function readSequence(text: string, fallback: StepStyle = defaultStepStyl
   const frames: FrameRecord[] = [];
   const ids = new Set<string>();
   for (const frame of Array.isArray(record.frames) ? record.frames as unknown[] : []) {
-    if (!frame || typeof frame !== 'object') continue;
-    const { id, original, burned, source } = frame as { id?: unknown; original?: unknown; burned?: unknown; source?: unknown };
-    if (typeof id !== 'string' || !frameIdPattern.test(id) || ids.has(id)) continue;
-    if (typeof original !== 'string' || originalPattern.exec(original)?.[1] !== id) continue;
+    if (!validFrame(frame) || ids.has(frame.id)) continue;
+    const { id, original, burned, source } = frame;
     ids.add(id);
     const state = readAnnotations(JSON.stringify(frame), unbounded, fallback, legacyLineColour);
     frames.push({ id, original, state, burned: burned === true, source: isFingerprint(source) ? source : null });

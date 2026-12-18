@@ -1,6 +1,8 @@
 // A Replacement is prepared in memory. Only the editor's normal Save can publish it.
 import { isScreenshotPath, pastedExtensions } from './files';
 import { fingerprintOf } from './fingerprint';
+import { usesMargin } from './margins';
+import { magnifierBox } from './magnifier';
 import { clampRect, fullCrop, redactions, type Annotations, type Item, type Rect, type Size } from './marks';
 import type { StillTarget } from './store/store';
 import { screenshotMime } from './webp';
@@ -68,21 +70,31 @@ export function transferAnnotations(previous: Annotations, from: Size, to: Size,
   const x = (px: number, round = Math.round) => bounds.x + (bounds.w === from.width ? px : round(px * bounds.w / from.width));
   const y = (px: number, round = Math.round) => bounds.y + (bounds.h === from.height ? px : round(px * bounds.h / from.height));
   const off = (px: number, py: number) => px < 0 || px > to.width || py < 0 || py > to.height;
-  function resize(rect: Rect, kind: Kind): Rect {
+  function resize(rect: Rect, kind: Kind, mark?: Item): Rect {
     // Round outwards on a scaled axis so even a one-pixel Redaction survives a downscale.
     const left = x(rect.x, Math.floor);
     const top = y(rect.y, Math.floor);
     const w = bounds.w === from.width ? rect.w : x(rect.x + rect.w, Math.ceil) - left;
     const h = bounds.h === from.height ? rect.h : y(rect.y + rect.h, Math.ceil) - top;
     const result = { x: left, y: top, w, h };
-    if (!off(left, top) && !off(left + w, top + h)) return result;
+    // A callout in a margin can have negative coordinates. Keep the whole mark for the Canvas.
+    if (mark && usesMargin(mark)) return result;
+    const targetOutside = mark?.type === 'label' && !!mark.target && off(mark.target.x, mark.target.y);
+    if (!targetOutside && !off(left, top) && !off(left + w, top + h)) return result;
     const clipped = clampRect(result, to);
-    report(kind, clipped.w < 1 || clipped.h < 1);
+    report(kind, targetOutside || clipped.w < 1 || clipped.h < 1);
     return clipped;
   }
   if (state.crop) {
     const crop = resize(state.crop, 'crop');
     state.crop = crop.w && crop.h ? crop : null;
+  }
+  if (state.margins) {
+    const m = state.margins;
+    m.left = x(m.left) - bounds.x;
+    m.right = x(m.right) - bounds.x;
+    m.top = y(m.top) - bounds.y;
+    m.bottom = y(m.bottom) - bounds.y;
   }
   for (const area of state.textAreas) Object.assign(area, resize(area, area.type));
   for (const mark of state.marks) {
@@ -91,12 +103,25 @@ export function transferAnnotations(previous: Annotations, from: Size, to: Size,
       mark.y1 = y(mark.y1);
       mark.x2 = x(mark.x2);
       mark.y2 = y(mark.y2);
-      if (off(mark.x1, mark.y1) || off(mark.x2, mark.y2)) report(mark.type, true);
+      if (!mark.margin && (off(mark.x1, mark.y1) || off(mark.x2, mark.y2))) report(mark.type, true);
     } else if (mark.type === 'step') {
       mark.x = x(mark.x);
       mark.y = y(mark.y);
-      if (off(mark.x, mark.y)) report(mark.type, true);
-    } else Object.assign(mark, resize(mark, mark.type));
+      if (!mark.margin && off(mark.x, mark.y)) report(mark.type, true);
+    } else if (mark.type === 'magnifier') {
+      mark.x = x(mark.x);
+      mark.y = y(mark.y);
+      mark.source = resize(mark.source, mark.type);
+      const { w, h } = magnifierBox(mark);
+      if (!mark.margin && (off(mark.x, mark.y) || off(mark.x + w, mark.y + h))) {
+        report(mark.type, mark.x >= to.width || mark.y >= to.height || mark.x + w <= 0 || mark.y + h <= 0);
+      }
+    } else {
+      if (mark.type === 'label' && mark.target) {
+        mark.target = { x: x(mark.target.x), y: y(mark.target.y) };
+      }
+      Object.assign(mark, resize(mark, mark.type, mark));
+    }
   }
   return { state, outside, missing };
 }

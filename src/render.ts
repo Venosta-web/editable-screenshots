@@ -1,10 +1,14 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
+import { comparisonLayout, fitsImage, pair, type Comparison, type ComparisonView, type Pair } from './comparison';
 import {
-  canvasOf, cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
+  canvasOf, clampRect, cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
   type Annotations, type HandlePoint, type Item, type LineMark, type Mark, type Rect, type TextArea,
 } from './marks';
 import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
 import { usesMargin } from './margins';
+import { drawLabel } from './drawLabel';
+import { drawMagnifier } from './drawMagnifier';
+import type { Spotlight } from './spotlight';
 import { isColour, type StepColours } from './stepStyle';
 
 export interface MarkStyle {
@@ -16,6 +20,8 @@ export interface DrawOptions {
   showHidden?: boolean;
   draft?: Item | null;
   selected?: readonly Item[];
+  /** Show the individual boundaries when drawing overlapping Spotlight areas. */
+  spotlightGuides?: boolean;
   /** The number of the first Step marker: in a Screenshot sequence, numbering continues across Frames. */
   firstStep?: number;
   /** Outline the Text areas, which only the editor shows (ADR 0012). */
@@ -42,7 +48,8 @@ function drawHandles(ctx: Canvas2D, handles: HandlePoint[], unit: number): void 
   }
 }
 
-function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: number, number: number | undefined, style: MarkStyle) {
+function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Exclude<Mark, { type: 'magnifier' }>,
+  unit: number, number: number | undefined, style: MarkStyle, origin?: Rect) {
   ctx.save();
   if (mark.type === 'redact') {
     // Cover every touched source pixel. Fractional edges would blend in the very pixels being removed.
@@ -59,13 +66,16 @@ function drawMark(ctx: Canvas2D, image: CanvasImageSource, mark: Mark, unit: num
       small.width = Math.max(1, Math.ceil(w / block));
       small.height = Math.max(1, Math.ceil(h / block));
       const smallCtx = small.getContext('2d');
-      if (smallCtx) {
-        smallCtx.imageSmoothingQuality = 'high';
-        smallCtx.drawImage(image, x, y, w, h, 0, 0, small.width, small.height);
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(small, 0, 0, small.width, small.height, x, y, w, h);
-      }
+      if (!smallCtx) throw new Error('Could not draw the pixelation');
+      smallCtx.imageSmoothingQuality = 'high';
+      smallCtx.drawImage(image, x - (origin?.x ?? 0), y - (origin?.y ?? 0), w, h, 0, 0, small.width, small.height);
+      ctx.imageSmoothingEnabled = false;
+      // Transparent blocks must replace the underlying pixels instead of blending with them.
+      if (origin) ctx.clearRect(x, y, w, h);
+      ctx.drawImage(small, 0, 0, small.width, small.height, x, y, w, h);
     }
+  } else if (mark.type === 'label') {
+    drawLabel(ctx, mark, style.font);
   } else if (mark.type === 'highlight' || mark.type === 'arrow') {
     drawLineMark(ctx, mark, unit);
   } else if (mark.type === 'step') {
@@ -151,6 +161,56 @@ function clip(ctx: Canvas2D, rect: Rect): void {
   ctx.clip();
 }
 
+function drawSpotlight(ctx: Canvas2D, areas: Spotlight[], crop: Rect, unit: number, showHidden: boolean, guides: boolean): void {
+  const first = areas[0];
+  if (!first) return;
+  if (!showHidden) {
+    ctx.save();
+    // Intersect the complements one at a time. A single even-odd path would darken overlaps.
+    for (const area of areas) {
+      ctx.beginPath();
+      ctx.rect(crop.x, crop.y, crop.w, crop.h);
+      ctx.rect(area.x, area.y, area.w, area.h);
+      ctx.clip('evenodd');
+    }
+    // Darken the capture once, preserving its alpha and leaving every margin untouched.
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = `rgba(0, 0, 0, ${first.intensity / 100})`;
+    ctx.fillRect(crop.x, crop.y, crop.w, crop.h);
+    ctx.restore();
+  }
+  if (guides || showHidden) {
+    ctx.save();
+    if (!showHidden) clip(ctx, crop);
+    ctx.lineWidth = 1.5 * unit;
+    ctx.setLineDash([5 * unit, 4 * unit]);
+    for (const area of areas) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineDashOffset = 0;
+      ctx.strokeRect(area.x, area.y, area.w, area.h);
+      ctx.strokeStyle = '#654008';
+      ctx.lineDashOffset = 4.5 * unit;
+      ctx.strokeRect(area.x, area.y, area.w, area.h);
+    }
+    ctx.restore();
+  }
+}
+
+// Build one native-resolution layer per paint, shared by every Magnifier. Exclude hidden pixels
+// before downsampling, then restore solid Redactions wherever a pixelation crosses one.
+function visiblePixels(image: ImageBitmap, crop: Rect, marks: Mark[], unit: number, style: MarkStyle): HTMLCanvasElement {
+  const { ctx, canvas } = newCanvas(crop.w, crop.h, 'Could not draw the visible image');
+  ctx.translate(-crop.x, -crop.y);
+  ctx.drawImage(image, 0, 0);
+  const cover = () => {
+    for (const mark of marks) if (mark.type === 'redact') drawMark(ctx, image, mark, unit, undefined, style);
+  };
+  cover();
+  for (const mark of marks) if (mark.type === 'pixelate') drawMark(ctx, canvas, mark, unit, undefined, style, crop);
+  cover();
+  return canvas;
+}
+
 export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, style: MarkStyle, options: DrawOptions): void {
   const { view, showHidden = false, draft = null, selected = [], firstStep = 1, textAreas = false } = options;
   const crop = cropOf(state, image);
@@ -161,6 +221,9 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
   const areas: TextArea[] = textAreas ? state.textAreas.filter((area) => showHidden || markVisible(area, crop)) : [];
   if (draft?.type === 'text') areas.push(draft);
   else if (draft) marks.push(draft);
+  // Crop mode exposes the Original for adjusting the Crop. Suppress the insets while doing so.
+  const pixels = (!showHidden || options.overlay) && marks.some((mark) => mark.type === 'magnifier')
+    ? visiblePixels(image, crop, marks, unit, style) : null;
   ctx.save();
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.translate(-view.x, -view.y);
@@ -177,7 +240,8 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
     ctx.save();
     clip(ctx, crop);
   }
-  ctx.drawImage(image, 0, 0);
+  if (pixels && !showHidden) ctx.drawImage(pixels, crop.x, crop.y);
+  else ctx.drawImage(image, 0, 0);
   if (margins) ctx.restore();
   if (options.overlay) {
     const { image: previous, bounds, opacity } = options.overlay;
@@ -187,6 +251,12 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
     ctx.restore();
   }
   for (const type of markOrder) {
+    if (type === 'pixelate' && pixels && !showHidden) continue;
+    if (type === 'spotlight') {
+      const areas = marks.filter((mark): mark is Spotlight => mark.type === 'spotlight' && mark.w > 0 && mark.h > 0);
+      drawSpotlight(ctx, areas, crop, unit, showHidden, !!options.spotlightGuides);
+      continue;
+    }
     for (const mark of marks) {
       if (mark.type !== type) continue;
       const confined = margins && !usesMargin(mark);
@@ -194,7 +264,9 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
         ctx.save();
         clip(ctx, crop);
       }
-      drawMark(ctx, image, mark, unit, numbers.get(mark), style);
+      if (mark.type === 'magnifier') {
+        if (pixels) drawMagnifier(ctx, pixels, crop, mark, unit, selected.includes(mark));
+      } else drawMark(ctx, image, mark, unit, numbers.get(mark), style);
       if (confined) ctx.restore();
     }
   }
@@ -221,6 +293,19 @@ export function drawShot(ctx: Canvas2D, image: ImageBitmap, state: Annotations, 
     if (selected.length === 1) drawHandles(ctx, markHandles(item), unit);
   }
   ctx.restore();
+}
+
+/** A bounded preview shared by the margin and magnifier dialogs. */
+export function drawPreview(canvas: HTMLCanvasElement, image: ImageBitmap, state: Annotations, style: MarkStyle, firstStep: number): void {
+  const view = canvasOf(state, image);
+  const scale = Math.min(900 / view.w, 400 / view.h, 1);
+  canvas.width = Math.max(1, Math.round(view.w * scale));
+  canvas.height = Math.max(1, Math.round(view.h * scale));
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(canvas.width / view.w, canvas.height / view.h);
+    drawShot(ctx, image, state, style, { view, firstStep });
+  }
 }
 
 export function drawCropFrame(ctx: Canvas2D, view: Rect, rect: Rect, unit: number, handles = true): void {
@@ -257,11 +342,44 @@ function newCanvas(width: number, height: number, failure: string): { canvas: HT
   return { canvas, ctx };
 }
 
-async function encode(canvas: HTMLCanvasElement, type: string, failure: string): Promise<ArrayBuffer> {
+export async function encode(canvas: HTMLCanvasElement, type: string, failure: string): Promise<ArrayBuffer> {
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
   });
   return blob.arrayBuffer();
+}
+
+/** Match the saved PNG in the print preview. Each side has its own canvas so a Crop, pixelation
+ * or Magnifier can never sample the neighbouring side or the caption. */
+export function drawComparison(canvas: HTMLCanvasElement, views: Pair<ComparisonView>, comparison: Comparison, style: MarkStyle) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('No comparison canvas');
+  const font = (size: number) => `600 ${size}px ${style.font}`;
+  const crops = views.map(({ state, image }) => canvasOf(state, image));
+  const layout = comparisonLayout(pair(crops.map(({ w, h }) => ({ width: w, height: h }))), comparison, (text, size) => {
+    ctx.font = font(size);
+    return ctx.measureText(text).width;
+  });
+  if (!fitsImage(layout)) throw new RangeError('Comparison too large');
+  canvas.width = layout.width;
+  canvas.height = layout.height;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.font = font(layout.fontSize);
+  ctx.textBaseline = 'middle';
+  for (const [i, { image, state, firstStep }] of views.entries()) {
+    const { x, y, width, height, left, top, lines } = layout.positions[i]!;
+    ctx.fillStyle = '#182431';
+    for (const [line, text] of lines.entries()) ctx.fillText(text, left, top + (line + 0.5) * layout.lineHeight);
+    const side = newCanvas(width, height, 'Cannot render comparison side');
+    drawShot(side.ctx, image, state, style, { view: crops[i]!, firstStep });
+    ctx.fillStyle = '#bdc6cf';
+    ctx.fillRect(x - 1, y - 1, width + 2, height + 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x, y, width, height);
+    ctx.drawImage(side.canvas, x, y);
+  }
+  return pair(layout.positions.map(({ x, y }) => ({ x, y })));
 }
 
 // The flattened image the note embeds: the crop with every visible mark drawn in.
@@ -270,6 +388,21 @@ export async function renderShot(image: ImageBitmap, state: Annotations, style: 
   const { canvas, ctx } = newCanvas(view.w, view.h, failure);
   drawShot(ctx, image, state, style, { view, firstStep });
   return encode(canvas, type, failure);
+}
+
+/** Render just the selection, in Original coordinates, with the same layers as a saved Screenshot.
+ * The editor canvas can contain the uncropped Original, handles and guides. Never sample it for OCR. */
+export function selectionPixels(image: ImageBitmap, state: Annotations, style: MarkStyle, firstStep: number, area: Rect,
+  preview: HTMLCanvasElement): ImageData {
+  const view = canvasOf(state, image);
+  const part = clampRect({ x: area.x - view.x, y: area.y - view.y, w: area.w, h: area.h }, { width: view.w, height: view.h });
+  if (part.w < 1 || part.h < 1) throw new Error('Empty extraction area');
+  preview.width = part.w;
+  preview.height = part.h;
+  const ctx = preview.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Could not render the selection');
+  drawShot(ctx, image, state, style, { view: { ...part, x: view.x + part.x, y: view.y + part.y }, firstStep });
+  return ctx.getImageData(0, 0, part.w, part.h);
 }
 
 /**

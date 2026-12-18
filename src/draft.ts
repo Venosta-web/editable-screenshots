@@ -1,5 +1,6 @@
 // A Draft screenshot has a note and an insertion point, but no file until the author chooses Save.
 import type { Editor, EditorPosition } from 'obsidian';
+import { CaptionDestinationChanged, captionBlock, draftCaptionPrefix, validCaption, type Caption } from './caption';
 import { parentPath, pastedExtensions, pastedImageBaseName, screenshotBaseName } from './files';
 import { defaultInterval } from './sequence';
 import type { EditedFrame, ScreenshotFrames, ScreenshotStore } from './store/store';
@@ -25,7 +26,7 @@ export function takePastedImage(event: Paste, action: 'ordinary' | 'draft' | 'fr
   return null;
 }
 
-interface Destination {
+export interface Destination {
   editor: Pick<Editor, 'getValue' | 'getCursor' | 'transaction'>;
   /** The original editor is still editing the original note. */
   current(): boolean;
@@ -39,6 +40,16 @@ type DraftStore = Pick<ScreenshotStore, 'frameFromBytes' | 'isScreenshot' | 'can
 const samePosition = (a: EditorPosition, b: EditorPosition) => a.line === b.line && a.ch === b.ch;
 
 export function draftScreenshot(blob: Blob, extension: string, noteTitle: string | null, store: DraftStore, target: Destination) {
+  return {
+    ...draftAttachment(extension, noteTitle, store, target),
+    load: async (): Promise<ScreenshotFrames> => ({
+      frames: [await store.frameFromBytes(await blob.arrayBuffer(), blob.type)], interval: defaultInterval,
+    }),
+  };
+}
+
+export function draftAttachment(extension: string, noteTitle: string | null, store: DraftStore, target: Destination,
+  beforeWrite?: () => Promise<void>) {
   const { editor } = target;
   const markdown = editor.getValue();
   const from = { ...editor.getCursor('from') };
@@ -55,12 +66,13 @@ export function draftScreenshot(blob: Blob, extension: string, noteTitle: string
   return {
     name: `${base}.${extension}`,
     draft: true,
-    load: async (): Promise<ScreenshotFrames> => ({
-      frames: [await store.frameFromBytes(await blob.arrayBuffer(), blob.type)], interval: defaultInterval,
-    }),
-    save: async (edited: ScreenshotFrames<EditedFrame>): Promise<string> => {
+    captionPrefix: () => draftCaptionPrefix(markdown, from, to),
+    save: async (edited: ScreenshotFrames<EditedFrame>, caption?: Caption): Promise<string> => {
       checkDestination();
-      const ext = edited.frames.length > 1 ? 'webp' : extension;
+      if (caption && (!validCaption(caption) || caption.prefix !== draftCaptionPrefix(markdown, from, to))) {
+        throw new CaptionDestinationChanged();
+      }
+      const ext = !edited.comparison && edited.frames.length > 1 ? 'webp' : extension;
       let path = await target.availablePath(`${base}.${ext}`);
       if (!store.isScreenshot(path)) throw new Error('Cannot save a Screenshot in an Originals folder');
       const folder = parentPath(path);
@@ -76,9 +88,12 @@ export function draftScreenshot(blob: Blob, extension: string, noteTitle: string
         // cursor placement one editor transaction, with no fallible work after it.
         checkDestination();
         const link = target.link(path);
-        const text = (link.startsWith('!') ? link : '!' + link) + '\n';
-        editor.transaction({ changes: [{ from, to, text }], selection: { from: { line: from.line + 1, ch: 0 } } });
-      });
+        const embed = link.startsWith('!') ? link : '!' + link;
+        const lines = caption ? captionBlock(caption, embed).lines : [embed, ''];
+        const text = lines.join('\n');
+        const cursor = { line: from.line + lines.length - 1, ch: caption?.prefix.length ?? 0 };
+        editor.transaction({ changes: [{ from, to, text }], selection: { from: cursor } });
+      }, beforeWrite);
       return path;
     },
   };

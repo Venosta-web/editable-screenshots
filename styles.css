@@ -84,12 +84,32 @@
 
 .editable-screenshots-editor-bar {
   flex-wrap: wrap;
-  gap: var(--size-4-2) var(--size-4-3);
+  gap: var(--size-4-2);
 }
 
 .editable-screenshots-editor-bar .editable-screenshots-tools {
   min-width: 0;
   flex-wrap: nowrap;
+}
+
+.editable-screenshots-editor-bar.es-fitting,
+.es-fitting .editable-screenshots-pins {
+  flex-wrap: nowrap;
+}
+
+.es-fitting > *,
+.es-fitting .editable-screenshots-pins,
+.es-fitting button {
+  flex-shrink: 0;
+}
+
+.es-hide-keys kbd,
+.es-hide-actions :is(.es-instructions-toggle, .es-comparison-preview-button) .editable-screenshots-button-label {
+  display: none;
+}
+
+.es-instructions-toggle[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--interactive-accent);
 }
 
 .editable-screenshots-pins {
@@ -104,13 +124,19 @@
 
 .editable-screenshots-tool {
   position: relative;
+  gap: var(--size-4-1);
+}
+
+.editable-screenshots-pins button {
+  padding-inline: 6px;
 }
 
 .editable-screenshots-history button,
 .editable-screenshots-context button,
 .editable-screenshots-panel-toggle,
 .editable-screenshots-recent button,
-.editable-screenshots-pins.is-compact button {
+.editable-screenshots-pins.is-compact button,
+.es-hide-actions :is(.es-instructions-toggle, .es-comparison-preview-button) {
   padding-inline: var(--size-4-2);
 }
 
@@ -120,6 +146,10 @@
 .editable-screenshots-recent .editable-screenshots-button-label,
 .editable-screenshots-pins.is-compact .editable-screenshots-button-label {
   display: none;
+}
+
+.editable-screenshots-pins:not(.is-compact) .editable-screenshots-style-dot {
+  margin-inline-start: var(--size-2-1);
 }
 
 .editable-screenshots-pins.is-compact .editable-screenshots-style-dot {
@@ -210,7 +240,354 @@
   margin-block: var(--size-4-3);
 }
 
-/* The step list shares the toolbar panel's space, leaving the image visible while reordering. */
+.editable-screenshots-export .modal-content {
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-export-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-export-mode select {
+  max-width: 100%;
+}
+
+.editable-screenshots-export-mode + .editable-screenshots-export-mode,
+.editable-screenshots-export-mode + .editable-screenshots-export-files {
+  margin-top: var(--size-4-3);
+}
+
+.editable-screenshots-export-mode + p {
+  margin-top: var(--size-4-1);
+}
+
+.editable-screenshots-export-files {
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.editable-screenshots-export-files div {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-export-files > div:first-child {
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-export-files > :not(:first-child),
+.editable-screenshots-export-files details div {
+  margin-inline-start: var(--size-4-5);
+  margin-top: var(--size-4-1);
+}
+
+.editable-screenshots-export-files summary {
+  cursor: pointer;
+}
+
+.editable-screenshots-export-files details,
+.editable-screenshots-export-warnings {
+  font-size: var(--font-ui-small);
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+.editable-screenshots-export-warnings {
+  border-inline-start: 3px solid var(--text-warning);
+  padding-inline-start: var(--size-4-3);
+  margin-bottom: var(--size-4-3);
+}
+
+.editable-screenshots-export-warnings ul {
+  margin-block: var(--size-4-1) var(--size-4-2);
+}
+
+.editable-screenshots-export-review {
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-review-limit {
+  display: flex;
+  gap: var(--size-4-2);
+  margin-block: var(--size-4-3);
+  padding: var(--size-4-3);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+}
+
+.editable-screenshots-review-limit svg {
+  color: var(--text-muted);
+}
+
+.editable-screenshots-review-results {
+  max-height: clamp(10rem, 85vh - 20rem, 50vh);
+  overflow-y: auto;
+}
+
+.editable-screenshots-export-review details {
+  padding-block: var(--size-4-2);
+  border-block-end: 1px solid var(--background-modifier-border);
+}
+
+.editable-screenshots-export-review summary {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-review-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  margin-block-start: var(--size-4-1);
+}
+
+.editable-screenshots-export-review .editable-screenshots-export-mode {
+  margin-bottom: var(--size-4-2);
+}
+
+.editable-screenshots-review-item button.mod-subtle {
+  color: var(--text-normal);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  flex-shrink: 0;
+  gap: var(--size-4-1);
+}
+
+.editable-screenshots-review-item svg {
+  --icon-size: var(--icon-xs);
+}
+
+/* Keep the selection in view while the author corrects a command. */
+.editable-screenshots-extract {
+  flex-basis: 22rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-extract label {
+  display: block;
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-extract-source {
+  overflow: auto;
+  max-height: 8rem;
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+}
+
+.editable-screenshots-extract-source:has(canvas[width="0"]) {
+  display: none;
+}
+
+.editable-screenshots-extract-source canvas {
+  display: block;
+  max-width: none;
+}
+
+.editable-screenshots-extract textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-2);
+  min-height: 5rem;
+  padding: var(--size-4-2);
+  font: var(--font-ui-small)/1.5 var(--font-monospace);
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
+
+/* Let the result field shrink before the output actions scroll out of a short workspace. */
+@container screenshot-editor (width > 42rem) {
+  .editable-screenshots-extract {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .editable-screenshots-extract > :not(label) {
+    flex-shrink: 0;
+  }
+
+  .editable-screenshots-extract > label {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    margin-block-start: var(--size-4-1);
+    min-height: calc(5rem + 1.5em + var(--size-4-2));
+  }
+}
+
+.editable-screenshots-extract .editable-screenshots-actions {
+  flex-wrap: wrap;
+  margin-inline-start: 0;
+}
+
+.editable-screenshots-extract .editable-screenshots-actions > * {
+  flex: 1;
+  min-width: 7rem;
+  max-width: 100%;
+}
+
+.editable-screenshots-extract .editable-screenshots-actions select {
+  flex-basis: 100%;
+}
+
+.editable-screenshots-extract .editable-screenshots-actions button,
+.editable-screenshots-extract-insert button {
+  height: auto;
+  min-height: var(--input-height);
+  white-space: normal;
+}
+
+.editable-screenshots-extract-insert label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.editable-screenshots-extract select {
+  min-height: var(--input-height);
+  max-width: 100%;
+}
+
+.editable-screenshots-extract-insert select {
+  flex: 1;
+}
+
+.editable-screenshots-extract-insert button {
+  width: 100%;
+  margin-top: var(--size-4-2);
+}
+
+.editable-screenshots-extract-markdown {
+  max-height: 10rem;
+  overflow: auto;
+}
+
+/* Instructions and the step list share the toolbar panel's space. */
+.editable-screenshots-instructions {
+  flex-basis: 23rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the insertion action in view while the author scrolls through a long list. */
+@container screenshot-editor (width > 42rem) {
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open) {
+    min-height: 12rem;
+  }
+
+  .editable-screenshots-instructions {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .editable-screenshots-instruction-body {
+    overflow-y: auto;
+    padding-inline: var(--size-4-1);
+    margin-inline: calc(-1 * var(--size-4-1));
+  }
+
+  .editable-screenshots-instructions > button {
+    margin-top: var(--size-4-2);
+    flex-shrink: 0;
+  }
+}
+
+.editable-screenshots-caption-note {
+  display: flex;
+  gap: var(--size-4-2);
+  margin-block: var(--size-4-2);
+  color: var(--text-muted);
+}
+
+.editable-screenshots-instructions label {
+  display: block;
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-instructions select {
+  display: block;
+  margin-top: var(--size-4-1);
+  width: 100%;
+  max-width: 100%;
+}
+
+.editable-screenshots-instruction-steps {
+  display: grid;
+  gap: var(--size-4-2);
+  margin-bottom: var(--size-4-3);
+  color: var(--text-muted);
+}
+
+.editable-screenshots-instruction-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--size-4-1) var(--size-4-2);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-instruction-row .editable-screenshots-step-badge {
+  margin-top: var(--size-4-1);
+}
+
+.editable-screenshots-instruction-row.is-selected .editable-screenshots-step-badge {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.editable-screenshots-instructions .editable-screenshots-instruction-row textarea {
+  grid-column: 2;
+  field-sizing: content;
+  margin-top: 0;
+  min-width: 0;
+  min-height: 2.4rem;
+  max-height: 7rem;
+  padding: var(--size-4-1) var(--size-4-2);
+}
+
+.editable-screenshots-instructions textarea,
+.editable-screenshots-caption-preview {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-2);
+  padding: var(--size-4-2);
+  font: inherit;
+  font-weight: var(--font-normal, 400);
+  line-height: 1.5;
+}
+
+.editable-screenshots-instructions textarea {
+  resize: vertical;
+}
+
+.editable-screenshots-caption-preview {
+  white-space: pre-wrap;
+  font-family: var(--font-monospace);
+  background-color: var(--background-primary);
+  border-radius: var(--radius-s);
+}
+
+.editable-screenshots-caption-preview.is-empty {
+  color: var(--text-muted);
+  font-family: inherit;
+}
+
+.editable-screenshots-instructions > button {
+  width: 100%;
+  padding-block: var(--size-4-2);
+}
+
 .editable-screenshots-steps {
   flex-basis: 18rem;
   display: flex;
@@ -249,6 +626,15 @@
   padding: var(--size-4-1);
 }
 
+.editable-screenshots-step-header .es-instructions-template {
+  margin-inline-start: auto;
+  font-size: inherit;
+  color: var(--text-normal);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.editable-screenshots-extract-status,
 .editable-screenshots-step-hint {
   color: var(--text-muted);
   margin-block: var(--size-4-2);
@@ -275,7 +661,8 @@
   display: inline-flex;
 }
 
-.editable-screenshots-step-row .editable-screenshots-step-badge {
+.editable-screenshots-step-badge {
+  display: inline-flex;
   justify-content: center;
   align-items: center;
   min-width: 1.65rem;
@@ -339,25 +726,6 @@
   color: var(--text-error);
 }
 
-/* Preserve the action labels and the complete More menu as the available width shrinks. */
-@container screenshot-editor (max-width: 76rem) {
-  .editable-screenshots-pins button {
-    padding-inline: var(--size-4-2);
-  }
-
-  .editable-screenshots-pins .editable-screenshots-button-label {
-    display: none;
-  }
-
-  .editable-screenshots-pins .editable-screenshots-style-dot {
-    position: absolute;
-    inset-inline-end: 4px;
-    bottom: 4px;
-    width: 6px;
-    height: 6px;
-  }
-}
-
 @container screenshot-editor (max-width: 42rem) {
   .editable-screenshots-workspace {
     flex-direction: column;
@@ -366,6 +734,45 @@
 
   .editable-screenshots-tool-panel {
     flex-basis: 42%;
+  }
+
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open, .editable-screenshots-extract.is-open) {
+    flex: 1 0 auto;
+  }
+
+  .editable-screenshots-workspace:has(.editable-screenshots-instructions.is-open, .editable-screenshots-extract.is-open) .editable-screenshots-stage {
+    flex: 1 0 9rem;
+  }
+
+  .editable-screenshots-extract,
+  .editable-screenshots-instructions {
+    flex-basis: auto;
+    padding: var(--size-4-2);
+  }
+
+  .editable-screenshots-extract textarea {
+    height: 7rem;
+  }
+
+  .editable-screenshots-caption-preview {
+    max-height: 8rem;
+    overflow-y: auto;
+  }
+
+  .editable-screenshots-instructions label,
+  .editable-screenshots-caption-note {
+    margin-block: var(--size-4-1);
+  }
+
+  .editable-screenshots-usage {
+    flex-basis: 14rem;
+    max-height: 45vh;
+  }
+}
+
+@container screenshot-editor (max-width: 50rem) {
+  .editable-screenshots-tool-panel {
+    padding: var(--size-4-2);
   }
 
   .editable-screenshots-editor-bar,
@@ -377,8 +784,8 @@
     margin-inline-end: auto;
   }
 
-  .editable-screenshots-editor-bar button {
-    padding-inline: var(--size-4-2);
+  .editable-screenshots-editor-bar .editable-screenshots-button {
+    padding-inline: 6px;
   }
 }
 
@@ -386,9 +793,22 @@
   .editable-screenshots-editor-bar .editable-screenshots-tools {
     max-width: 100%;
   }
+}
 
-  .editable-screenshots-editor-bar button {
-    padding-inline: 6px;
+/* Leave room for the review checkbox and permanent warning on short displays. */
+@media (max-height: 42rem) {
+  .editable-screenshots-modal .editable-screenshots-editor {
+    gap: var(--size-4-1);
+  }
+
+  .editable-screenshots-editor :is(.editable-screenshots-replacement, .es-redaction-warning) {
+    padding-block: var(--size-4-1);
+    row-gap: var(--size-4-1);
+  }
+
+  .editable-screenshots-status {
+    max-height: 3lh;
+    overflow: auto;
   }
 }
 
@@ -499,6 +919,7 @@
   gap: var(--size-4-2);
 }
 
+.es-instructions-toggle kbd,
 .editable-screenshots-guide kbd {
   font-size: var(--font-ui-smaller);
   color: inherit;
@@ -523,6 +944,44 @@
 .editable-screenshots-stage[data-hover="ns"] canvas { cursor: ns-resize; }
 .editable-screenshots-stage[data-hover="ew"] canvas { cursor: ew-resize; }
 
+.editable-screenshots-spotlight {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-1) var(--size-4-4);
+  padding: var(--size-4-2) var(--size-4-3);
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-m);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-spotlight label {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) 3em;
+  gap: var(--size-4-2);
+  align-items: center;
+  flex: 0 1 22em;
+  min-width: 0;
+  color: var(--text-normal);
+  font-variant-numeric: tabular-nums;
+}
+
+.editable-screenshots-spotlight label span:first-child {
+  display: flex;
+  color: var(--text-accent);
+}
+
+.editable-screenshots-spotlight input {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+
+.editable-screenshots-spotlight > span {
+  flex: 1 1 22em;
+}
+
 .editable-screenshots-footer {
   display: flex;
   flex-wrap: wrap;
@@ -531,29 +990,113 @@
   font-size: var(--font-ui-small);
 }
 
-.editable-screenshots-usage,
 .editable-screenshots-usage-warning {
   flex: 0 0 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
 }
 
-.editable-screenshots-usage-warning {
-  color: var(--text-warning);
+.es-redaction-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  padding: var(--size-4-2) var(--size-4-3);
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--text-warning) 10%, var(--background-primary));
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.es-redaction-warning > span:first-child {
+  display: flex;
+  flex: none;
+  color: color-mix(in srgb, var(--text-warning) 55%, var(--text-normal));
+}
+
+.modal .es-redaction-warning + strong {
+  display: block;
+  margin-top: var(--size-4-3);
+}
+
+.es-unsaved .setting-item-info {
+  display: none;
+}
+
+.es-unsaved .setting-item-control {
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+}
+
+.es-unsaved button {
+  min-height: var(--input-height);
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the discard and insert labels readable against their button fills in both themes. */
+.es-unsaved button.mod-destructive {
+  color: color-mix(in srgb, var(--text-error) 65%, var(--text-normal));
+}
+
+.es-unsaved button.mod-cta {
+  color: white;
+  background-color: color-mix(in srgb, var(--interactive-accent) 78%, black);
+}
+
+.es-unsaved button.mod-cta:hover {
+  background-color: color-mix(in srgb, var(--interactive-accent) 70%, black);
+}
+
+/* Cover the other panel without resetting its fields, scroll position or tool state. */
+.editable-screenshots-workspace:has(.editable-screenshots-usage.is-open) > .editable-screenshots-tool-panel:not(.editable-screenshots-usage) {
+  display: none;
 }
 
 .editable-screenshots-usage {
-  max-height: 22vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container screenshot-editor (width > 42rem) {
+  .editable-screenshots-usage {
+    flex-basis: 23rem;
+  }
+}
+
+.es-usage-list {
   overflow: auto;
-  border-top: 1px solid var(--background-modifier-border);
+  padding: var(--size-4-1);
+  margin: 0 calc(-1 * var(--size-4-1));
 }
 
-.editable-screenshots-usage ol {
-  margin-block: var(--size-4-1) var(--size-4-3);
+.es-usage-list p {
+  margin: 0 0 var(--size-4-3);
+  color: var(--text-muted);
 }
 
-.editable-screenshots-usage [aria-current] {
-  color: var(--text-accent);
+.es-usage-list ul {
+  margin: var(--size-4-1) 0 var(--size-4-3);
+  padding: 0;
+  list-style: none;
+}
+
+.es-usage-list li {
+  padding: var(--size-4-1) var(--size-4-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.es-usage-list [aria-current] {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+  border-inline-start: 3px solid var(--interactive-accent);
 }
 
 .editable-screenshots-status {
@@ -664,16 +1207,206 @@
   box-shadow: 0 0 0 1px var(--background-modifier-border);
 }
 
+.modal.editable-screenshots-template {
+  width: min(94vw, 36rem);
+}
+
+.modal.editable-screenshots-documentation {
+  width: min(94vw, 58rem);
+  max-width: none;
+}
+
+.editable-screenshots-template .modal-content {
+  font-size: var(--font-ui-small);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--size-4-1);
+}
+
+.editable-screenshots-template-columns {
+  display: grid;
+  gap: var(--size-4-5);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+}
+
+/* Scroll the fields and preview together while keeping the insertion choices visible. */
+.editable-screenshots-documentation .modal-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editable-screenshots-documentation .editable-screenshots-template-columns {
+  overflow: auto;
+  padding: var(--size-4-1);
+  margin: calc(-1 * var(--size-4-1));
+}
+
+.editable-screenshots-documentation .editable-screenshots-actions {
+  flex-shrink: 0;
+}
+
+.editable-screenshots-template label {
+  display: block;
+  font-weight: var(--font-semibold);
+  margin-bottom: var(--size-4-3);
+}
+
+.editable-screenshots-template :is(input[type="text"], textarea, select) {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-1);
+  font-weight: var(--font-normal);
+}
+
+.editable-screenshots-template textarea {
+  resize: vertical;
+  line-height: 1.5;
+  font-family: var(--font-monospace);
+}
+
+.editable-screenshots-template-output {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+}
+
+.editable-screenshots-template-output .editable-screenshots-caption-preview {
+  background-color: var(--background-secondary);
+  max-height: 42vh;
+  min-height: 8rem;
+  overflow: auto;
+  padding: var(--size-4-3);
+}
+
+.editable-screenshots-template .editable-screenshots-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: var(--size-4-4);
+}
+
+.editable-screenshots-template button {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  white-space: normal;
+}
+
+.modal.editable-screenshots-label {
+  width: min(94vw, 500px);
+}
+
+.editable-screenshots-label .modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  font-size: var(--font-ui-small);
+  overflow: auto;
+  padding: 2px;
+}
+
+.editable-screenshots-label textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--size-4-1);
+  min-height: 5rem;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+  tab-size: 4;
+}
+
+.editable-screenshots-label textarea.is-monospace {
+  font-family: var(--font-monospace);
+}
+
+.editable-screenshots-label-styles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  gap: var(--size-4-1);
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-m);
+  padding: var(--size-4-1);
+}
+
+.editable-screenshots-label-styles button {
+  padding-inline: var(--size-4-1);
+}
+
+.editable-screenshots-label-styles button[aria-pressed="false"] {
+  color: var(--text-muted);
+  box-shadow: none;
+  background: transparent;
+}
+
+.editable-screenshots-label-styles button[aria-pressed="true"] {
+  color: var(--text-accent);
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-label-options,
+.editable-screenshots-label-options label {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.editable-screenshots-label-options {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.editable-screenshots-label-preview {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 5.5rem;
+  padding: var(--size-4-3);
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-s);
+}
+
+.editable-screenshots-label-preview canvas {
+  max-width: 100%;
+}
+
+.editable-screenshots-label-hint {
+  color: var(--text-muted);
+}
+
+.modal.editable-screenshots-magnifier,
 .modal.editable-screenshots-margins {
   width: min(94vw, 490px);
 }
 
+.editable-screenshots-magnifier .modal-content,
 .editable-screenshots-margins .modal-content {
   display: flex;
   flex-direction: column;
   gap: var(--size-4-3);
   font-size: var(--font-ui-small);
   overflow: auto;
+}
+
+.editable-screenshots-zoom {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 3em;
+  align-items: center;
+  gap: var(--size-4-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.editable-screenshots-zoom input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.editable-screenshots-zoom span {
+  text-align: end;
 }
 
 .editable-screenshots-margin-preview {
@@ -734,6 +1467,7 @@
   display: none;
 }
 
+.editable-screenshots-magnifier .editable-screenshots-actions,
 .editable-screenshots-margins .editable-screenshots-actions {
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -883,6 +1617,105 @@
 
 .editable-screenshots-folders-none {
   color: var(--text-faint);
+}
+
+.es-comparison-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: var(--size-4-4);
+  margin-block: var(--size-4-4);
+}
+
+.es-comparison-source {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.es-comparison-thumbnail {
+  display: grid;
+  place-items: center;
+  height: 128px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  color: var(--text-faint);
+  overflow: hidden;
+}
+
+.es-comparison-thumbnail img {
+  width: 100%;
+  height: 126px;
+  object-fit: contain;
+}
+
+.es-comparison-caption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--size-2-2);
+  flex: 1 1 12em;
+  font-size: var(--font-ui-small);
+  min-width: 0;
+}
+
+.es-comparison-label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-2-1) var(--size-4-2);
+}
+
+.es-comparison-label > :first-child {
+  flex-shrink: 0;
+}
+
+.es-comparison-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.es-comparison-caption input {
+  width: 100%;
+  min-width: 0;
+}
+
+.modal.es-comparison-preview {
+  width: 94vw;
+  max-width: none;
+}
+
+.es-comparison-scroll {
+  overflow: auto;
+  max-height: 68vh;
+  margin-bottom: var(--size-4-2);
+  background: var(--background-secondary);
+}
+
+.es-comparison-scroll button {
+  display: block;
+  height: auto;
+  margin-inline: auto;
+  max-width: 100%;
+  padding: 0;
+  box-shadow: none;
+  cursor: zoom-in;
+}
+
+.es-comparison-scroll canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+}
+
+.es-comparison-scroll button.is-actual,
+.es-comparison-scroll .is-actual canvas {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
 }
 
 /* Beneath the image: the Frames of a Screenshot sequence, adding one, and how long each shows. */
@@ -1041,4 +1874,181 @@
   font-size: var(--font-ui-small);
   font-weight: var(--font-semibold);
   color: var(--text-muted);
+}
+
+/* Screenshots sidebar */
+.view-content.editable-screenshots-browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  padding: var(--size-4-3);
+  overflow: hidden;
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-browser > :not(.es-browser-results) {
+  flex: none;
+  width: 100%;
+}
+
+.es-browser-bar,
+.es-browser-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+}
+
+.es-browser-bar > :first-child {
+  margin-inline-end: auto;
+}
+
+.es-browser-bar > strong {
+  font-size: var(--font-ui-medium);
+}
+
+.es-browser-context,
+.es-browser-info > strong,
+.es-browser-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.es-browser-bar span,
+.es-browser-context,
+.es-browser-info {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.es-browser-results {
+  overflow-y: auto;
+  min-height: 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.es-browser-row {
+  padding-block: var(--size-2-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.es-browser-actions {
+  display: grid;
+  gap: var(--size-2-2);
+}
+
+.editable-screenshots-details {
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-details .es-details-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  flex-wrap: wrap;
+  margin-block: var(--size-4-3);
+}
+
+.es-details-row > :first-child:not(input[type="checkbox"]) {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+
+.es-version {
+  border-top: 1px solid var(--background-modifier-border);
+  padding-block-start: var(--size-4-2);
+}
+
+.es-version-image {
+  max-height: 45vh;
+  margin-block: var(--size-4-2);
+}
+
+.es-version-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 45vh;
+  object-fit: contain;
+}
+
+.es-version-image .is-actual img {
+  max-width: none;
+  max-height: none;
+}
+
+.es-version .es-sensitive-help {
+  flex: 1 1 100%;
+  font-size: var(--font-ui-small);
+}
+
+.es-review-earlier {
+  display: block;
+  margin-top: var(--size-4-2);
+}
+
+.es-browser-row .es-browser-next {
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.es-browser-row button.es-browser-open {
+  display: grid;
+  grid-template-columns: min(30%, 80px) minmax(0, 1fr);
+  gap: var(--size-4-2);
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  text-align: start;
+  white-space: normal;
+  padding: var(--size-2-2);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.es-browser-row button.es-browser-open:hover {
+  background: var(--background-modifier-hover);
+}
+
+.es-browser-row button:focus-visible,
+.es-browser-bar button:focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: -2px;
+}
+
+.es-browser-preview {
+  display: grid;
+  place-items: center;
+  height: 60px;
+  background: var(--background-primary-alt);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+}
+
+.es-browser-preview canvas {
+  width: 100%;
+  height: 60px;
+  object-fit: contain;
+}
+
+.es-browser-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.es-browser-info strong {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+
+.es-browser-info .is-missing,
+.es-browser-info .is-unknown,
+.es-browser-finding {
+  color: color-mix(in srgb, var(--text-warning) 55%, var(--text-normal));
+  font-weight: var(--font-semibold);
 }

@@ -46,6 +46,26 @@ npm run build                # type-check and production build
 - **Users' files.** The plugin rewrites images in people's vaults. Changes that touch saving, Originals or pixelation must never lose a user's image or leave clear pixels behind where Secure pixelation promised none (see ADR 0003).
 - **Don't commit `main.js`.** CI and the release workflow build it.
 
+## Collection benchmark
+
+Use `npm run fixture:vault` to generate a disposable collection of 1,500 synthetic Screenshots.
+On Linux, set `OBSIDIAN_PATH` to the installed Obsidian executable and run `npm run benchmark:vault`
+to measure the Screenshots sidebar while drawing and undoing highlights in the editor. The runner
+creates a separate profile and vault.
+See the [vault benchmark](docs/vault-benchmark.md) for the expected findings, measurement method and
+results. With the same executable, run `npm run test:sidebar` to check each filter against a fresh
+copy of the collection, including navigation, cancellation, thumbnail reads and unchanged vault files.
+After checking that browsing left the vault intact, it records a review, creates and previews a
+Named version, checks the export report and verifies that only the requested files appeared.
+It creates a comparison from that version and another image, checks the source names, reopens it
+and edits one caption. It checks toolbar labels, the comparison caption, usage list, draft scroll
+position, extraction and template controls at different window sizes. It verifies at least 4.5:1
+contrast for the draft dialog’s discard and insert buttons in both default themes, including on hover.
+After checking draft protection, shared redactions and the link to earlier versions, it returns from
+a ZIP review to edit a missing link and verifies the updated findings on the next export.
+The redaction test checks the exported PNGs for both wide windows and tall dialogs.
+Run the OCR benchmark separately.
+
 ## OCR quality benchmark
 
 After installing dependencies, run the benchmark before and after a recognition change and compare the rows.

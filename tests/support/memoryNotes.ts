@@ -1,13 +1,14 @@
 // Notes without Obsidian: each note is its text, and its embeds and links are read from that text the way Obsidian's
 // metadata cache would list them. Other files exist when added here, or when `files` says so.
 import { noteEmbeds } from '../../src/imageText';
-import type { NoteEmbed, NotesPort } from '../../src/notes';
+import type { NoteChange, NoteEmbed, NoteInsertion, NotesPort } from '../../src/notes';
 
 export class MemoryNotes implements NotesPort {
   private readonly own = new Set<string>();
   private readonly notes = new Map<string, string>();
   /** Every note read, in order. */
   readonly reads: string[] = [];
+  cursor?: NoteInsertion['cursor'];
 
   /** `files` adds the files a store's storage holds, such as Screenshots. */
   constructor(private readonly files: { has(path: string): boolean } = new Set<string>()) {}
@@ -61,9 +62,11 @@ export class MemoryNotes implements NotesPort {
     return this.text(note);
   }
 
-  async process(note: string, change: (text: string) => string): Promise<boolean> {
+  async process(note: string, change: NoteChange): Promise<boolean> {
     const current = this.text(note);
-    const updated = change(current);
+    const result = change(current);
+    const updated = typeof result === 'string' ? result : result.text;
+    if (typeof result !== 'string') this.cursor = result.cursor;
     this.notes.set(note, updated);
     return updated !== current;
   }

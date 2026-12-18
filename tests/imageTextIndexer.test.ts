@@ -14,8 +14,9 @@ import { fakeImage, FakeRenderer } from './support/fakeRenderer';
 import { MemoryNotes } from './support/memoryNotes';
 import { MemoryStorage } from './support/memoryStorage';
 
-const { recognize, terminate } = vi.hoisted(() => ({
+const { recognize, extract, terminate } = vi.hoisted(() => ({
   recognize: vi.fn(async () => 'Fresh text'),
+  extract: vi.fn(async () => '$ echo "Grüße!"\n   > output.txt'),
   terminate: vi.fn(async () => {}),
 }));
 
@@ -26,6 +27,7 @@ vi.mock('../src/ocr/engine', () => ({
   OcrEngine: class {
     usesWindows = async () => true;
     recognize = recognize;
+    extract = extract;
     terminate = terminate;
   },
 }));
@@ -105,12 +107,70 @@ async function settled(indexer: ImageTextIndexer): Promise<void> {
 }
 
 beforeEach(() => {
+  extract.mockClear();
   recognize.mockReset();
   recognize.mockResolvedValue('Fresh text');
   terminate.mockClear();
 });
 
+describe('Extracting a selection independently of indexing', () => {
+  it('uses the selected pixels and language order with indexing off and leaves saved areas, files and notes alone', async () => {
+    const saved = [{ x: 10, y: 30, w: 100, h: 30 }];
+    const { indexer, indexing, storage, notes, contents, clock } = vaultWith(embed, saved, 'deu', true);
+    indexing.mockReturnValue(false);
+    indexer.cancel();
+    const files = structuredClone(storage.files);
+    const pixels = { width: 2, height: 1, data: new Uint8ClampedArray(8) };
+    const { signal } = new AbortController();
+    expect(await indexer.extract(pixels, signal)).toBe('$ echo "Grüße!"\n   > output.txt');
+    expect(extract).toHaveBeenCalledExactlyOnceWith(pixels, ['deu', 'eng'], expect.any(Function), signal);
+    expect(indexing).not.toHaveBeenCalled();
+    expect(indexer.wasCancelled).toBe(true);
+    expect(recognize).not.toHaveBeenCalled();
+    expect(storage.files).toEqual(files);
+    expect(notes.reads).toEqual([]);
+    expect(contents()).toBe(embed);
+    clock.advance(60_000);
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the shared engine alive for pending extractions even after an indexing run finishes', async () => {
+    const { indexer, clock } = vaultWith(embed);
+    const pending = signal();
+    extract.mockImplementationOnce(async () => { await pending.wait; return 'Review me'; });
+    const read = indexer.extract({ width: 1, height: 1, data: new Uint8ClampedArray(4) }, new AbortController().signal);
+    await indexer.update([note], () => {});
+    expect(recognize).toHaveBeenCalledOnce();
+    clock.advance(60_000);
+    expect(terminate).not.toHaveBeenCalled();
+    pending.release();
+    expect(await read).toBe('Review me');
+    clock.advance(60_000);
+    expect(terminate).toHaveBeenCalledOnce();
+  });
+});
+
 describe('Index embedded images', () => {
+  it('offers only current recognized text to templates without indexing or changing the note', async () => {
+    const markdown = section(await fingerprintOf(image), recognitionVersion);
+    const { indexer, indexing, contents, replaceScreenshot, sync } = vaultWith(markdown);
+    indexing.mockReturnValue(false);
+    try {
+      expect(await indexer.recognizedText(note, screenshot)).toBe('Saved text');
+      expect(await indexer.recognizedText(plainNote, screenshot)).toBe('');
+      expect(contents()).toBe(markdown);
+      sync(markdown.replace('languages: eng', 'languages: eng areas: 1,2,3,4'));
+      expect(await indexer.recognizedText(note, screenshot)).toBe('');
+      sync(markdown);
+      replaceScreenshot(fakeImage('redacted').buffer);
+      expect(await indexer.recognizedText(note, screenshot)).toBe('');
+      expect(contents()).toBe(markdown);
+      expect(recognize).not.toHaveBeenCalled();
+    } finally {
+      await indexer.destroy();
+    }
+  });
+
   it('reads only the new copy when a local Redaction splits two embeds on one line', async () => {
     const bytes = fakeImage('source').buffer;
     const fingerprint = await fingerprintOf(bytes);

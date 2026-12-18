@@ -1,4 +1,5 @@
 import type { Item, Rect } from './marks';
+import { magnifierBox } from './magnifier';
 import { isColour } from './stepStyle';
 
 /** Output pixels around the Crop. A null fill leaves the added space transparent. */
@@ -49,10 +50,12 @@ export function marginProblem(margins: Margins | undefined, view: Rect, type: st
 /** Only an explicit placement or movement into the margin opts a mark in. Widening the Canvas
  * must never make an existing mark under the Crop visible on the blank background. */
 export function placeInMargin(item: Item, crop: Rect): void {
-  if (item.type !== 'step' && item.type !== 'arrow' && item.type !== 'highlight') return;
+  if (item.type !== 'step' && item.type !== 'arrow' && item.type !== 'highlight' && item.type !== 'label' && item.type !== 'magnifier') return;
   const outside = (x: number, y: number) => x < crop.x || y < crop.y || x > crop.x + crop.w || y > crop.y + crop.h;
-  const over = item.type === 'arrow' ? outside(item.x1, item.y1) || outside(item.x2, item.y2)
-    : outside(item.x, item.y) || (item.type === 'highlight' && outside(item.x + item.w, item.y + item.h));
+  const box = item.type === 'magnifier' ? magnifierBox(item) : item;
+  const over = 'x1' in box ? outside(box.x1, box.y1) || outside(box.x2, box.y2)
+    : outside(box.x, box.y) || ('w' in box && outside(box.x + box.w, box.y + box.h))
+      || (item.type === 'label' && item.target && outside(item.target.x, item.target.y));
   if (over) item.margin = true;
   else delete item.margin;
 }

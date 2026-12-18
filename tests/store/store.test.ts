@@ -48,6 +48,114 @@ const framesFolder = '_originals/shot.frames';
 const framesIn = (storage: MemoryStorage) => Object.keys(storage.snapshot()).filter((path) => path.startsWith(`${framesFolder}/`));
 
 describe('the Screenshot store', () => {
+  it('distinguishes unedited images and missing Originals without pairing or reading image bytes', async () => {
+    const { store, storage } = setup({ originalsFolder: '.private' });
+    storage.put('Docs/a.png', fakeImage('finished'));
+    storage.put('Docs/b.png', fakeImage('finished'));
+    storage.put('Docs/.private/b.json', serializeAnnotations(marked(highlight())));
+    storage.put('Docs/c.png', fakeImage('finished'));
+    storage.put('Docs/.private/c.png', fakeImage('clear'));
+    const before = storage.snapshot();
+    storage.failOnce(operation => operation === 'readBinary');
+    expect(await store.inspectForCollection('Docs/a.png')).toMatchObject({ status: 'unedited', unchecked: false });
+    expect(await store.inspectForCollection('Docs/b.png')).toMatchObject({ status: 'missing', unchecked: false });
+    expect(await store.inspectForCollection('Docs/c.png')).toMatchObject({ status: 'saved', unchecked: false });
+    expect(storage.snapshot()).toEqual(before);
+  });
+
+  it('checks saved Fingerprints and reversible marks independently, without reading the clear Original', async () => {
+    const { store, storage } = setup({ pixelation: 'secure' });
+    const image = fakeImage('finished');
+    const fingerprint = await fingerprintOf(image.buffer);
+    const record = (burned: boolean) => serializeAnnotations(marked(pixelate()), { fingerprint, burned });
+    storage.put('a.png', image);
+    storage.put('_originals/a.png', fakeImage('clear'));
+    storage.put('_originals/a.json', record(false));
+    storage.failOnce((operation, path) => operation === 'readBinary' && path.includes('_originals'));
+    expect(await store.inspectForCollection('a.png')).toEqual({
+      status: 'saved', outside: false, reversible: true, unchecked: false,
+    });
+    storage.put('a.png', fakeImage('outside'));
+    const before = storage.snapshot();
+    expect(await store.inspectForCollection('a.png')).toMatchObject({ outside: true, reversible: true });
+    expect(storage.snapshot()).toEqual(before);
+    storage.put('_originals/a.json', record(true));
+    expect(await store.inspectForCollection('a.png')).toMatchObject({ outside: true, reversible: false });
+    storage.files.delete('_originals/a.png');
+    storage.put('_originals/a.json', record(false));
+    storage.failOnce(operation => operation === 'readBinary');
+    expect(await store.inspectForCollection('a.png')).toEqual({
+      status: 'missing', outside: false, reversible: true, unchecked: true,
+    });
+    storage.put('_originals/a.json', '{"version":9999}');
+    expect(await store.inspectForCollection('a.png')).toMatchObject({ unchecked: true, outside: false });
+  });
+
+  it('reviews only the selected attachment and checks saved pixelation independently of current settings', async () => {
+    const { store, storage } = setup({ originalsFolder: 'Private', pixelation: 'secure' });
+    const mark = marked(pixelate());
+    storage.put('Docs/settings.png', fakeImage('finished'));
+    storage.put('Docs/Private/settings.png', fakeImage('clear'));
+    storage.put('Docs/Private/settings.json', serializeAnnotations(mark, { fingerprint: null, burned: false }));
+    storage.put('Other/Private/unrelated.json', serializeAnnotations(mark));
+    const before = storage.snapshot();
+    storage.failOnce(operation => operation === 'readBinary');
+    expect(await store.inspectForExport('Docs/settings.png')).toEqual({
+      reversible: true, excluded: ['Docs/Private/settings.png', 'Docs/Private/settings.json'],
+    });
+    expect(storage.snapshot()).toEqual(before);
+    storage.put('Docs/Private/settings.json', serializeAnnotations(mark, { fingerprint: null, burned: true }));
+    expect((await store.inspectForExport('Docs/settings.png')).reversible).toBeUndefined();
+    storage.files.delete('Docs/Private/settings.png');
+    expect((await store.inspectForExport('Docs/settings.png')).missingOriginal).toBe(true);
+    storage.put('Docs/Private/settings.json', '{"version":9999}');
+    expect((await store.inspectForExport('Docs/settings.png')).unchecked).toBe(true);
+    storage.failOnce(operation => operation === 'read');
+    expect(await store.inspectForExport('Docs/settings.png')).toEqual({
+      missingOriginal: true, unchecked: true, excluded: ['Docs/Private/settings.json'],
+    });
+    expect((await store.inspectForExport('gone.png')).missing).toBe(true);
+  });
+
+  it('checks individual Frames without opening, pairing or changing the sequence', async () => {
+    const { store, storage } = setup();
+    await sequence(store, storage);
+    const record = framesFolder + '/sequence.json';
+    const saved = readSequence(storage.text(record))!;
+    storage.put(record, JSON.stringify({
+      frames: saved.frames.map(({ id, original }, i) => ({ id, original, marks: [pixelate()], burned: i === 0 })),
+    }));
+    const before = storage.snapshot();
+    storage.failOnce(operation => operation === 'readBinary');
+    expect(await store.inspectForExport('shot.webp')).toEqual({
+      reversible: [2], excluded: [record, ...saved.frames.map(frame => framesFolder + '/' + frame.original)],
+    });
+    expect((await store.inspectForExport('shot.webp', [1])).excluded).toEqual([
+      record, framesFolder + '/' + saved.frames[1]!.original,
+    ]);
+    expect(await store.inspectForCollection('shot.webp')).toMatchObject({ reversible: true, outside: false });
+    expect(storage.snapshot()).toEqual(before);
+  });
+
+  it('reports the position of missing editable Frames without loading any Original pixels for export', async () => {
+    const { store, storage } = setup();
+    await sequence(store, storage);
+    const record = framesFolder + '/sequence.json';
+    const saved = readSequence(storage.text(record))!;
+    expect(await store.inspectForCollection('shot.webp')).toMatchObject({ status: 'saved', outside: false });
+    storage.files.delete(framesFolder + '/' + saved.frames[1]!.original);
+    storage.put('shot.webp', fakeImage('outside'));
+    const before = storage.snapshot();
+    storage.failOnce((operation, path) => operation === 'readBinary' && path.includes('_originals'));
+    expect(await store.sequenceInventory('shot.webp')).toEqual({ count: 2, missing: [2] });
+    expect(await store.inspectForCollection('shot.webp')).toMatchObject({ status: 'missing', outside: true, unchecked: false });
+    await expect(store.inspectForCollection('shot.webp', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await store.sequenceInventory('shot.png')).toBeNull();
+    expect(storage.snapshot()).toEqual(before);
+    storage.put(record, JSON.stringify({ frames: [saved.frames[0], { original: '../private.png' }] }));
+    await expect(store.sequenceInventory('shot.webp')).rejects.toThrow('Incomplete sequence');
+  });
+
   it('never gives a PNG the Frames of the Screenshot sequence beside it', async () => {
     const { store, storage } = setup();
     await sequence(store, storage);

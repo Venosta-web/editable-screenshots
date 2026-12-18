@@ -5,8 +5,18 @@ import type { AnnotationLayout, PresetLibrary } from './annotationPresets';
 import { PresetModal } from './presetModal';
 import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
+import { ComparisonControls } from './comparisonControls';
+import { ComparisonChanged } from './comparisonSources';
+import { CaptionDestinationChanged, CaptionInsertFailed, type Caption, type CaptionDestination } from './caption';
+import type { InstructionFormat } from './instructions';
+import type { DocumentationTemplate } from './documentationTemplates';
+import { DocumentationModal } from './templateModal';
 import { imageType } from './files';
 import { MarginModal } from './marginModal';
+import { MagnifierModal } from './magnifierModal';
+import { defaultDimming, maxDimming, minDimming, spotlightIntensity } from './spotlight';
+import { keepInside, newMagnifier, type Magnifier } from './magnifier';
+import { LabelModal, type LabelSource } from './labelModal';
 import { marginProblem, placeInMargin, usesMargin } from './margins';
 import type { GuideEdit, GuideMove, StepSuggestion } from './guide';
 import { StepNumberModal } from './stepNumberModal';
@@ -19,11 +29,11 @@ import type { MarkClipboard } from './markClipboard';
 import { clippedItems, fitSelection, moveSelection } from './markSelection';
 import {
   arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode,
-  selectAllCode, shortcutLabel, tools, undoCode, type ToolId,
+  selectAllCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
 } from './keys';
 import {
   canvasOf, clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible,
-  pixelationArea, redactions,
+  pixelationArea,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
@@ -32,12 +42,13 @@ import { ReplacementPicker } from './replacementPicker';
 import { PasteDestinationChanged, takePastedImage } from './draft';
 import type { ScreenshotUsage } from './embeds';
 import { editScopes, EmbedChanged, type EditScope } from './editScope';
-import { ScopeModal, Usage } from './usage';
+import { ScopeModal } from './usage';
 import { FramePicker } from './framePicker';
-import { drawCropFrame, drawLineMark, drawShot, drawStep, type MarkStyle } from './render';
+import { drawCropFrame, drawLineMark, drawShot, drawStep, selectionPixels, type MarkStyle } from './render';
+import type { Pixels } from './ocr/prepare';
 import { EditSession, type Gesture } from './editSession';
 import { clampInterval, defaultInterval, maxInterval, minInterval } from './sequence';
-import { StoreError, type EditedFrame, type EditedScreenshot, type LoadedScreenshot, type Shot } from './store/store';
+import { hasNewRedactions, StoreError, type EditedFrame, type EditedScreenshot, type LoadedScreenshot, type Shot } from './store/store';
 import type { Pixelation } from './settings';
 import {
   paletteEntry, sameStepStyle, stepPalette, stepRadii, stepSizes, stepStyleOf, type PaletteId, type StepColours, type StepSize,
@@ -61,15 +72,21 @@ const thumbnailSize = 96;
 
 export interface EditorHost {
   readonly name: string;
+  readonly comparisonSources?: readonly string[];
   readonly draft: boolean;
   readonly guide?: GuideEdit;
-  readonly initialAction?: 'replace' | 'frame';
+  readonly initialAction?: 'replace' | 'frame' | 'instructions' | 'caption' | 'extract';
+  readonly sourcePath?: string;
+  extract(pixels: Pixels, signal: AbortSignal): Promise<string>;
+  readonly instructionFormat?: InstructionFormat;
+  readonly templates?: readonly DocumentationTemplate[];
+  readonly caption?: CaptionDestination;
   suggestStep?: () => Promise<StepSuggestion | null>;
   readonly preferences: EditorPreferences;
   readonly markClipboard: MarkClipboard;
   readonly presets: PresetLibrary;
   load(): Promise<LoadedScreenshot>;
-  save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope): Promise<void>;
+  save(edited: EditedScreenshot, unchanged: boolean, scope: EditScope, caption?: Caption): Promise<void>;
   /** The Note images to offer, by note; no group at all means the Screenshot is in no note. */
   noteImages(): Promise<NoteImageGroup[]>;
   /** Other Screenshot files in the vault, without their Originals or editing records. */
@@ -108,7 +125,7 @@ const handleCursors: Record<Handle, string> = {
   nw: 'nwse', se: 'nwse', ne: 'nesw', sw: 'nesw', n: 'ns', s: 'ns', e: 'ew', w: 'ew', start: 'move', end: 'move',
 };
 
-type Shape = Item | ({ type: 'crop' } & Rect);
+type Shape = Item | ({ type: 'crop' } & Rect) | ({ type: 'extract' } & Rect);
 type StyleTool = StyledMark['type'];
 
 function isLineTool(tool: ToolId): tool is LineTool {
@@ -119,35 +136,51 @@ function isStyledMark(mark: Item | null): mark is StyledMark {
   return mark?.type === 'step' || mark?.type === 'highlight' || mark?.type === 'arrow' || mark?.type === 'redact';
 }
 
+function hasStyleOptions(mark: Item | null): boolean {
+  return mark?.type === 'label' || mark?.type === 'magnifier' || mark?.type === 'spotlight' || isStyledMark(mark);
+}
+
 function isStyleTool(tool: ToolId): tool is StyleTool {
   return tool === 'step' || tool === 'redact' || isLineTool(tool);
 }
 
 type UnsavedChoice = 'save' | 'discard';
+interface UnsavedOptions {
+  title: string;
+  body: string;
+  discard: string;
+  save?: string;
+  warning?: string;
+}
 
 // Asks before the editor closes with unsaved changes. Escape, a click beside it or Keep editing returns to the editor.
 class UnsavedModal extends Modal {
   private answer: UnsavedChoice | null = null;
 
-  constructor(app: App, private readonly t: Strings, private readonly name: string,
-    private readonly done: (choice: UnsavedChoice | null) => void, private readonly skipping = false) {
+  constructor(app: App, private readonly t: Strings,
+    private readonly options: UnsavedOptions,
+    private readonly done: (choice: UnsavedChoice | null) => void) {
     super(app);
   }
 
   override onOpen(): void {
     const { t } = this;
-    this.titleEl.setText(this.skipping ? t.unsavedBadge : t.unsavedTitle);
-    this.contentEl.createEl('p', { text: t.unsavedBody(this.name) });
+    const { title, body, discard, save, warning } = this.options;
+    this.modalEl.addClass('es-unsaved');
+    this.titleEl.setText(title);
+    this.contentEl.createEl('p', { text: body });
+    if (warning) this.contentEl.createEl('p', { text: warning, cls: 'es-browser-finding' });
     let focus: HTMLButtonElement;
     const actions = new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText(t.unsavedDiscard).setDestructive().onClick(() => this.finish('discard')))
+      .addButton((button) => button.setButtonText(discard).setDestructive().onClick(() => this.finish('discard')))
       .addButton((button) => {
         focus = button.setButtonText(t.unsavedKeep).onClick(() => this.finish(null)).buttonEl;
       });
-    if (!this.skipping) actions.addButton((button) => {
-      focus = button.setButtonText(t.save).setCta().onClick(() => this.finish('save')).buttonEl;
+    if (save) actions.addButton((button) => {
+      const insert = button.setButtonText(save).setCta().onClick(() => this.finish('save'));
+      if (!warning) focus = insert.buttonEl;
     });
-    // Enter never discards. Skip offers only Keep editing and Discard.
+    // Enter must never discard text, including when a preview omits hidden steps.
     window.setTimeout(() => focus.focus(), 0);
   }
 
@@ -178,6 +211,7 @@ export class ScreenshotEditor extends Modal {
   }
 
   refreshUsage(): void { this.view.refreshUsage(); }
+  sourceChanged(path: string): void { this.view.sourceChanged(path); }
   onEscapeKey(event: KeyboardEvent): void { this.view.onEscapeKey(event); }
   override close(): void { this.view.close(); }
   dismiss(): void { this.view.dismiss(); }
@@ -201,8 +235,8 @@ export class EditorView {
   private guideMove: GuideMove = 0;
   private selection: Item[] = [];
   private drag: Drag | null = null;
-  /** A run of arrow keys on the same selection is undone in one step. */
-  private nudging: Gesture | null = null;
+  /** One slider drag or a run of arrow keys on the same selection is undone in one step. */
+  private adjustment: Gesture | null = null;
   private draft: Item | null = null;
   private cropDraft: Rect | null = null;
   /** The pixelation areas already burned into the Original: moving or deleting one leaves the area coarse. */
@@ -215,9 +249,12 @@ export class EditorView {
   private replacementPicker?: ReplacementPicker;
   private stepNumberModal?: StepNumberModal;
   private marginModal?: MarginModal;
+  private labelModal?: LabelModal;
+  private magnifierModal?: MagnifierModal;
   private insertion?: StepInsertion;
   private alignment?: AlignmentModal;
   private presetModal?: PresetModal;
+  private documentation?: DocumentationModal;
   private scopePrompt: ScopeModal | null = null;
   private unsavedPrompt: UnsavedModal | null = null;
   private frame = 0;
@@ -225,14 +262,19 @@ export class EditorView {
   private toolbar!: EditorToolbar;
   private styleDots = new Map<StyleTool, HTMLSpanElement>();
   private redactionFill = '#000000';
+  private initialDimming = defaultDimming;
+  private spotlightBar!: HTMLDivElement;
+  private dimming!: HTMLInputElement;
+  private dimmingValue!: HTMLSpanElement;
   private stage!: HTMLElement;
   private canvas!: HTMLCanvasElement;
   private status!: HTMLDivElement;
-  private usage?: Usage;
   private noTextAreaWarning!: HTMLDivElement;
   private noTextAreaText!: HTMLSpanElement;
+  private title!: HTMLSpanElement;
   private unsavedBadge!: HTMLSpanElement;
   private filmstrip!: HTMLDivElement;
+  private comparisonControls?: ComparisonControls;
   private replaceButton!: HTMLButtonElement;
   private preview!: HTMLDivElement;
   private previewText!: HTMLSpanElement;
@@ -254,7 +296,7 @@ export class EditorView {
     const { t } = this;
     const { titleEl, contentEl, rootEl } = this.surface;
     this.opened = true;
-    titleEl.setText(t.editorTitle(this.host.name));
+    this.title = titleEl.createSpan({ text: t.editorTitle(this.host.name) });
     this.unsavedBadge = titleEl.createSpan({ cls: 'editable-screenshots-unsaved', text: t.unsavedBadge });
     if (this.host.guide) {
       this.guideControls = new GuideControls(contentEl, t, this.host.guide.item, 'editing', (action) => {
@@ -269,13 +311,30 @@ export class EditorView {
         if (isStyleTool(id)) this.setUpStyleButton(id, element);
       },
       style: () => {
-        if (isStyledMark(this.single)) return this.selectionMenu();
+        if (hasStyleOptions(this.single)) return this.selectionMenu();
         return isStyleTool(this.tool) ? this.defaultStyleMenu(this.tool) : null;
       },
       selectAll: () => this.selectAll(),
       margins: () => this.openMargins(),
       stepNumbering: () => this.openStepNumbering(),
       showSteps: () => this.openSteps(),
+      extraction: {
+        read: (area, preview, signal) =>
+          this.host.extract(selectionPixels(this.image, this.state!, this.host.style(), this.firstStep(), area, preview), signal),
+        label: (extracted) => this.openLabel({ extracted }),
+      },
+      instructions: {
+        destination: this.host.caption,
+        format: this.host.initialAction === 'caption' ? 'caption' : this.host.instructionFormat,
+        read: () => ({
+          steps: this.session?.instructionSteps() ?? [], current: this.current, frames: this.frames.length, selected: this.single,
+        }),
+        writtenSteps: () => this.session?.writtenSteps() ?? [],
+        draftChanged: () => this.updateSaveState(),
+        select: (step) => { if (this.single !== step) this.selectStep(step); },
+        save: (caption) => void this.save(0, caption),
+        template: (prefix, instructions) => this.previewGuide(prefix, instructions),
+      },
       steps: {
         select: (step) => this.selectStep(step),
         move: (step, target) => this.moveStep(step, target),
@@ -296,6 +355,7 @@ export class EditorView {
     });
     this.stage = this.toolbar.stage;
     this.canvas = this.stage.createEl('canvas', { attr: { role: 'img', 'aria-label': t.imageLabel(this.host.name) } });
+    this.createSpotlightControls(contentEl);
     this.clipping = contentEl.createDiv({ cls: 'editable-screenshots-clipping' });
     const warning = this.clipping.createDiv({ cls: 'editable-screenshots-warning' });
     setIcon(warning.createSpan({ cls: 'editable-screenshots-warning-icon', attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
@@ -318,7 +378,7 @@ export class EditorView {
     this.noTextAreaWarning.hide();
     const footer = contentEl.createDiv({ cls: 'editable-screenshots-footer' });
     this.status = footer.createDiv({ cls: 'editable-screenshots-status', attr: { 'aria-live': 'polite' } });
-    if (this.host.usage) this.usage = new Usage(footer, t, this.host.usage);
+    if (this.host.usage) this.toolbar.addUsage(footer, this.host.usage);
     rootEl.addEventListener('copy', this.onCopy);
     rootEl.addEventListener('paste', this.onPaste);
     rootEl.addEventListener('keydown', this.onKey);
@@ -328,13 +388,21 @@ export class EditorView {
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    this.canvas.addEventListener('dblclick', (event) => {
+      if (!this.state || this.tool !== 'select' || this.drag) return;
+      const mark = this.hit(this.point(event));
+      if (mark?.type === 'label') this.openLabel({ previous: mark });
+      if (mark?.type === 'magnifier') this.openMagnifier(mark);
+      if (mark?.type === 'spotlight') this.dimming.focus();
+    });
     this.status.setText(t.loading);
     this.updateControls();
     void this.start();
   }
 
   refreshUsage(): void {
-    this.usage?.refresh();
+    this.toolbar.usage?.refresh();
+    this.updateRedactionWarning();
   }
 
   private async start(): Promise<void> {
@@ -354,6 +422,15 @@ export class EditorView {
       return;
     }
     this.session = new EditSession(shots, (shot) => this.host.copyFrame(shot));
+    if (shots.comparison) {
+      this.title.setText(`${this.t.comparisonEdit} · ${this.host.name}`);
+      const row = this.filmstrip.parentElement!;
+      row.querySelector<HTMLElement>('.editable-screenshots-add-frame')?.hide();
+      this.filmstrip.setAttribute('aria-label', this.t.comparisonEdit);
+      this.comparisonControls = new ComparisonControls(row, this.session, this.t,
+        () => this.updateControls(), this.app, () => this.host.style(), this.host.comparisonSources);
+      this.toolbar.addComparisonPreview(() => this.comparisonControls?.showPreview());
+    }
     // A hidden Originals folder may keep the sequence record out of the command palette's file index.
     if (this.host.initialAction === 'replace' && !this.session.canReplace) {
       new Notice(this.t.replaceStillOnly);
@@ -368,9 +445,17 @@ export class EditorView {
     this.stage.focus();
     if ((this.host.guide?.replace || this.host.initialAction === 'replace') && this.session.canReplace) this.replaceButton.click();
     else if (this.host.initialAction === 'frame') this.chooseFrameSource();
+    else if (this.host.initialAction === 'extract') this.setTool('extract');
+    else if (this.host.initialAction === 'instructions' || this.host.initialAction === 'caption') this.toolbar.toggleInstructions();
   }
 
-  // The Text area tool only while Image text recognition is on.
+  sourceChanged(path: string): void {
+    if (!this.opened || path !== this.host.sourcePath) return;
+    this.toolbar.extraction.sourceChanged();
+    if (this.tool === 'extract') this.render();
+  }
+
+  // The persistent Text area tool only while indexing is enabled. Extract text is always available.
   private tools(): typeof tools {
     const configured = this.host.preferences.tools;
     return this.host.textAreas() ? configured : configured.filter(({ id }) => id !== 'text');
@@ -422,7 +507,13 @@ export class EditorView {
     return shotUnit(cropOf(this.state!, this.image).w);
   }
 
-  private isDirty(): boolean {
+  private updateSaveState(): void {
+    const pending = this.toolbar.instructions.hasDraft;
+    this.unsavedBadge.toggle(pending || this.imageChanged());
+    this.toolbar.setPendingText(pending);
+  }
+
+  private imageChanged(): boolean {
     // Saving a new capture creates the attachment even when the user placed no marks.
     return this.session !== null && (this.host.draft || this.session.dirty);
   }
@@ -430,6 +521,7 @@ export class EditorView {
   // Makes a Frame the one being edited, and draws everything again. Undo history and unsaved changes span every Frame.
   private showFrame(index: number): void {
     this.settle();
+    if (this.tool === 'extract') this.toolbar.extraction.reset();
     this.session!.show(index);
     const { shot } = this.session!.frame;
     this.burned = new Set(shot.burnedAreas ? shot.burnedAreas.split(';') : []);
@@ -466,6 +558,13 @@ export class EditorView {
     this.setTool('select');
   }
 
+  private describeStep(step: StepMark): void {
+    if (!this.state?.marks.includes(step) || this.drag || this.saving) return;
+    this.toolbar.usage?.close();
+    if (!this.toolbar.instructions.open) this.toolbar.toggleInstructions();
+    this.toolbar.instructions.focusStep(step, true);
+  }
+
   private moveStep(step: StepMark, target: StepMark): void {
     if (!this.session || this.drag || this.saving) return;
     this.settle();
@@ -491,10 +590,11 @@ export class EditorView {
     this.selection = [mark];
     this.changed();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+    this.toolbar.instructions.focusStep(mark);
   }
 
   private get outputType(): string {
-    return this.frames.length > 1 ? 'image/webp' : imageType(this.host.name);
+    return this.session?.comparison ? 'image/png' : this.frames.length > 1 ? 'image/webp' : imageType(this.host.name);
   }
 
   private openMargins(): void {
@@ -517,6 +617,91 @@ export class EditorView {
         this.stage.focus();
       });
     this.marginModal.open();
+  }
+
+  private createSpotlightControls(parent: HTMLElement): void {
+    const { t } = this;
+    this.spotlightBar = parent.createDiv({ cls: 'editable-screenshots-spotlight' });
+    const label = this.spotlightBar.createEl('label');
+    setIcon(label.createSpan({ attr: { 'aria-hidden': 'true' } }), 'sun');
+    label.createSpan({ text: t.spotlightDimming });
+    const slider = label.createEl('input', { type: 'range', attr: {
+      min: String(minDimming), max: String(maxDimming), step: '1', 'aria-label': t.spotlightDimming,
+    } });
+    this.dimming = slider;
+    this.dimmingValue = label.createSpan({ attr: { 'aria-hidden': 'true' } });
+    this.spotlightBar.createSpan({ text: t.spotlightWarning });
+    this.spotlightBar.hide();
+    slider.addEventListener('focus', () => this.settle());
+    slider.addEventListener('input', () => {
+      if (!this.state || !this.session || this.drag || this.saving) return;
+      const intensity = Number(slider.value);
+      const areas = this.state.marks.filter((mark) => mark.type === 'spotlight');
+      if (areas.length) {
+        this.adjustment ??= this.session.begin();
+        for (const area of areas) area.intensity = intensity;
+        this.updateControls();
+      } else {
+        this.initialDimming = intensity;
+      }
+      this.render();
+    });
+    slider.addEventListener('change', () => this.settle());
+    slider.addEventListener('blur', () => this.settle());
+  }
+
+  private get intensity(): number {
+    return (this.state && spotlightIntensity(this.state.marks)) ?? this.initialDimming;
+  }
+
+  private openMagnifier(mark: Magnifier): void {
+    const state = this.state;
+    if (!state || this.magnifierModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    this.settle();
+    this.magnifierModal = new MagnifierModal(this.app, this.t, mark, state, this.image, this.host.style(), this.firstStep(), (next) => {
+      this.magnifierModal = undefined;
+      if (!this.opened || this.state !== state) return;
+      this.stage.focus();
+      if (!next || !state.marks.includes(mark)) return;
+      const gesture = this.session!.begin();
+      Object.assign(mark, next);
+      if (!next.margin) delete mark.margin;
+      if (gesture.end()) this.changed();
+    });
+    this.magnifierModal.open();
+  }
+
+  private openLabel(source: LabelSource = {}): void {
+    const state = this.state;
+    const { previous } = source;
+    if (!state || this.labelModal || this.drag || this.saving || this.readingImage || this.addingNoteFrames) return;
+    this.settle();
+    this.labelModal = new LabelModal(this.app, this.t, {
+      ...source, crop: cropOf(state, this.image), view: canvasOf(state, this.image),
+      unit: this.unit(), font: this.host.style().font,
+    }, (label) => {
+      this.labelModal = undefined;
+      if (!this.opened || this.state !== state) return;
+      if (!label && source.extracted && !source.extracted.signal.aborted) {
+        this.toolbar.extraction.focus();
+        return;
+      }
+      this.stage.focus();
+      if (!label) return;
+      if (previous) {
+        if (!state.marks.includes(previous)) return;
+        const gesture = this.session!.begin();
+        Object.assign(previous, label);
+        this.position([previous]);
+        if (gesture.end()) this.changed();
+      } else {
+        this.commit(() => this.add(label));
+      }
+      this.selection = [previous ?? label];
+      this.setTool('select');
+      this.status.setText(label.target ? this.t.labelLineHint : this.t.labelAdded);
+    });
+    this.labelModal.open();
   }
 
   private openStepNumbering(): void {
@@ -564,24 +749,42 @@ export class EditorView {
       }
       this.insertion = undefined;
     }
-    const tool = tools.find(({ id }) => id === this.tool)!;
+    if (this.tool === 'select' && !this.selection.length && this.session?.preview?.confirmed(this.state) === false) {
+      this.status.setText(t.reviewRequired);
+      return;
+    }
+    const tool = this.host.preferences.tools.find(({ id }) => id === this.tool)!;
     let hint = tool.id === 'step' ? t.toolStepHint(this.firstStep() + stepNumbers(this.state.marks).size) : tool.hint(t);
     if (tool.id === 'select') hint += ` ${t.selectKeysHint}`;
-    else if (tool.id !== 'crop') hint += ` ${t.placeKeysHint}`;
+    else if (tool.id !== 'crop' && tool.id !== 'extract') hint += ` ${t.placeKeysHint}`;
     if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
-    const frame = this.frames.length > 1 ? `${t.frameLabel(this.current + 1, this.frames.length)} · ` : '';
+    const frame = this.frames.length > 1 ? `${this.viewLabel(this.current)} · ` : '';
+    if (this.single?.type === 'magnifier') {
+      this.status.setText(frame + t.magnifierHint);
+      return;
+    }
+    if (this.tool === 'select' && this.single?.type === 'spotlight') {
+      this.status.setText(frame + t.spotlightSelected);
+      return;
+    }
     if (this.selection.length > 1) {
       const key = this.host.preferences.duplicateShortcut;
       this.status.setText(frame + t.selectionHint(this.selection.length, key ? shortcutLabel(t, key) : t.duplicateMarks));
       return;
     }
-    this.status.setText(`${frame}${tool.label(t)}: ${hint}`);
+    const keys = toolKeys(t, tool);
+    this.status.setText(`${frame}${tool.label(t)}${keys ? ` (${keys})` : ''}: ${hint}`);
+  }
+
+  private updateRedactionWarning(): void {
+    const pending = this.session && hasNewRedactions(this.frames, this.session.hasReplacement);
+    const count = this.toolbar.usage ? ` · ${this.toolbar.usage.summary}` : '';
+    this.toolbar.showRedactionWarning(pending ? this.t.redactPending + count : '');
   }
 
   private updateControls(): void {
-    // A run of arrow keys becomes an Undo step when it ends, and ends what Redo could bring back.
-    this.toolbar.undo.disabled = !this.session?.canUndo && !this.nudging;
-    this.toolbar.redo.disabled = !this.session?.canRedo || Boolean(this.nudging);
+    this.toolbar.undo.disabled = !this.session?.canUndo && !this.adjustment;
+    this.toolbar.redo.disabled = !this.session?.canRedo || Boolean(this.adjustment);
     this.replaceButton.toggle(Boolean(this.session?.canReplace));
     const review = this.session?.preview;
     this.preview.toggle(Boolean(review));
@@ -594,7 +797,8 @@ export class EditorView {
     this.review.toggle(confirmed != null);
     this.reviewed.checked = confirmed === true;
     this.toolbar.save.disabled = !this.state || this.saving || this.addingNoteFrames || this.readingImage;
-    this.unsavedBadge.toggle(this.isDirty());
+    this.updateSaveState();
+    this.updateRedactionWarning();
     this.showTextAreaWarning();
   }
 
@@ -613,7 +817,9 @@ export class EditorView {
     const view = this.view();
     const x = view.x + (event.clientX - rect.left) * (view.w / rect.width);
     const y = view.y + (event.clientY - rect.top) * (view.h / rect.height);
-    const bounds = this.drag?.kind === 'resize' ? this.selectionView() : view;
+    const bounds = this.drag?.kind === 'resize'
+      ? this.drag.mark.type === 'magnifier' ? cropOf(this.state!, this.image) : this.selectionView()
+      : view;
     return { x: Math.min(Math.max(x, bounds.x), bounds.x + bounds.w), y: Math.min(Math.max(y, bounds.y), bounds.y + bounds.h) };
   }
 
@@ -623,16 +829,17 @@ export class EditorView {
     this.changed();
   }
 
-  // Ends a run of arrow keys: the moves made so far become one Undo step.
+  // Finish a keyboard or slider adjustment as one Undo step.
   private settle(): void {
-    const nudging = this.nudging;
-    this.nudging = null;
-    if (!nudging) return;
-    if (nudging.end()) this.updateFilmstrip();
+    const adjustment = this.adjustment;
+    this.adjustment = null;
+    if (!adjustment) return;
+    if (adjustment.end()) this.updateFilmstrip();
     this.updateControls();
   }
 
   private changed(): void {
+    if (this.tool === 'extract') this.toolbar.extraction.reset();
     this.updateFilmstrip();
     this.updateControls();
     this.showHint();
@@ -679,7 +886,7 @@ export class EditorView {
     if (!this.session || this.drag || !this.selection.length) return;
     this.settle();
     const gesture = this.session.begin();
-    fitSelection(this.selection, this.selectionView(), this.unit());
+    fitSelection(this.selection, this.selectionView(), this.unit(), cropOf(this.state!, this.image));
     this.position(this.selection);
     if (gesture.end()) this.changed();
     this.stage.focus();
@@ -703,8 +910,23 @@ export class EditorView {
   }
 
   private onKey = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || event.isComposing || !this.state || this.drag) return;
-    if (isInputTarget(event.target)) {
+    if (event.defaultPrevented || event.isComposing || !this.state || this.drag || this.labelModal || this.magnifierModal) return;
+    if (event.target === this.dimming) {
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        event.preventDefault();
+        this.stage.focus();
+        return;
+      }
+      if (!isMod(event)) return;
+    } else if (isInputTarget(event.target)) {
+      // A save shortcut in a written draft opens the same choices as the toolbar.
+      if (isMod(event) && !event.altKey && !event.shiftKey && this.toolbar.instructions.root.contains(event.target as Node)
+        && this.toolbar.instructions.hasDraft && (event.code === saveCode || (this.guideControls && event.key === 'Enter'))) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void this.save(event.key === 'Enter' ? 1 : 0);
+        return;
+      }
       // Enter commits the Frame interval without saving the Screenshot.
       if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
         this.intervalInput.blur();
@@ -719,7 +941,9 @@ export class EditorView {
     if (isMod(event) && !event.altKey) {
       const tool = this.tools().find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
       if (tool) this.chooseTool(tool.id);
-      else if (event.code === selectAllCode && !event.shiftKey) this.selectAll();
+      else if (event.code === 'KeyI' && event.shiftKey) {
+        if (!event.repeat) this.toolbar.toggleInstructions();
+      } else if (event.code === selectAllCode && !event.shiftKey) this.selectAll();
       else if (event.code === this.host.preferences.duplicateShortcut && !event.shiftKey) {
         if (!event.repeat) this.duplicateSelected();
       } else if (event.code === undoCode && !event.shiftKey) this.undo();
@@ -754,6 +978,23 @@ export class EditorView {
   private onStageKey(event: KeyboardEvent): boolean {
     const { ctrlKey, metaKey, altKey, shiftKey } = event;
     if (ctrlKey || metaKey) return false;
+    if (this.tool === 'extract') {
+      if (altKey || shiftKey || event.key !== ' ') return false;
+      if (!event.repeat) {
+        void this.toolbar.extraction.select(this.view());
+        this.render();
+      }
+      return true;
+    }
+    if (event.key === 'F2' && !altKey && !shiftKey) {
+      const mark = this.single;
+      if (mark?.type === 'label') this.openLabel({ previous: mark });
+      else if (mark?.type === 'step' && this.host.caption) this.describeStep(mark);
+      else if (mark?.type === 'magnifier') this.openMagnifier(mark);
+      else if (mark?.type === 'spotlight') this.dimming.focus();
+      else return false;
+      return true;
+    }
     if (event.key === 'Tab' && !altKey && this.tool !== 'crop') return this.selectNext(shiftKey ? -1 : 1);
     const step = arrowSteps[event.key];
     if (step && this.selection.length) {
@@ -782,14 +1023,16 @@ export class EditorView {
     if (!mark) return false;
     this.selection = extend ? [...this.selection, mark] : [mark];
     this.render();
-    if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length));
+    if (this.single?.type === 'magnifier') this.showHint();
+    else if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length));
     else this.showHint();
     return true;
   }
 
   // Pixel edits and recognition areas belong to the captured image. Only visual marks extend into margins.
   private selectionView(): Rect {
-    return this.selection.every((item) => item.type === 'step' || isLineTool(item.type)) ? this.view() : cropOf(this.state!, this.image);
+    return this.selection.every((item) => item.type === 'step' || item.type === 'label' || item.type === 'magnifier' || isLineTool(item.type))
+      ? this.view() : cropOf(this.state!, this.image);
   }
 
   private position(items: readonly Item[]): void {
@@ -799,7 +1042,8 @@ export class EditorView {
   }
 
   private moveSelected(dx: number, dy: number): Point {
-    const delta = moveSelection(this.selection, this.selectionView(), dx, dy, this.unit(), !!this.state?.margins);
+    const constrain = !!this.state?.margins || this.single?.type === 'magnifier';
+    const delta = moveSelection(this.selection, this.selectionView(), dx, dy, this.unit(), constrain);
     if (delta.x || delta.y) this.position(this.selection);
     return delta;
   }
@@ -807,18 +1051,19 @@ export class EditorView {
   private nudge(dx: number, dy: number, resize: boolean, far: boolean): void {
     const mark = this.single;
     if (resize && (!mark || mark.type === 'step')) return;
-    const gesture = this.nudging ?? this.session!.begin();
+    const gesture = this.adjustment ?? this.session!.begin();
     const burned = this.hasBurnedPixelation();
     const distance = Math.round((far ? 10 : 1) * this.unit());
     if (resize && mark) {
       resizeMark(mark, dx * distance, dy * distance, 4 * this.unit());
       roundMark(mark);
+      if (mark.type === 'magnifier') Object.assign(mark.source, keepInside(mark.source, cropOf(this.state!, this.image)));
       this.position([mark]);
     } else {
       const delta = this.moveSelected(dx * distance, dy * distance);
       if (!delta.x && !delta.y) return;
     }
-    this.nudging = gesture;
+    this.adjustment = gesture;
     this.updateControls();
     this.render();
     if (burned) this.status.setText(this.t.burnedAreaStays);
@@ -826,7 +1071,18 @@ export class EditorView {
 
   // Space places a mark of the current tool in the middle of the image and selects it, ready for the arrow keys.
   private place(): boolean {
-    if (this.tool === 'select' || this.tool === 'crop') return false;
+    if (this.tool === 'select' || this.tool === 'crop' || this.tool === 'extract') return false;
+    if (this.tool === 'label') {
+      this.openLabel();
+      return true;
+    }
+    if (this.tool === 'magnifier') {
+      const crop = cropOf(this.state!, this.image);
+      const w = Math.max(1, Math.round(crop.w / 5)), h = Math.max(1, Math.round(crop.h / 8));
+      const source = { x: crop.x + Math.round((crop.w - w) / 2), y: crop.y + Math.round((crop.h - h) / 2), w, h };
+      this.addMagnifier(newMagnifier(source, crop, this.view(), this.host.lineStyle('highlight').colour));
+      return true;
+    }
     const lineStyle = isLineTool(this.tool) ? this.host.lineStyle(this.tool) : undefined;
     const mark = placedMark(this.tool, cropOf(this.state!, this.image), this.host.stepStyle(), lineStyle);
     if (this.insertion && mark.type === 'step') {
@@ -834,11 +1090,19 @@ export class EditorView {
       return true;
     }
     if (mark.type === 'redact') mark.fill = this.redactionFill;
+    if (mark.type === 'spotlight') mark.intensity = this.intensity;
     this.commit(() => this.add(mark));
     this.selection = [mark];
     this.render();
     this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+    if (mark.type === 'step') this.toolbar.instructions.focusStep(mark);
     return true;
+  }
+
+  private addMagnifier(mark: Magnifier): void {
+    this.commit(() => this.add(mark));
+    this.selection = [mark];
+    this.setTool('select');
   }
 
   private add(item: Item): void {
@@ -849,6 +1113,7 @@ export class EditorView {
 
   private markLabel(mark: Item): string {
     const label = tools.find(({ id }) => id === mark.type)!.label(this.t);
+    if (mark.type === 'label') return `${label} · ${mark.text.split('\n')[0]!.slice(0, 60)}`;
     return mark.type === 'step' ? `${label} ${stepNumbers(this.state!.marks, this.firstStep()).get(mark) ?? ''}`.trim() : label;
   }
 
@@ -857,7 +1122,16 @@ export class EditorView {
     this.settle();
     this.stage.focus();
     const point = this.point(event);
+    if (this.tool === 'extract') this.toolbar.extraction.reset();
+    if (this.tool === 'label') {
+      event.preventDefault();
+      const hit = this.hit(point);
+      if (hit?.type === 'label') this.openLabel({ previous: hit });
+      else this.openLabel({ at: point });
+      return;
+    }
     if (this.insertion) {
+      event.preventDefault();
       this.insertStep({ type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() });
       return;
     }
@@ -892,6 +1166,7 @@ export class EditorView {
         const mark: Mark = { type: 'step', x: Math.round(point.x), y: Math.round(point.y), ...this.host.stepStyle() };
         this.commit(() => this.add(mark));
         this.selection = [mark];
+        if (this.toolbar.instructions.focusStep(mark)) event.preventDefault();
       }
       this.showHint();
     } else {
@@ -910,6 +1185,9 @@ export class EditorView {
     }
     if (drag.kind === 'resize') {
       dragHandle(drag.mark, drag.handle, point, 4 * this.unit());
+      if (drag.mark.type === 'magnifier' && drag.handle === 'start') {
+        Object.assign(drag.mark.source, keepInside(drag.mark.source, cropOf(this.state!, this.image)));
+      }
       this.position([drag.mark]);
       drag.moved = true;
     } else if (drag.kind === 'crop') {
@@ -922,7 +1200,7 @@ export class EditorView {
       drag.last.y += delta.y;
     } else {
       const shape = this.shape(drag.start, point);
-      if (shape.type === 'crop') this.cropDraft = shape;
+      if (shape.type === 'crop' || shape.type === 'extract') this.cropDraft = shape;
       else {
         this.position([shape]);
         this.draft = shape;
@@ -962,15 +1240,20 @@ export class EditorView {
     this.draft = null;
     this.cropDraft = null;
     const minimum = 4 * this.unit();
-    const big = shape.type === 'arrow'
-      ? Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) >= minimum * 2
-      : shape.type !== 'step' && shape.w >= minimum && shape.h >= minimum;
+    const drawn = shape.type === 'magnifier' ? shape.source : shape;
+    const big = 'x1' in drawn
+      ? Math.hypot(drawn.x2 - drawn.x1, drawn.y2 - drawn.y1) >= minimum * 2
+      : 'w' in drawn && drawn.w >= minimum && drawn.h >= minimum;
     if (!big) {
       this.render();
       this.status.setText(shape.type === 'arrow' ? this.t.tooShort : this.t.tooSmall);
       return;
     }
-    if (shape.type === 'crop') this.applyCrop(shape);
+    if (shape.type === 'extract') {
+      void this.toolbar.extraction.select(shape);
+      this.render();
+    } else if (shape.type === 'crop') this.applyCrop(shape);
+    else if (shape.type === 'magnifier') this.addMagnifier(shape);
     else this.commit(() => this.add(shape));
   };
 
@@ -990,7 +1273,7 @@ export class EditorView {
 
   // Right-clicking a member keeps the selection intact.
   private onContextMenu = (event: MouseEvent): void => {
-    if (!this.state || this.drag || this.tool === 'crop') return;
+    if (!this.state || this.drag || this.tool === 'crop' || this.tool === 'extract') return;
     const hit = this.hit(this.point(event));
     if (!hit) return;
     event.preventDefault();
@@ -1015,17 +1298,30 @@ export class EditorView {
   private selectionMenu(): Menu {
     const { t } = this;
     const menu = new Menu();
-    const step = this.single;
-    if (step?.type === 'step') {
+    const selected = this.single;
+    if (selected?.type === 'spotlight') {
+      menu.addItem((item) => item.setTitle(t.spotlightDimming).setIcon('sun').onClick(() => this.dimming.focus()));
+      menu.addSeparator();
+    }
+    if (selected?.type === 'magnifier') {
+      menu.addItem((item) => item.setTitle(t.editMagnifier).setIcon('zoom-in').onClick(() => this.openMagnifier(selected)));
+      menu.addSeparator();
+    }
+    if (selected?.type === 'label') {
+      menu.addItem((item) => item.setTitle(t.editLabel).setIcon('pencil').onClick(() => this.openLabel({ previous: selected })));
+      menu.addSeparator();
+    }
+    if (selected?.type === 'step') {
+      if (this.host.caption) menu.addItem((item) => item.setTitle(t.describeStep).setIcon('file-text').onClick(() => this.describeStep(selected)));
       menu.addItem((item) => item.setTitle(t.insertStepBefore).setIcon('arrow-up-from-line')
-        .onClick(() => this.startInsertion({ anchor: step, side: 'before' })));
+        .onClick(() => this.startInsertion({ anchor: selected, side: 'before' })));
       menu.addItem((item) => item.setTitle(t.insertStepAfter).setIcon('arrow-down-from-line')
-        .onClick(() => this.startInsertion({ anchor: step, side: 'after' })));
+        .onClick(() => this.startInsertion({ anchor: selected, side: 'after' })));
       menu.addItem((item) => item.setTitle(t.changeStepNumber).setIcon('list-ordered').onClick(() => this.openSteps(true)));
       menu.addSeparator();
     }
-    if (isStyledMark(this.single)) {
-      this.addMarkStyle(menu, this.single);
+    if (isStyledMark(selected)) {
+      this.addMarkStyle(menu, selected);
       menu.addSeparator();
     }
     menu.addItem((item) => item.setTitle(t.copyMarks).setIcon('copy').onClick(() => void this.copyFromMenu()));
@@ -1223,14 +1519,17 @@ export class EditorView {
       return { type: 'arrow', x1: Math.round(start.x), y1: Math.round(start.y), x2: Math.round(end.x), y2: Math.round(end.y), ...this.host.lineStyle('arrow') };
     }
     const bounds = rectBetween(start, end);
+    if (this.tool === 'extract') return { type: 'extract', ...bounds };
     if (this.tool === 'highlight') return { type: 'highlight', ...bounds, ...this.host.lineStyle('highlight') };
     if (this.tool === 'crop') return { type: 'crop', ...clampRect(bounds, this.image) };
     const crop = cropOf(this.state!, this.image);
     const rect = clampRect({ ...bounds, x: bounds.x - crop.x, y: bounds.y - crop.y }, { width: crop.w, height: crop.h });
     rect.x += crop.x;
     rect.y += crop.y;
+    if (this.tool === 'magnifier') return newMagnifier(rect, crop, this.view(), this.host.lineStyle('highlight').colour);
     if (this.tool === 'text') return { type: 'text', ...rect };
     if (this.tool === 'pixelate') return { type: 'pixelate', ...rect };
+    if (this.tool === 'spotlight') return { type: 'spotlight', ...rect, intensity: this.intensity };
     return { type: 'redact', ...rect, fill: this.redactionFill };
   }
 
@@ -1297,21 +1596,25 @@ export class EditorView {
     });
   }
 
+  private viewLabel(index: number): string {
+    return this.session?.comparison ? this.t.comparisonSide(index + 1) : this.t.frameLabel(index + 1, this.frames.length);
+  }
+
   // Drawn again after every change, so each thumbnail shows its Frame's marks and the numbers that continue across them.
   private updateFilmstrip(): void {
     if (!this.filmstrip) return;
-    const { t } = this;
     const focused = this.filmstrip.contains(this.filmstrip.ownerDocument.activeElement);
     this.filmstrip.empty();
     const style = this.host.style();
     for (const [index, frame] of this.frames.entries()) {
-      const label = t.frameLabel(index + 1, this.frames.length);
+      const label = this.viewLabel(index);
       const thumb = this.filmstrip.createEl('button', {
-        cls: 'editable-screenshots-thumb', attr: { type: 'button', 'aria-label': label, draggable: 'true' },
+        cls: 'editable-screenshots-thumb', attr: { type: 'button', 'aria-label': label, draggable: String(!this.comparisonControls) },
       });
       thumb.toggleClass('is-current', index === this.current);
       thumb.setAttribute('aria-pressed', String(index === this.current));
-      setTooltip(thumb, label, { placement: 'top' });
+      const source = this.host.comparisonSources?.[index];
+      setTooltip(thumb, source ? `${label} · ${source}` : label, { placement: 'top' });
       const crop = canvasOf(frame.state, frame.shot.image);
       const scale = Math.min(thumbnailSize / crop.w, thumbnailSize / crop.h, 1);
       const canvas = thumb.createEl('canvas', { attr: { 'aria-hidden': 'true' } });
@@ -1328,6 +1631,7 @@ export class EditorView {
         if (index !== this.current) this.showFrame(index);
         thumb.focus();
       });
+      if (this.comparisonControls) continue;
       thumb.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         this.frameMenu(index).showAtMouseEvent(event);
@@ -1351,7 +1655,8 @@ export class EditorView {
       thumb.addEventListener('dragend', () => { this.dragged = null; });
     }
     if (focused) (this.filmstrip.children[this.current] as HTMLElement | undefined)?.focus();
-    this.intervalSetting.toggle(this.frames.length > 1);
+    this.comparisonControls?.update();
+    this.intervalSetting.toggle(this.frames.length > 1 && !this.comparisonControls);
     if (this.intervalInput.ownerDocument.activeElement !== this.intervalInput) this.intervalInput.value = String(this.interval / 1000);
   }
 
@@ -1421,7 +1726,7 @@ export class EditorView {
   }
 
   private onCopy = (event: ClipboardEvent): void => {
-    if (event.defaultPrevented || isInputTarget(event.target) || !event.clipboardData || !this.state ||
+    if (event.defaultPrevented || this.labelModal || isInputTarget(event.target) || !event.clipboardData || !this.state ||
         !this.selection.length || this.drag || this.saving) return;
     this.host.markClipboard.copy(this.state, this.selection, event.clipboardData);
     event.preventDefault();
@@ -1431,10 +1736,11 @@ export class EditorView {
 
   // An image always adds a Frame, even if marks were copied earlier in this editor.
   private onPaste = (event: ClipboardEvent): void => {
-    if (event.defaultPrevented || !this.state || this.drag || this.saving || this.readingImage ||
+    if (event.defaultPrevented || this.labelModal || !this.state || this.drag || this.saving || this.readingImage ||
         this.addingNoteFrames || isInputTarget(event.target)) return;
     const image = takePastedImage(event, 'frame');
-    if (image) void this.addFrame(image.blob);
+    if (image && this.comparisonControls) new Notice(this.t.comparisonStill);
+    else if (image) void this.addFrame(image.blob);
     else if (this.host.markClipboard.matches(event.clipboardData)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1478,7 +1784,7 @@ export class EditorView {
       return;
     }
     this.selectReused(items);
-    if (layout.state.crop) this.warnHiddenMarks();
+    if (layout.state.crop || layout.state.margins) this.warnHiddenMarks();
   }
 
   private selectReused(items: Item[]): void {
@@ -1489,6 +1795,10 @@ export class EditorView {
   }
 
   private chooseFrameSource(): void {
+    if (this.comparisonControls) {
+      new Notice(this.t.comparisonStill);
+      return;
+    }
     if (!this.state || this.saving || this.addingNoteFrames || this.framePicker) return;
     const taken = this.session!.takenFingerprints();
     this.framePicker = new FramePicker(this.app, this.t, () => this.host.noteImages(), taken, (choice) => {
@@ -1639,9 +1949,19 @@ export class EditorView {
     // Keep the canvas still while a pointer gesture is in progress.
     if (!this.drag) {
       this.showClipping();
+      const showDimming = this.tool === 'spotlight' || this.selection.some((item) => item.type === 'spotlight');
+      this.spotlightBar.toggle(showDimming);
+      if (showDimming) {
+        const intensity = this.intensity;
+        this.dimming.value = String(intensity);
+        this.dimming.setAttribute('aria-valuetext', intensity + '%');
+        this.dimmingValue.setText(intensity + '%');
+      }
       if (this.toolbar.steps.open) this.toolbar.steps.update(this.state, cropOf(this.state, this.image), this.firstStep(), this.single);
+      this.toolbar.instructions.refresh();
     }
-    const style = isStyledMark(this.single) ? 'selection' : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
+    const style = hasStyleOptions(this.single) ? 'selection'
+      : !this.selection.length && isStyleTool(this.tool) ? 'default' : null;
     this.toolbar.context(style, this.selection.length > 0, this.tool === 'crop', !!this.state.crop);
     if (this.frame) return;
     const win = this.canvas.ownerDocument.defaultView ?? window;
@@ -1662,37 +1982,94 @@ export class EditorView {
     this.canvas.toggleClass('has-transparent-margins', !cropping && this.state.margins?.fill === null);
     drawShot(this.ctx, this.image, this.state, this.host.style(), {
       view, showHidden: cropping, draft: cropping ? null : this.draft, selected: this.selection, firstStep: this.firstStep(),
-      textAreas: this.host.textAreas(),
+      spotlightGuides: this.tool === 'spotlight',
+      textAreas: this.tool !== 'extract' && this.host.textAreas(),
     });
     if (cropping) drawCropFrame(this.ctx, view, this.cropDraft ?? cropOf(this.state, this.image), this.unit());
+    const area = this.cropDraft ?? this.toolbar.extraction.area;
+    if (this.tool === 'extract' && area) drawCropFrame(this.ctx, view, area, this.unit(), false);
   }
 
-  private async save(move: GuideMove = 0): Promise<void> {
+  private previewGuide(prefix: string, instructions: string): void {
+    const { caption, name, templates } = this.host;
+    if (!caption || this.documentation || !this.readyToSave()) return;
+    this.documentation = new DocumentationModal(this.app, this.t, templates ?? [], {
+      note: caption.note, prefix, instructions, editing: true,
+      title: name.replace(/\.[^.]+$/, ''),
+      screenshot: caption.screenshot ?? `![[${name}]]`,
+      recognizedText: this.imageChanged() ? undefined : caption.recognizedText,
+      insert: async (guide, includedInstructions) => {
+        await this.save(0, guide, includedInstructions);
+        return !this.opened;
+      },
+    }, () => { this.documentation = undefined; });
+    this.documentation.open();
+  }
+
+  // Resolve outstanding image reviews before the author starts filling out a guide.
+  private readyToSave(): boolean {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
-    if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return;
+    if (!this.session || this.drag || this.saving || this.unsavedPrompt || this.addingNoteFrames || this.readingImage) return false;
     this.settle();
     const invalid = this.frames.findIndex(({ state, shot }) => marginProblem(state.margins, canvasOf(state, shot.image), this.outputType));
     if (invalid !== -1) {
       this.showFrame(invalid);
       this.openMargins();
-      return;
+      return false;
     }
     const unchecked = this.session.uncheckedFrame;
     if (unchecked !== -1) {
       this.showForReview(unchecked);
       this.status.setText(this.t.reviewRequired);
       this.reviewed.focus();
-      return;
+      return false;
     }
+    return true;
+  }
+
+  private async confirmDraft(options: UnsavedOptions): Promise<UnsavedChoice | null> {
+    const choice = await new Promise<UnsavedChoice | null>((resolve) => {
+      this.unsavedPrompt = new UnsavedModal(this.app, this.t, options, resolve);
+      this.unsavedPrompt.open();
+    });
+    this.unsavedPrompt = null;
+    return this.opened ? choice : null;
+  }
+
+  private async save(move: GuideMove = 0, caption?: Caption, instructions = caption?.text): Promise<void> {
+    if (!this.session || !this.readyToSave()) return;
+    const focused = this.surface.contentEl.ownerDocument.activeElement as HTMLElement | null;
     this.saving = true;
     this.surface.contentEl.inert = true;
     this.updateControls();
     try {
-      const unchanged = !this.isDirty();
+      // A regular save must neither edit a note implicitly nor silently lose text. An explicit
+      // insertion (including a template) also needs confirmation if it omits part of the draft.
+      const unchanged = !this.imageChanged();
+      const draft = this.toolbar.instructions.draft();
+      const t = this.t;
+      if (draft && !caption) {
+        const choice = await this.confirmDraft({
+          title: t.draftTitle,
+          body: t.draftSave(draft.note, unchanged),
+          warning: draft.omitted ? t.draftOmitted : !draft.caption ? t.draftUnavailable : undefined,
+          discard: unchanged ? t.discardDraft : t.saveImageOnly,
+          save: draft.caption && !draft.omitted ? draft.label : undefined,
+        });
+        if (!choice) return;
+        if (choice === 'save') caption = draft.caption;
+        else if (unchanged) return this.dismiss(move);
+      } else if (draft && (draft.omitted || !draft.caption || instructions !== draft.caption.text)) {
+        const choice = await this.confirmDraft({
+          title: t.draftPartialTitle, body: t.draftOmitted, discard: t.draftPreviewOnly,
+        });
+        if (!choice) return;
+      }
       const usage = !unchanged && this.host.usage?.();
+      if (caption && usage && usage.ambiguous) throw new CaptionDestinationChanged();
       let scope: EditScope = 'everywhere';
-      if (usage && (usage.ambiguous || editScopes(usage).length > 1)) {
-        const redacting = this.session.frames.some(({ state }) => redactions(state).length > 0);
+      const redacting = hasNewRedactions(this.frames, this.session.hasReplacement);
+      if (usage && (usage.ambiguous || editScopes(usage).length > 1 || (redacting && usage.total > 1))) {
         const choice = await new Promise<EditScope | null>((resolve) => {
           this.scopePrompt = new ScopeModal(this.app, this.t, usage, redacting, resolve);
           this.scopePrompt.open();
@@ -1707,12 +2084,15 @@ export class EditorView {
       }
       this.status.setText(this.t.saving);
       const { state, shot: { image: { width, height } } } = this.session.frame;
-      await this.host.save(this.session.edited(), unchanged, scope);
+      await this.host.save(this.session.edited(), unchanged, scope, caption);
       this.host.preferences.rememberLayout(state, { width, height });
       this.dismiss(move);
     } catch (error) {
-      console.error('Editable Screenshots: the screenshot could not be saved', error);
-      const reason = error instanceof EmbedChanged ? this.t.usageAmbiguous
+      console.error('Editable Screenshots: save did not complete', error);
+      const reason = error instanceof CaptionInsertFailed ? this.t.captionInsertFailed
+        : error instanceof ComparisonChanged ? this.t.comparisonChanged
+        : error instanceof CaptionDestinationChanged ? this.t.captionChanged
+        : error instanceof EmbedChanged ? this.t.usageAmbiguous
         : error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
         : error instanceof StoreError && error.kind === 'changed' ? this.t.replacementChanged
         : error instanceof StoreError && error.kind === 'marks-conflict' ? this.t.replacementMarksConflict
@@ -1726,7 +2106,8 @@ export class EditorView {
       if (this.opened) {
         this.surface.contentEl.inert = false;
         this.updateControls();
-        this.stage.focus();
+        if (focused && this.toolbar.instructions.root.contains(focused)) focused.focus();
+        else this.stage.focus();
       }
     }
   }
@@ -1736,7 +2117,9 @@ export class EditorView {
   onEscapeKey(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing) return;
     event.preventDefault();
-    if (this.toolbar.inPanel(event.target as Node)) this.toolbar.closePanel();
+    if (this.toolbar.usage?.close(true)) return;
+    if (event.target === this.dimming) this.stage.focus();
+    else if (this.toolbar.inPanel(event.target as Node)) this.toolbar.closePanel();
     else if (this.state && this.drag) this.onPointerCancel();
     else if (this.selection.length > 1) {
       this.selection = [];
@@ -1757,18 +2140,23 @@ export class EditorView {
     }
     if (this.saving || this.readingImage || this.unsavedPrompt) return;
     if (this.drag) this.onPointerCancel();
-    if (!this.isDirty()) {
-      this.guideMove = move;
-      this.surface.close();
-      return;
-    }
-    this.unsavedPrompt = new UnsavedModal(this.app, this.t, this.host.name, (choice) => {
+    const draft = this.toolbar.instructions.draft();
+    if (!this.imageChanged() && !draft) return this.dismiss(move);
+    const t = this.t;
+    const insert = draft && !draft.omitted ? draft.caption : undefined;
+    this.unsavedPrompt = new UnsavedModal(this.app, t, {
+      title: skipping || draft ? t.unsavedBadge : t.unsavedTitle,
+      body: draft ? t.draftClose(draft.note) : t.unsavedBody(this.host.name),
+      warning: draft && !insert ? (draft.omitted ? t.draftOmitted : t.draftUnavailable) : undefined,
+      discard: t.unsavedDiscard,
+      save: skipping ? undefined : draft ? (insert ? draft.label : undefined) : t.save,
+    }, (choice) => {
       this.unsavedPrompt = null;
       if (!this.opened) return;
-      if (choice === 'save') void this.save(move);
+      if (choice === 'save') void this.save(move, insert);
       else if (choice === 'discard') this.dismiss(move);
       else this.stage.focus();
-    }, skipping);
+    });
     this.unsavedPrompt.open();
   }
 
@@ -1779,15 +2167,20 @@ export class EditorView {
 
   dispose(): void {
     this.opened = false;
+    this.toolbar.dispose();
     this.surface.rootEl.removeEventListener('copy', this.onCopy);
     this.surface.rootEl.removeEventListener('paste', this.onPaste);
     this.surface.rootEl.removeEventListener('keydown', this.onKey);
     this.framePicker?.close();
+    this.comparisonControls?.close();
     this.replacementPicker?.close();
     this.stepNumberModal?.close();
     this.marginModal?.close();
+    this.labelModal?.close();
+    this.magnifierModal?.close();
     this.alignment?.close();
     this.presetModal?.close();
+    this.documentation?.close();
     this.unsavedPrompt?.close();
     this.scopePrompt?.close();
     if (this.frame) (this.canvas.ownerDocument.defaultView ?? window).cancelAnimationFrame(this.frame);

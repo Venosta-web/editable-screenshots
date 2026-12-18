@@ -37,6 +37,35 @@ async function renameOutside(storage: MemoryStorage, from: string, to: string) {
 const originalOf = (storage: MemoryStorage, name: string) => storage.files.has(`_originals/${name}.png`) && storage.files.has(`_originals/${name}.json`);
 
 describe('Original pairing', () => {
+  it('follows an unedited, reviewed screenshot through internal and external moves, then trashes its records on deletion', async () => {
+    const { storage, store, pairing, clock } = await setup();
+    storage.put('plain.png', fakeImage('plain'));
+    const status = { reviewedOn: '2000-01-01', outdated: true };
+    await store.details.review('plain.png', status);
+    await storage.rename('plain.png', 'renamed.png');
+    pairing.renamed('plain.png', 'renamed.png');
+    await pairing.idle();
+    const data = await store.details.read('renamed.png');
+    expect(data).toMatchObject(status);
+    await store.details.capture('renamed.png', 'First', data.revision);
+    // A replacement with no marks has no marks JSON to supply the new Fingerprint.
+    const { still, interval } = await store.load('renamed.png');
+    const shot = await store.frameFromBytes(fakeImage('changed').buffer, 'image/png');
+    await store.save('renamed.png', { frames: [{ shot, state: emptyAnnotations() }], interval, replacement: still });
+    await renameOutside(storage, 'renamed.png', 'outside.png');
+    pairing.deleted('renamed.png');
+    pairing.created('outside.png');
+    await pairing.idle();
+    expect(await store.details.read('outside.png')).toMatchObject({ ...status, versions: [{ name: 'First' }] });
+    expect(await storage.exists('_originals/renamed.png.versions')).toBe(false);
+    await storage.remove('outside.png');
+    pairing.deleted('outside.png');
+    await pairing.idle();
+    clock.advance(grace);
+    await pairing.idle();
+    expect(storage.trashed).toEqual(['_originals/outside.png.versions']);
+  });
+
   it('follows a rename outside Obsidian reported as a delete, then a create', async () => {
     const { storage, pairing, clock } = await setup();
     await renameOutside(storage, 'a.png', 'b.png');
@@ -133,6 +162,22 @@ describe('Original pairing', () => {
 
     expect(originalOf(storage, 'a')).toBe(true);
     expect(storage.trashed).toEqual([]);
+  });
+
+  it('does not give a new copy the source review if the source is deleted immediately afterwards', async () => {
+    const { storage, store, pairing, ownChanges, clock } = await setup();
+    await store.details.review('a.png', { outdated: true });
+    await storage.copy('a.png', 'independent.png');
+    ownChanges.add('independent.png');
+    pairing.created('independent.png');
+    ownChanges.clear();
+    await storage.remove('a.png');
+    pairing.deleted('a.png');
+    await pairing.idle();
+    clock.advance(grace);
+    await pairing.idle();
+    expect(await store.details.read('independent.png')).toEqual({ format: 1, versions: [] });
+    expect(storage.trashed).toContain('_originals/a.png.versions');
   });
 
   it('claims nothing for a copy while its source still exists, which opening it pairs instead', async () => {

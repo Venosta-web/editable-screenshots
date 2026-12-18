@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { editScopes, EmbedChanged, saveLocalEdit } from '../src/editScope';
 import { Embeds } from '../src/embeds';
+import { guideCaption } from '../src/documentationTemplates';
 import { imageTextSections, withImageText, withoutImageText } from '../src/imageText';
 import { defaultLineStyle } from '../src/lineStyle';
 import { emptyAnnotations } from '../src/marks';
@@ -46,6 +47,17 @@ async function setup(count = 1) {
 }
 
 describe('Edit scope', () => {
+  it('uses the redirected link inside the template without duplicating a shared embed', async () => {
+    const { store, notes, embeds, edited, path } = await setup();
+    const text = [markdown, 'Original', markdown].join('\n');
+    notes.note(guide, text);
+    const { target } = embeds.atCursor(guide, text, { line: 2, ch: 1 })!;
+    const caption = guideCaption('## Local\n\n{{screenshot}}\n\nCheck it.', { screenshot: markdown.replace('120', '360') }, markdown, '');
+    await saveLocalEdit(store, notes, path, edited, target, 'occurrence', caption);
+    expect(notes.text(guide)).toBe([markdown, 'Original', '## Local', '',
+      '![Settings|360](panel%201.png "Details")', '', 'Check it.', ''].join('\n'));
+  });
+
   it('offers only scopes with distinct results and never assumes a selection in the file explorer', async () => {
     const { notes, embeds, path, target } = await setup();
     const scopes = () => editScopes(embeds.usage(path, target));
@@ -77,6 +89,28 @@ describe('Edit scope', () => {
     expect(shared.frames[0]!.state.textAreas[0]!.x).toBe(2);
     expect(storage.bytes('_originals/panel 1.png')).toEqual(fakeImage('source0'));
     expect(storage.files.size).toBe(6);
+  });
+
+  it.each(['occurrence', 'note'] as const)('inserts one caption after redirecting %s and splitting OCR', async (scope) => {
+    const { store, notes, embeds, edited, path } = await setup();
+    const resolve = (link: string) => notes.resolve(link, guide);
+    const original = [wiki, 'Existing prose', wiki, 'Next'].join('\n');
+    const before = withImageText(original, resolve, () => ({
+      fingerprint: 'abc', languages: 'eng', recognition: 7, text: 'Previous OCR', areas: '',
+    }));
+    notes.note(guide, before);
+    const other = notes.text(reference);
+    const line = before.split('\n').lastIndexOf(wiki);
+    const { target } = embeds.atCursor(guide, before, { line, ch: 1 })!;
+    const process = vi.spyOn(notes, 'process');
+    const copy = await saveLocalEdit(store, notes, path, edited, target, scope, { prefix: '', text: 'Only here' });
+    const updated = notes.text(guide);
+    const rewritten = wiki.replace(path, copy);
+    expect(withoutImageText(updated)).toBe([scope === 'note' ? rewritten : wiki, 'Existing prose', rewritten, '', 'Only here', '', 'Next'].join('\n'));
+    expect(imageTextSections(updated, resolve).get(copy)?.pending).toBe(true);
+    expect(updated.split('\n')[notes.cursor!.line - 1]).toBe('Only here');
+    expect(process).toHaveBeenCalledOnce();
+    expect(notes.text(reference)).toBe(other);
   });
 
   it('uses a fresh stem when another file owns the marks and keeps angle brackets and fragments', async () => {

@@ -4,7 +4,7 @@ import { layoutOf } from '../src/annotationPresets';
 import { emptyAnnotations, type Annotations } from '../src/marks';
 import { stringsFor } from '../src/i18n';
 import { shortcutId, toolAriaKeys, toolKeys, tools } from '../src/keys';
-import { defaultLineStyleOf, readSettings } from '../src/settings';
+import { defaultLineStyleOf, readSettings, SettingsTab, type SettingsHost } from '../src/settings';
 
 vi.mock('obsidian', () => ({
   Platform: { isMacOS: false },
@@ -22,6 +22,35 @@ function profile() {
 }
 
 describe('Editor preferences on this device', () => {
+  it('shares documentation layouts across profiles without sharing their toolbar or preview text', () => {
+    const desktop = profile();
+    const laptop = profile();
+    const template = { name: 'Team setup', markdown: '## {{title}}\n\n{{screenshot}}\n\n{{verification}}' };
+    const settings = readSettings({ documentationTemplates: [{ ...template, title: 'My draft' }] });
+    new EditorPreferences(desktop).togglePin('arrow');
+    const synced = readSettings(JSON.parse(JSON.stringify(settings)));
+    expect(synced.documentationTemplates).toEqual([template]);
+    expect(new EditorPreferences(laptop).pinned).not.toEqual(new EditorPreferences(desktop).pinned);
+    expect(JSON.stringify(desktop.saveLocalStorage.mock.calls)).not.toContain(template.name);
+    expect(readSettings({}).documentationTemplates).toEqual([]);
+  });
+
+  it('saves the default instruction format in the vault and ignores invalid values', async () => {
+    const saveSettings = vi.fn();
+    const plugin = { settings: readSettings({}), saveSettings, indexing: { onChange() {} } } as unknown as SettingsHost;
+    const tab = new SettingsTab(plugin.app, plugin);
+    expect(tab.getControlValue('instructionFormat')).toBe('numbered');
+    for (const instructionFormat of ['table', 'caption', 'checklist', 'numbered']) {
+      await tab.setControlValue('instructionFormat', instructionFormat);
+      expect(tab.getControlValue('instructionFormat')).toBe(instructionFormat);
+      expect(readSettings(JSON.parse(JSON.stringify(plugin.settings))).instructionFormat).toBe(instructionFormat);
+    }
+    await tab.setControlValue('instructionFormat', 'bad');
+    expect(saveSettings).toHaveBeenCalledTimes(4);
+    expect(tab.getControlValue('instructionFormat')).toBe('numbered');
+    expect(readSettings({ instructionFormat: 'bad' }).instructionFormat).toBe('numbered');
+  });
+
   it('shares named presets across profiles while remembering only the last crop, masks and tools locally', () => {
     const desktop = profile();
     const first = new EditorPreferences(desktop);
@@ -58,7 +87,8 @@ describe('Editor preferences on this device', () => {
     const laptop = profile();
     const prefs = new EditorPreferences(desktop);
     expect(prefs.tools.map(toolAriaKeys)).toEqual([
-      'Escape', 'Control+R', 'Control+I', 'Control+L', 'Control+B', 'Control+Shift+B', 'Control+T', 'Control+Shift+X',
+      'Escape', 'Control+R', 'Control+I', 'Control+L', 'Control+B', 'Control+Shift+B', null, null, null,
+      'Control+Shift+T', 'Control+T', 'Control+Shift+X',
     ]);
     expect(prefs.setShortcut('arrow', 'Shift+KeyK')).toBe(true);
     expect(prefs.setShortcut('step', 'KeyL')).toBe(true);
@@ -92,6 +122,16 @@ describe('Editor preferences on this device', () => {
     const restored = new EditorPreferences(device).tools;
     expect(restored.slice(1, 4).map(shortcutId)).toEqual(['KeyI', 'KeyR', 'Shift+Digit2']);
     expect(toolAriaKeys(restored[3]!)).toBe('Control+Shift+2');
+  });
+
+  it('honours an earlier extraction shortcut assignment and never starts a new capture in Extract text', () => {
+    const device = profile();
+    device.saveLocalStorage('editable-screenshots-editor', { shortcuts: { arrow: 'Shift+KeyT' } });
+    const prefs = new EditorPreferences(device);
+    expect(shortcutId(prefs.tools.find(tool => tool.id === 'arrow')!)).toBe('Shift+KeyT');
+    expect(shortcutId(prefs.tools.find(tool => tool.id === 'extract')!)).toBe('');
+    prefs.remember('extract');
+    expect(prefs.drawingTool(false)).toBe('highlight');
   });
 
   it('keeps an existing Ctrl+D tool binding until freed, then reserves it for Duplicate', () => {

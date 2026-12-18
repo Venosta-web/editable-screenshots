@@ -2,9 +2,11 @@
 // the interval and which Frame is shown, and every Shot it was given, so Undo can bring back a deleted Frame.
 // Nothing here touches Obsidian or the DOM: the editor draws, the session remembers.
 import { appendItems, duplicateSelection, selectedItems } from './markSelection';
+import type { Comparison } from './comparison';
 import type { AnnotationLayout } from './annotationPresets';
 import { sides, type Margins } from './margins';
-import { cropOf, shotUnit, type Annotations, type Item, type Rect } from './marks';
+import { cropOf, markVisible, shotUnit, stepNumbers, type Annotations, type Item, type Rect, type StepMark } from './marks';
+import type { InstructionStep, StepDraft } from './instructions';
 import { RedactionReview, transferAnnotations } from './replacement';
 import { firstStepNumbers } from './sequence';
 import { isStartingNumber, numbering } from './stepNumbering';
@@ -20,6 +22,7 @@ export interface Gesture {
 }
 
 interface Snapshot {
+  comparison?: Comparison;
   frames: [number, Annotations][];
   /** Indexes of pasted marks and Text areas per Frame. These stay in the editor's history. */
   pasted: number[][];
@@ -28,14 +31,27 @@ interface Snapshot {
   current: number;
 }
 
+// Geometry is restored from JSON. Keep the same live draft references when a marker
+// comes back, including text typed after a move. Text fields own their own Undo.
+interface HistoryEntry {
+  snapshot: string;
+  drafts: StepDraft[][];
+}
+
+function sameMargins(a?: Margins, b?: Margins | null): boolean {
+  return a?.fill === b?.fill && sides.every((side) => a?.[side] === b?.[side]);
+}
+
 export class EditSession {
   private list: EditedFrame[] = [];
   private shown = 0;
   private wait: number;
   private start: number;
-  private history: string[] = [];
+  private pair?: Comparison;
+  private history: HistoryEntry[] = [];
   /** States undone since the last change, for Redo. */
-  private future: string[] = [];
+  private future: HistoryEntry[] = [];
+  private readonly drafts = new WeakMap<StepMark, StepDraft>();
   /** Every Shot the session has held, by key, so a snapshot can name it. */
   private readonly held = new Map<number, Shot>();
   // Redacting on Save can replace a bitmap still shared by a duplicate or held for Undo.
@@ -54,6 +70,7 @@ export class EditSession {
    */
   constructor(loaded: LoadedScreenshot, private readonly copyFrame: (shot: Shot) => Shot) {
     this.still = loaded.still;
+    this.pair = structuredClone(loaded.comparison);
     this.list = loaded.frames.map((shot) => ({ shot: this.hold(shot), state: shot.state }));
     this.wait = loaded.interval;
     this.start = loaded.startingNumber ?? 1;
@@ -79,6 +96,16 @@ export class EditSession {
     return this.wait;
   }
 
+  get comparison(): Comparison | undefined { return this.pair; }
+
+  setLayout(layout: Comparison['layout']): void {
+    if (this.pair) this.change(() => { this.pair!.layout = layout; });
+  }
+
+  setCaption(value: string): void {
+    if (this.pair) this.change(() => { this.pair!.captions[this.shown] = value; });
+  }
+
   /** What saving would write differs from what was loaded. */
   get dirty(): boolean {
     return this.contentKey() !== this.initial;
@@ -102,6 +129,10 @@ export class EditSession {
     if (!this.canReplace) return false;
     const { state, missing } = transferAnnotations(this.frame.state, this.frame.shot.image, shot.image, bounds);
     if (missing) return false;
+    for (const [i, mark] of this.frame.state.marks.entries()) {
+      const transferred = state.marks[i];
+      if (mark.type === 'step' && transferred?.type === 'step') this.drafts.set(transferred, this.draftFor(mark));
+    }
     this.replacements.set(shot, new RedactionReview(state));
     this.change(() => { this.list[0] = { shot: this.hold(shot), state }; });
     return true;
@@ -117,17 +148,18 @@ export class EditSession {
     const { state, missing } = transferAnnotations(layout.state, layout, this.frame.shot.image);
     if (missing) return null;
     const items = [...state.marks, ...state.textAreas];
-    this.paste(items, state.crop);
+    this.paste(items, state.crop, state.margins);
     return items;
   }
 
   /** The clipboard or layout has already made fresh copies in this Frame's coordinates. */
-  paste(items: Item[], crop: Rect | null = null): void {
+  paste(items: Item[], crop: Rect | null = null, margins?: Margins): void {
     const current = this.frame.state.crop;
     const sameCrop = crop && current && current.x === crop.x && current.y === crop.y && current.w === crop.w && current.h === crop.h;
-    if (!items.length && (!crop || sameCrop)) return;
+    if (!items.length && (!crop || sameCrop) && (!margins || sameMargins(this.frame.state.margins, margins))) return;
     this.change(() => {
       if (crop) this.frame.state.crop = crop;
+      if (margins) this.frame.state.margins = margins;
       appendItems(this.frame.state, items);
       for (const item of items) this.pasted.add(item);
       // Even a new paste at exactly the same coordinates needs its own visual check.
@@ -139,14 +171,62 @@ export class EditSession {
     let copies: Item[] = [];
     this.change(() => {
       const { state, shot } = this.frame;
+      const originals = selectedItems(state, items);
       copies = duplicateSelection(state, items, view, shotUnit(cropOf(state, shot.image).w));
-      this.trackCopies(selectedItems(this.frame.state, items), copies);
+      this.trackCopies(originals, copies);
     });
     return copies;
   }
 
   private trackCopies(originals: readonly Item[], copies: readonly Item[]): void {
-    for (const [i, item] of originals.entries()) if (this.pasted.has(item)) this.pasted.add(copies[i]!);
+    for (const [i, item] of originals.entries()) {
+      const copy = copies[i]!;
+      if (this.pasted.has(item)) this.pasted.add(copy);
+      if (item.type === 'step' && copy.type === 'step') this.drafts.set(copy, { ...this.draftFor(item) });
+    }
+  }
+
+  private draftFor(step: StepMark): StepDraft {
+    let draft = this.drafts.get(step);
+    if (!draft) {
+      draft = { description: '', value: '' };
+      this.drafts.set(step, draft);
+    }
+    return draft;
+  }
+
+  /** Include cropped steps when checking whether closing would discard the author's text. */
+  writtenSteps(): StepDraft[] {
+    const written: StepDraft[] = [];
+    for (const { state } of this.list) {
+      for (const mark of state.marks) {
+        if (mark.type !== 'step') continue;
+        const draft = this.drafts.get(mark);
+        if (draft && (draft.description.trim() || draft.value.trim())) written.push(draft);
+      }
+    }
+    return written;
+  }
+
+  /** The panel edits one Frame at a time and previews all visible steps in playback order. */
+  instructionSteps(): InstructionStep[] {
+    const steps: InstructionStep[] = [];
+    let next = this.start;
+    for (const [frame, { state, shot }] of this.list.entries()) {
+      const crop = cropOf(state, shot.image);
+      const numbers = stepNumbers(state.marks, next);
+      for (const [step, number] of numbers) {
+        if (step.type === 'step' && markVisible(step, crop, state.margins)) {
+          steps.push({ frame, number, step, draft: this.draftFor(step) });
+        }
+      }
+      next += numbers.size;
+    }
+    return steps;
+  }
+
+  get hasReplacement(): boolean {
+    return this.list.some(({ shot }) => this.replacements.has(shot));
   }
 
   get replacing(): boolean {
@@ -219,7 +299,7 @@ export class EditSession {
   }
 
   setInterval(interval: number): void {
-    if (interval !== this.wait) this.change(() => { this.wait = interval; });
+    if (!this.pair && interval !== this.wait) this.change(() => { this.wait = interval; });
   }
 
   get startingNumber(): number { return this.start; }
@@ -230,8 +310,7 @@ export class EditSession {
 
   setMargins(margins: Margins | null): boolean {
     const { state } = this.frame;
-    const current = state.margins;
-    if (current?.fill === margins?.fill && sides.every((side) => current?.[side] === margins?.[side])) return false;
+    if (sameMargins(state.margins, margins)) return false;
     this.change(() => {
       if (margins) state.margins = { ...margins };
       else delete state.margins;
@@ -249,7 +328,7 @@ export class EditSession {
 
   /** Moves a Frame and shows it. False when it would not move. */
   moveFrame(from: number, to: number): boolean {
-    if (from === to || to < 0 || to >= this.list.length || !this.list[from]) return false;
+    if (this.pair || from === to || to < 0 || to >= this.list.length || !this.list[from]) return false;
     this.change(() => {
       const [frame] = this.list.splice(from, 1);
       this.list.splice(to, 0, frame!);
@@ -260,6 +339,7 @@ export class EditSession {
 
   /** Adds a copy after a Frame, with the same Original and its own copy of the marks, and shows it. */
   duplicateFrame(index: number): void {
+    if (this.pair) return;
     const frame = this.list[index];
     if (!frame) return;
     const shot = this.hold(this.copyFrame(frame.shot));
@@ -273,7 +353,7 @@ export class EditSession {
 
   /** Deletes a Frame, but never the last one. False when nothing was deleted. */
   deleteFrame(index: number): boolean {
-    if (this.list.length < 2 || !this.list[index]) return false;
+    if (this.pair || this.list.length < 2 || !this.list[index]) return false;
     this.change(() => this.list.splice(index, 1));
     this.show(Math.min(index, this.list.length - 1));
     return true;
@@ -281,7 +361,7 @@ export class EditSession {
 
   /** Adds new Frames after the current one and shows the first. Their images are the session's to close. */
   insertFrames(shots: Shot[]): void {
-    if (!shots.length) return;
+    if (this.pair || !shots.length) return;
     const frames = shots.map((shot) => ({ shot: this.hold(shot), state: shot.state }));
     const index = this.shown + 1;
     this.change(() => this.list.splice(index, 0, ...frames));
@@ -310,7 +390,8 @@ export class EditSession {
     for (const { shot } of this.list) this.images.add(shot.image);
     const frames = this.list.map(({ shot, state }) => ({ shot, state: structuredClone(state) }));
     const edited: EditedScreenshot = { frames, interval: this.wait, ...numbering(this.start) };
-    if (this.list.some(({ shot }) => this.replacements.has(shot))) edited.replacement = this.still;
+    if (this.pair) edited.comparison = structuredClone(this.pair);
+    if (this.hasReplacement) edited.replacement = this.still;
     return edited;
   }
 
@@ -332,7 +413,7 @@ export class EditSession {
     return shot;
   }
 
-  private record(before: string): void {
+  private record(before: HistoryEntry): void {
     this.history.push(before);
     this.future = [];
   }
@@ -342,22 +423,26 @@ export class EditSession {
     return JSON.stringify(this.content());
   }
 
-  private content(): Pick<Snapshot, 'frames' | 'interval' | 'startingNumber'> {
-    return { frames: this.list.map(({ shot, state }) => [this.keys.get(shot)!, state]), interval: this.wait, startingNumber: this.start };
+  private content(): Pick<Snapshot, 'frames' | 'interval' | 'startingNumber' | 'comparison'> {
+    return { frames: this.list.map(({ shot, state }) => [this.keys.get(shot)!, state]), interval: this.wait, startingNumber: this.start, comparison: this.pair };
   }
 
   // For Undo: the content, and the Frame shown, so undoing a change goes back to the Frame it was made on. Undo and
   // Redo keep the Frame of the step they cross, so Redo too shows the Frame the change was made on.
-  private snapshot(current = this.shown): string {
+  private snapshot(current = this.shown): HistoryEntry {
     const pasted = this.list.map(({ state }) => [...state.marks, ...state.textAreas].flatMap((item, i) => this.pasted.has(item) ? [i] : []));
-    return JSON.stringify({ ...this.content(), current, pasted });
+    const drafts = this.list.map(({ state }) => state.marks.filter((mark) => mark.type === 'step').map((step) => this.draftFor(step)));
+    return { snapshot: JSON.stringify({ ...this.content(), current, pasted }), drafts };
   }
 
-  private restore(snapshot: string): void {
-    const { frames, interval, startingNumber, current, pasted } = JSON.parse(snapshot) as Snapshot;
+  private restore({ snapshot, drafts }: HistoryEntry): void {
+    const { frames, interval, startingNumber, current, pasted, comparison } = JSON.parse(snapshot) as Snapshot;
+    this.pair = comparison;
     this.list = frames.map(([key, state], index) => {
       const items = [...state.marks, ...state.textAreas];
       for (const i of pasted[index]!) this.pasted.add(items[i]!);
+      let step = 0;
+      for (const mark of state.marks) if (mark.type === 'step') this.drafts.set(mark, drafts[index]![step++]!);
       return { shot: this.held.get(key)!, state };
     });
     this.wait = interval;
@@ -366,12 +451,12 @@ export class EditSession {
   }
 }
 
-function currentOf(snapshot: string): number {
+function currentOf({ snapshot }: HistoryEntry): number {
   return (JSON.parse(snapshot) as Snapshot).current;
 }
 
 // The content part of a snapshot, in the same form `contentKey` gives.
-function contentOf(snapshot: string): string {
-  const { frames, interval, startingNumber } = JSON.parse(snapshot) as Snapshot;
-  return JSON.stringify({ frames, interval, startingNumber });
+function contentOf({ snapshot }: HistoryEntry): string {
+  const { frames, interval, startingNumber, comparison } = JSON.parse(snapshot) as Snapshot;
+  return JSON.stringify({ frames, interval, startingNumber, comparison });
 }
