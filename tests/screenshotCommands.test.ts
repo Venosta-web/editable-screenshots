@@ -62,14 +62,18 @@ it('plans an export from the active editor and reads finished attachments only o
   expect(command(false)).toBe(true);
   expect(command(true)).toBe(false);
   const host = vi.mocked(ExportModal).mock.calls[0]![2];
-  const exportPlan = await host.plan();
+  expect(host.mode).toBe('animated');
+  const exportPlan = (await host.guide())();
   expect(exportPlan.markdown).toBe('Unsaved ![a.png](images/a.png) (Attachment excluded) (Missing attachment)');
-  expect(exportPlan.images).toEqual([{ name: 'a.png', source: 'a.png' }]);
+  expect(exportPlan.images).toEqual([{ names: ['a.png'], source: 'a.png' }]);
   expect(readBinary).not.toHaveBeenCalled();
   await host.read(exportPlan.images[0]!.source);
   expect(readBinary).toHaveBeenCalledExactlyOnceWith({ path: 'a.png' });
   host.closed();
   expect(command(true)).toBe(true);
+  const print = registered.get('export-documentation-for-print')!.checkCallback!;
+  expect(print(false)).toBe(true);
+  expect(vi.mocked(ExportModal).mock.calls[1]![2].mode).toBe('stills');
 });
 
 describe('Screenshot commands at the cursor', () => {

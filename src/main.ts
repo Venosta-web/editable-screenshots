@@ -11,7 +11,7 @@ import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
 import { EmbedLocations } from './embedLocation';
 import { Embeds, refreshImages, type EmbedTarget } from './embeds';
 import { ExportModal } from './exportModal';
-import { planExport } from './portableExport';
+import { prepareGuide } from './portableExport';
 import { guideItems, stepSuggestion } from './guide';
 import { GuideReview } from './guideReview';
 import { DocumentationModal } from './templateModal';
@@ -196,17 +196,21 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       });
     }
 
-    this.addCommand({
-      id: 'export-documentation',
-      name: t.exportDocumentation,
+    for (const [id, name, mode] of [
+      ['export-documentation', t.exportDocumentation, 'animated'],
+      ['export-documentation-for-print', t.exportPrint, 'stills'],
+    ] as const) this.addCommand({
+      id, name,
       checkCallback: (checking) => {
         const note = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
         if (!note || this.exporting || this.guide || this.editor || this.documentation || this.preparing) return false;
         if (checking) return true;
         const { path } = note;
         this.exporting = new ExportModal(this.app, t, {
-          plan: async () => planExport(path, this.notes.liveText(path) ?? await this.notes.read(path),
+          mode,
+          guide: async () => prepareGuide(path, this.notes.liveText(path) ?? await this.notes.read(path),
             (link) => this.notes.resolve(link, path), this.settings.originalsFolder, t),
+          inventory: (source) => this.store.sequenceInventory(source),
           read: (source) => this.storage.readScreenshot(source),
           closed: () => { this.exporting = undefined; },
         });

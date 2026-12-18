@@ -11,6 +11,21 @@ function templateExample(name: string, ...sections: [TemplateField, string][]): 
 const en = {
   editScreenshot: 'Edit screenshot',
   exportDocumentation: 'Export documentation',
+  exportPrint: 'Export documentation for print',
+  exportLayout: 'Screenshot sequences',
+  exportModes: { animated: 'Animated WebP', stills: 'One still per Frame (print or PDF)', sheet: 'One contact sheet per sequence' },
+  exportModeHelp: {
+    animated: 'Keep the original animation for readers who can play WebP.',
+    stills: 'Each Frame gets its own PNG in playback order. Open the copy in Obsidian to export a PDF.',
+    sheet: 'Show all Frames together in a numbered grid. Use individual stills for larger text.',
+  },
+  exportMissingOriginals: (path: string, positions: string) =>
+    `${path} is missing editable Originals for Frames ${positions}. The finished WebP contains all Frames and will be used for export.`,
+  exportFrameCount: (path: string, expected: number, found: number) =>
+    `${path} has ${found} of ${expected} expected Frames. Check the sequence before exporting.`,
+  exportFrameFailed: (path: string, frame?: number) => frame
+    ? `Couldn’t read Frame ${frame} of ${path}. Check the sequence and try again.`
+    : `Frames in ${path} are missing, unreadable or have changed. Check the sequence and reopen the export.`,
   exportDestination: 'Choose a location outside the vault. Each export creates a new folder and leaves earlier copies intact.',
   exportImages: (count: number) => `images/ · ${count} ${count === 1 ? 'image' : 'images'}`,
   exportScope: 'Includes the current note and finished PNG, JPEG and WebP images. Originals, editing data, named versions and generated image text stay out of the copy.',
@@ -557,6 +572,21 @@ export type Strings = typeof en;
 const de: Strings = {
   editScreenshot: 'Screenshot bearbeiten',
   exportDocumentation: 'Dokumentation exportieren',
+  exportPrint: 'Dokumentation für den Druck exportieren',
+  exportLayout: 'Screenshot-Sequenzen',
+  exportModes: { animated: 'Animiertes WebP', stills: 'Ein Bild pro Frame (Druck oder PDF)', sheet: 'Ein Kontaktbogen pro Sequenz' },
+  exportModeHelp: {
+    animated: 'Behält die Animation für Programme bei, die animierte WebP-Bilder wiedergeben können.',
+    stills: 'Jeder Frame erhält eine eigene PNG-Datei in Abspielreihenfolge. Öffne die Kopie in Obsidian für den PDF-Export.',
+    sheet: 'Zeigt alle Frames in einem nummerierten Raster. Für größere Schrift eignen sich Einzelbilder.',
+  },
+  exportMissingOriginals: (path, positions) =>
+    `Bei ${path} fehlen die bearbeitbaren Originale der Frames ${positions}. Der Export verwendet das fertige WebP mit allen Frames.`,
+  exportFrameCount: (path, expected, found) =>
+    `${path} enthält ${found} von ${expected} erwarteten Frames. Prüfe die Sequenz vor dem Export.`,
+  exportFrameFailed: (path, frame) => frame
+    ? `Frame ${frame} von ${path} konnte nicht gelesen werden. Prüfe die Sequenz und versuche es erneut.`
+    : `Frames in ${path} fehlen, sind unlesbar oder haben sich geändert. Prüfe die Sequenz und öffne den Export erneut.`,
   exportDestination: 'Wähle einen Speicherort außerhalb des Vaults. Jeder Export erstellt einen neuen Ordner. Frühere Kopien bleiben erhalten.',
   exportImages: (count: number) => `images/ · ${count} ${count === 1 ? 'Bild' : 'Bilder'}`,
   exportScope: 'Enthält die aktuelle Notiz und die fertigen PNG-, JPEG- und WebP-Bilder. Originale, Bearbeitungsdaten, benannte Versionen und automatisch erzeugte Bildtexte bleiben aus der Kopie ausgeschlossen.',

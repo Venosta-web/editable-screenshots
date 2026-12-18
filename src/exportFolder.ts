@@ -1,5 +1,6 @@
 import { imageType } from './files';
 import type { PortableExport } from './portableExport';
+import { IncompleteSequence, sequenceImages } from './sequenceExport';
 import { screenshotMime } from './webp';
 
 // Exceptions from a detached window have a different DOMException prototype.
@@ -64,13 +65,25 @@ export async function exportFolder(parent: FileSystemDirectoryHandle, plan: Port
     if (await taken(folder, 'images')) throw new Error('Export folder already in use');
     const images = await mkdir(folder, 'images');
     let done = 0;
-    for (const image of plan.images) {
+    for (const { source, names, sequence } of plan.images) {
       signal.throwIfAborted();
-      progress(image.name, done++);
+      progress(names[0]!, done);
       signal.throwIfAborted();
-      const bytes = await read(image.source);
-      if (screenshotMime(new Uint8Array(bytes)) !== imageType(image.name)) throw new Error('Unexpected image format');
-      await write(images, image.name, bytes);
+      const attachment = await read(source).catch((error: unknown) => {
+        if (sequence) throw new IncompleteSequence(source);
+        throw error;
+      });
+      const outputs = sequence ? sequenceImages(source, attachment, sequence, plan.mode, signal) : [attachment];
+      let index = 0;
+      for await (const bytes of outputs) {
+        const file = names[index++];
+        if (!file) throw new IncompleteSequence(source);
+        if (screenshotMime(new Uint8Array(bytes)) !== imageType(file)) throw new Error('Unexpected image format');
+        await write(images, file, bytes);
+        done++;
+        if (index < names.length) progress(names[index]!, done);
+      }
+      if (index !== names.length) throw new IncompleteSequence(source, index + 1);
     }
     const guide = plan.folder + '.md';
     progress(guide, done);

@@ -6,6 +6,7 @@ import { defaultLineStyle } from '../src/lineStyle';
 import { canvasOf, emptyAnnotations, fullCrop, type Mark, type Rect, type RedactionMark } from '../src/marks';
 import { drawShot, selectionPixels } from '../src/render';
 import { readReplacementFile, transferAnnotations } from '../src/replacement';
+import { inspectSequences, sequenceImages, sheetLayout, type SequenceMode } from '../src/sequenceExport';
 import { defaultStepStyle } from '../src/stepStyle';
 import { CanvasRenderer } from '../src/store/canvas';
 import { ScreenshotStore, type EditedFrame } from '../src/store/store';
@@ -488,7 +489,79 @@ async function checkExtraction() {
   }
 }
 
+// Compare the finished pixels in all three layouts, including the last, smaller Frame.
+async function checkSequenceExport() {
+  const storage = new MemoryStorage();
+  const store = new ScreenshotStore(storage, renderer, () => ({
+    originalsFolder: '_originals', pixelation: 'secure', stepFallback: defaultStepStyle, legacyLineColour: defaultLineStyle.colour,
+  }));
+  const path = 'print.webp', size = { width: 240, height: 128 };
+  const frames: EditedFrame[] = [];
+  const { signal } = new AbortController();
+  const pixels = async (data: ArrayBuffer) => {
+    const bitmap = await createImageBitmap(new Blob([data]));
+    const surface = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = surface.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, surface.width, surface.height);
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return ctx;
+  };
+  try {
+    for (const [i, colour] of ['#2365aa', '#663399', '#26754c'].entries()) {
+      const source = new OffscreenCanvas(264, 152);
+      const ctx = source.getContext('2d')!;
+      ctx.fillStyle = '#ff00ff';
+      ctx.fillRect(0, 0, 264, 152);
+      const state = emptyAnnotations();
+      state.crop = { x: 8, y: 8, w: 240 - i * 20, h: 128 - i * 8 };
+      ctx.fillStyle = colour;
+      ctx.fillRect(8, 8, state.crop.w, state.crop.h);
+      state.marks.push({ type: 'step', x: 50, y: 52, ...defaultStepStyle },
+        { type: 'redact', x: 96, y: 48, w: 60, h: 36, fill: '#000000' });
+      frames.push({ shot: await store.frameFromBytes(await (await source.convertToBlob()).arrayBuffer(), 'image/png'), state });
+    }
+    await store.saveDraft(path, { frames, interval: 1000, startingNumber: 7 }, () => {});
+    const bytes = await storage.readScreenshot(path);
+    const info = await inspectSequences([{ source: path }], {
+      inventory: source => store.sequenceInventory(source), read: source => storage.readScreenshot(source),
+    }, signal);
+    const render = async (mode: SequenceMode) => {
+      const files: ArrayBuffer[] = [];
+      for await (const file of sequenceImages(path, bytes, info.get(path)!, mode, signal)) files.push(file);
+      return files;
+    };
+    const [animated] = await render('animated');
+    assert(animated === bytes, 'Changed the animated WebP');
+    const animation = demuxFrames(new Uint8Array(animated));
+    const stills = await render('stills');
+    const sheet = await pixels((await render('sheet'))[0]!);
+    const layout = sheetLayout(size, frames.length);
+    assert(stills.length === frames.length && animation.length === frames.length, 'Lost a Frame');
+    for (const [i, { shot, state }] of frames.entries()) {
+      const expected = await pixels(await renderer.renderFrame(shot.image, state, {
+        canvas: size, offset: { x: i * 10, y: i * 4 }, firstStep: 7 + i,
+      }));
+      const reference = expected.getImageData(0, 0, size.width, size.height).data;
+      const position = layout.position(i);
+      const views = [
+        (await pixels(animation[i]!.image.buffer)).getImageData(0, 0, size.width, size.height),
+        (await pixels(stills[i]!)).getImageData(0, 0, size.width, size.height),
+        sheet.getImageData(position.x, position.y + layout.header, size.width, size.height),
+      ];
+      for (const view of views) {
+        assert(view.data.every((byte, j) => byte === reference[j]), `Export changed the Crop, concealment or step number of Frame ${i + 1}`);
+        checked++;
+      }
+    }
+  } finally {
+    for (const frame of frames) frame.shot.image.close();
+  }
+}
+
 async function run() {
+  await checkSequenceExport();
   await checkExtraction();
   await checkSpotlight();
   await checkMagnifiers();

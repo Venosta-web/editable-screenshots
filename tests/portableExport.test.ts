@@ -5,12 +5,13 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportFolder, IncompleteExport } from '../src/exportFolder';
 import { withImageText } from '../src/imageText';
-import { planExport } from '../src/portableExport';
+import { prepareGuide } from '../src/portableExport';
+import { IncompleteSequence, inspectSequences, sheetLayout } from '../src/sequenceExport';
 
 const t = { exportMissingImage: '(Missing)', exportExcludedImage: '(Excluded)' };
 const note = 'Guides/Netzwerk einrichten.md';
 const plan = (text: string, resolve: (link: string) => string | null = (link) => link) =>
-  planExport(note, text, resolve, 'Backups', t);
+  prepareGuide(note, text, resolve, 'Backups', t)();
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/webp/${name}`, import.meta.url));
 
 describe('Portable Markdown', () => {
@@ -27,15 +28,15 @@ describe('Portable Markdown', () => {
       '| ![Fenster 1.png](images/Fenster%201.png) | ![Nähe](images/Fenster%201-2.png) |',
     ].join('\r\n'));
     expect(result.images).toEqual([
-      { source: 'A/Fenster 1.png', name: 'Fenster 1.png' },
-      { source: 'B/Fenster 1.png', name: 'Fenster 1-2.png' },
+      { source: 'A/Fenster 1.png', names: ['Fenster 1.png'] },
+      { source: 'B/Fenster 1.png', names: ['Fenster 1-2.png'] },
     ]);
   });
 
   it('keeps filenames portable across normalization, reserved names, existing suffixes and case differences', () => {
     const paths = ['a/Ä.png', 'b/ä-2.png', 'b/A\u0308.PNG', 'a/CON.jpg', 'b/80% (Test).webp'];
     const result = plan(paths.map(path => `![[${path}]]`).join(' '));
-    expect(result.images.map(({ name }) => name)).toEqual(['Ä.png', 'ä-2.png', 'Ä-3.PNG', '_CON.jpg', '80% (Test).webp']);
+    expect(result.images.flatMap(({ names }) => names)).toEqual(['Ä.png', 'ä-2.png', 'Ä-3.PNG', '_CON.jpg', '80% (Test).webp']);
     expect(result.markdown).toContain('(images/80%25%20%28Test%29.webp)');
   });
 
@@ -79,7 +80,7 @@ describe('Portable Markdown', () => {
     const code = 'Example\n\n    ![[sample.png]]\n    ![ex](other.png)\n\n';
     const result = plan(code + '![Step](./shots/Setup(1).png "title")');
     expect(result.markdown).toBe(code + '![Step](images/Setup%281%29.png "title")');
-    expect(result.images).toEqual([{ name: 'Setup(1).png', source: './shots/Setup(1).png' }]);
+    expect(result.images).toEqual([{ names: ['Setup(1).png'], source: './shots/Setup(1).png' }]);
   });
 
   it('distinguishes code samples from nested list embeds and strips their generated records', () => {
@@ -106,6 +107,75 @@ describe('Portable Markdown', () => {
     expect(result.images).toEqual([]);
     expect(result.missing).toEqual(['missing.png']);
     expect(result.markdown.split('\n')).toEqual([...blocked.map(() => t.exportExcludedImage), '(Missing)', '(Missing)']);
+  });
+});
+
+describe('Sequence layouts', () => {
+  const source = 'A/Netzwerk.webp';
+  const prepare = (text: string) => prepareGuide(note, text, link => link, 'Backups', t);
+  const animated = new Uint8Array(fixture('animated.webp')).buffer;
+  const host = {
+    read: async () => animated,
+    inventory: async () => ({ count: 2, missing: [2] }),
+  };
+  const { signal } = new AbortController();
+
+  it('previews each layout from one snapshot and reuses the expanded files across repeated embeds', async () => {
+    const guide = prepare([
+      '![[Netzwerk-frame-1.png]]', '> 1. ![[A/Netzwerk.webp|Settings]]',
+      '| ![Setup](A/Netzwerk.webp "Run") |', '`![[A/Netzwerk.webp]]`',
+    ].join('\r\n'));
+    const read = vi.fn(host.read);
+    const sequences = await inspectSequences(guide().images, { ...host, read }, signal);
+    expect(read).toHaveBeenCalledExactlyOnceWith(source);
+    expect(sequences.get(source)).toMatchObject({ count: 2, missing: [2] });
+    const stills = guide('stills', sequences);
+    expect(stills.images.flatMap(group => group.names)).toEqual([
+      'Netzwerk-frame-1.png', 'Netzwerk-frame-1-2.png', 'Netzwerk-frame-2.png',
+    ]);
+    expect(stills.markdown).toBe([
+      '![Netzwerk-frame-1.png](images/Netzwerk-frame-1.png)',
+      '> 1. ![Settings](images/Netzwerk-frame-1-2.png)  ',
+      '>    ![Settings](images/Netzwerk-frame-2.png)',
+      '| ![Setup](images/Netzwerk-frame-1-2.png "Run")<br>![Setup](images/Netzwerk-frame-2.png "Run") |',
+      '`![[A/Netzwerk.webp]]`',
+    ].join('\r\n'));
+    const sheet = guide('sheet', sequences);
+    expect(sheet.images[1]!.names).toEqual(['Netzwerk-sheet.png']);
+    expect(sheet.markdown.match(/images\/Netzwerk-sheet\.png/g)).toHaveLength(2);
+    expect(guide('animated', sequences).markdown).toBe(guide().markdown);
+  });
+
+  it('recognises flattened animations without editing records and keeps ordinary WebPs intact', async () => {
+    const guide = prepare('![[A/Netzwerk.webp]] ![[Still.webp]]');
+    const sequences = await inspectSequences(guide().images, {
+      inventory: async () => null,
+      read: async path => path === source ? animated : new Uint8Array(fixture('red-lossless.webp')).buffer,
+    }, signal);
+    expect(guide('stills', sequences).images.flatMap(group => group.names)).toEqual([
+      'Netzwerk-frame-1.png', 'Netzwerk-frame-2.png', 'Still.webp',
+    ]);
+  });
+
+  it('blocks a missing last Frame, a truncated WebP and a sequence overwritten by Frame 1', async () => {
+    const inventory = async () => ({ count: 3, missing: [] });
+    await expect(inspectSequences([{ source }], { ...host, inventory }, signal))
+      .rejects.toMatchObject({ path: source, expected: 3, found: 2 });
+    for (const data of [animated.slice(0, -4), new Uint8Array(fixture('red-lossless.webp')).buffer]) {
+      await expect(inspectSequences([{ source }], { ...host, read: async () => data }, signal))
+        .rejects.toBeInstanceOf(IncompleteSequence);
+    }
+  });
+
+  it('keeps the last tile on the printed page and bounds large sheets without stretching Frames', () => {
+    const sheet = sheetLayout({ width: 800, height: 418 }, 3);
+    expect(sheet.height).toBeLessThan(sheet.width * 1.1);
+    expect(sheet.position(0).x).toBeLessThan(sheet.position(1).x);
+    expect(sheet.position(2).y).toBeGreaterThan(sheet.position(1).y);
+    expect(sheet.position(2).y + sheet.tileHeight).toBeLessThan(sheet.height);
+    const large = sheetLayout({ width: 6400, height: 3200 }, 40);
+    expect(Math.max(large.width, large.height)).toBeLessThanOrEqual(8192);
+    expect(large.w / large.h).toBeCloseTo(2, 2);
   });
 });
 
@@ -153,6 +223,19 @@ describe('Export folder', () => {
   const guide = plan('![[a/Größe 1.png]] ![[b/Größe 1.png]]\n![[a/Größe 1.png]] ![[steps.webp]]\n![[Backups/hidden.png]]');
   const bytes = [fixture('still.png'), fixture('animated.png'), fixture('animated.webp')];
   const read = async (path: string) => new Uint8Array(bytes[guide.images.findIndex(image => image.source === path)]!).buffer;
+
+  it('rolls back earlier files if an animation changes between preview and writing', async () => {
+    const root = destination();
+    const { signal } = new AbortController();
+    const build = prepareGuide(note, '![[photo.png]] ![[demo.webp]]', link => link, 'Backups', t);
+    const sequences = await inspectSequences(build().images, {
+      read: async () => new Uint8Array(fixture('animated.webp')).buffer, inventory: async () => null,
+    }, signal);
+    const changed = async (path: string) => new Uint8Array(fixture(path === 'photo.png' ? 'still.png' : 'red-lossless.webp')).buffer;
+    await expect(exportFolder(directory(root), build('stills', sequences), changed, signal, () => {}))
+      .rejects.toMatchObject({ path: 'demo.webp' });
+    expect(readdirSync(root)).toEqual([]);
+  });
 
   it('opens offline, follows every link and writes only the intended guide and finished images', async () => {
     const root = destination();

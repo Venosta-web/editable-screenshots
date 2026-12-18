@@ -10,7 +10,7 @@ import {
 } from '../marks';
 import {
   defaultInterval, firstStepNumbers, fitToImage, frameTextAreas, newFrameId, readSequence, sequenceLayout, serializeSequence,
-  supportsEditingFormat,
+  sequenceOriginals, supportsEditingFormat,
   type FrameRecord, type SequenceRecord,
 } from '../sequence';
 import { demuxFrames, isAnimatedImage, muxAnimated } from '../webp';
@@ -709,6 +709,18 @@ export class ScreenshotStore {
   async isSequence(path: string): Promise<boolean> {
     const frames = framesPaths(this.originalPaths(path));
     return Boolean(frames && await this.storage.exists(frames.record));
+  }
+
+  /** Check the expected Frame count and missing files without reading any Original pixels for export. */
+  async sequenceInventory(path: string): Promise<{ count: number; missing: number[] } | null> {
+    const frames = framesPaths(this.originalPaths(path));
+    if (!frames || !await this.storage.exists(frames.record)) return null;
+    const originals = sequenceOriginals(await this.storage.read(frames.record));
+    const missing: number[] = [];
+    for (const [index, file] of originals.entries()) {
+      if (!await this.storage.exists(frames.folder + '/' + file)) missing.push(index + 1);
+    }
+    return { count: originals.length, missing };
   }
 
   /** Whether a Screenshot already has an Original of its own, as a plain Screenshot or a Screenshot sequence. */
