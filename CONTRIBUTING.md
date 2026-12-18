@@ -46,6 +46,14 @@ npm run build                # type-check and production build
 - **Users' files.** The plugin rewrites images in people's vaults. Changes that touch saving, Originals or pixelation must never lose a user's image or leave clear pixels behind where Secure pixelation promised none (see ADR 0003).
 - **Don't commit `main.js`.** CI and the release workflow build it.
 
+## Collection benchmark
+
+Use `npm run fixture:vault` to generate a disposable collection of 1,500 synthetic Screenshots.
+On Linux, set `OBSIDIAN_PATH` to the installed Obsidian executable and run `npm run benchmark:vault`
+to time the editor and review during collection work. The runner creates a separate profile and vault.
+See the [vault benchmark](docs/vault-benchmark.md) for the expected findings, measurement method and
+baseline. Run the OCR benchmark separately.
+
 ## OCR quality benchmark
 
 After installing dependencies, run the benchmark before and after a recognition change and compare the rows.

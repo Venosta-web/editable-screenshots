@@ -82,6 +82,7 @@ Named versions and generated OCR sections. Verify that the source files are byte
 
 ## 6. Maintain a collection
 
+Use the [1,500-Screenshot benchmark](vault-benchmark.md) to compare usage counts and editor performance.
 Add the optional management sidebar, last review date and manual outdated flag. Add explicit Named
 versions and static horizontal and vertical Comparisons. Review the handling of older sensitive content
 before enabling Named versions.
