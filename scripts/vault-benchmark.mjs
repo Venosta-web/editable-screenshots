@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 
-const { values } = parseArgs({ options: { 'fixture-only': { type: 'boolean' } } });
+const { values } = parseArgs({ options: { 'fixture-only': { type: 'boolean' }, sidebar: { type: 'boolean' } } });
 const sha = data => createHash('sha256').update(data).digest('hex');
 const out = resolve('vault-benchmark');
 const fixture = join(out, 'fixture.mjs');
@@ -183,6 +183,13 @@ async function benchmark(root, executable) {
   try {
     const page = await connect(child);
     const { pid, userAgent } = await ready(page, vault);
+    if (values.sidebar) {
+      const { checkSidebar } = await import('./check-sidebar.mjs');
+      await checkSidebar(page, manifest);
+      assert.deepEqual(snapshot(vault).hashes, before.hashes, 'Unexpected vault changes');
+      console.log('Sidebar checks passed. Vault contents unchanged.');
+      return;
+    }
     const machine = {
       cpu: cpus()[0].model, parallelism: availableParallelism(), linux: release(), memoryGiB: totalmem() / 2 ** 30,
       node: process.version, userAgent, pluginSha256: sha(readFileSync('main.js')),

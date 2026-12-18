@@ -48,6 +48,21 @@ const framesFolder = '_originals/shot.frames';
 const framesIn = (storage: MemoryStorage) => Object.keys(storage.snapshot()).filter((path) => path.startsWith(`${framesFolder}/`));
 
 describe('the Screenshot store', () => {
+  it('distinguishes unedited images and missing Originals without pairing or reading image bytes', async () => {
+    const { store, storage } = setup({ originalsFolder: '.private' });
+    storage.put('Docs/a.png', fakeImage('finished'));
+    storage.put('Docs/b.png', fakeImage('finished'));
+    storage.put('Docs/.private/b.json', serializeAnnotations(marked(highlight())));
+    storage.put('Docs/c.png', fakeImage('finished'));
+    storage.put('Docs/.private/c.png', fakeImage('clear'));
+    const before = storage.snapshot();
+    storage.failOnce(operation => operation === 'readBinary');
+    expect(await store.originalStatus('Docs/a.png')).toBe('unedited');
+    expect(await store.originalStatus('Docs/b.png')).toBe('missing');
+    expect(await store.originalStatus('Docs/c.png')).toBe('saved');
+    expect(storage.snapshot()).toEqual(before);
+  });
+
   it('reviews only the selected attachment and checks saved pixelation independently of current settings', async () => {
     const { store, storage } = setup({ originalsFolder: 'Private', pixelation: 'secure' });
     const mark = marked(pixelate());
@@ -98,10 +113,13 @@ describe('the Screenshot store', () => {
     await sequence(store, storage);
     const record = framesFolder + '/sequence.json';
     const saved = readSequence(storage.text(record))!;
+    expect(await store.originalStatus('shot.webp')).toBe('saved');
     storage.files.delete(framesFolder + '/' + saved.frames[1]!.original);
     const before = storage.snapshot();
     storage.failOnce(operation => operation === 'readBinary');
     expect(await store.sequenceInventory('shot.webp')).toEqual({ count: 2, missing: [2] });
+    expect(await store.originalStatus('shot.webp')).toBe('missing');
+    await expect(store.originalStatus('shot.webp', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
     expect(await store.sequenceInventory('shot.png')).toBeNull();
     expect(storage.snapshot()).toEqual(before);
     storage.put(record, JSON.stringify({ frames: [saved.frames[0], { original: '../private.png' }] }));

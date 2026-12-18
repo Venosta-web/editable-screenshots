@@ -26,6 +26,7 @@ import { IndexingRun } from './ocr/indexingRun';
 import { obsidianIndexingUi } from './ocr/ui';
 import { themeFont, type MarkStyle } from './render';
 import { CanvasRenderer } from './store/canvas';
+import { ScreenshotsView, screenshotsView, showScreenshots } from './screenshotsView';
 import { framesPaths, isSequenceRecord, originalForMarks, originalPaths, screenshotForFrames, screenshotForOriginal } from './store/layout';
 import { ObsidianStorage } from './store/obsidian';
 import { OriginalPairing, type Clock } from './store/pairing';
@@ -149,6 +150,13 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     });
     // After the Indexing run: the tab follows its progress from the start.
     this.addSettingTab(new SettingsTab(this.app, this));
+    this.registerView(screenshotsView, leaf => new ScreenshotsView(leaf, t, {
+      notes: this.notes, embeds: this.embeds, store: this.store,
+      originalsFolder: () => this.settings.originalsFolder,
+      read: path => this.storage.readScreenshot(path),
+      edit: (file, target) => this.editScreenshot(file, target),
+    }));
+    this.addCommand({ id: 'browse-screenshots', name: t.browseScreenshots, callback: () => showScreenshots(this.app) });
     this.addCommand({ id: 'index-embedded-images', name: t.indexImages, callback: () => void this.indexing.start() });
     this.addCommand({
       id: 'stop-indexing',
@@ -350,6 +358,9 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
 
   async saveSettings(): Promise<void> {
     for (const doc of this.editButtons.keys()) this.updateImageTextVisibility(doc);
+    for (const { view } of this.app.workspace.getLeavesOfType(screenshotsView)) {
+      if (view instanceof ScreenshotsView) view.settingsChanged();
+    }
     await this.saveData(this.settings);
   }
 
