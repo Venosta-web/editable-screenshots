@@ -50,9 +50,10 @@ npm run build                # type-check and production build
 
 Use `npm run fixture:vault` to generate a disposable collection of 1,500 synthetic Screenshots.
 On Linux, set `OBSIDIAN_PATH` to the installed Obsidian executable and run `npm run benchmark:vault`
-to time the editor and review during collection work. The runner creates a separate profile and vault.
+to measure the Screenshots sidebar while drawing and undoing highlights in the editor. The runner
+creates a separate profile and vault.
 See the [vault benchmark](docs/vault-benchmark.md) for the expected findings, measurement method and
-baseline. With the same executable, run `npm run test:sidebar` to check the sidebar against a fresh
+results. With the same executable, run `npm run test:sidebar` to check each filter against a fresh
 copy of the collection, including navigation, cancellation, thumbnail reads and unchanged vault files.
 Run the OCR benchmark separately.
 

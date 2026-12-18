@@ -146,6 +146,10 @@ async function measure(page, pid, manifest, phase) {
     clearInterval(timer);
   }
   const { results, missing, samples, ...metrics } = report;
+  assert.equal(metrics.reads.inspectForCollection, phase === 'cold' ? 1500 : phase === 'changed' ? 1 : 0,
+    phase + ' image checks');
+  if (phase === 'cold') assert.ok(metrics.thumbnails > 0 && metrics.thumbnails < 40);
+  else assert.equal(metrics.thumbnails, phase === 'changed' ? 1 : 0, phase + ' thumbnail reads');
   assert.deepEqual(missing, manifest.missing);
   assert.equal(Object.keys(results).length, Object.keys(manifest.expected).length);
   for (const [path, expected] of Object.entries(manifest.expected)) {
@@ -194,6 +198,7 @@ async function benchmark(root, executable) {
       cpu: cpus()[0].model, parallelism: availableParallelism(), linux: release(), memoryGiB: totalmem() / 2 ** 30,
       node: process.version, userAgent, pluginSha256: sha(readFileSync('main.js')),
     };
+    await page.evaluate(() => window.prepareSidebar());
     const runs = [];
     for (const phase of ['cold', 'warm', 'changed']) {
       if (phase === 'changed') {

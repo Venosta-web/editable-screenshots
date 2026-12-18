@@ -1,50 +1,77 @@
-// Loaded only in the disposable benchmark renderer. Until the sidebar exists, compose a read-only
-// scan from the same usage, editing-record and Fingerprint queries available to the editor.
-import { exportSource } from '../src/imageText';
-
+// Loaded only in the disposable benchmark renderer. Exercise the installed sidebar, including
+// the view's scan, cache, real visibility observer and Cancel button.
 const now = () => performance.now();
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const plugin = app.plugins.plugins['editable-screenshots'];
-const { store, storage, notes, embeds } = plugin;
+const { store, storage, notes } = plugin;
+const sidebar = () => app.workspace.getLeavesOfType('editable-screenshots-browser')[0]?.view;
 
-async function scan(olderThan, signal, progress) {
-  const pending = new Set(), missing = [];
-  for (const note of notes.markdownNotes()) {
-    signal.throwIfAborted();
-    const source = exportSource((await notes.read(note)).split(/\r?\n/));
-    for (const { pendingPath } of source.sections) if (pendingPath) pending.add(pendingPath);
-    for (const { link } of source.embeds) if (!notes.resolve(link, note)) missing.push(link);
+async function waitFor(test, message) {
+  const started = now();
+  while (!test()) {
+    if (now() - started > 15000) throw new Error(message);
+    await frame();
   }
-  const files = app.vault.getFiles().filter(file => store.isScreenshot(file.path));
-  files.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+async function visiblePreviews(view) {
+  // Wait for layout and IntersectionObserver delivery, including the last serial decode.
+  await frame();
+  await waitFor(() => {
+    const list = view.list.getBoundingClientRect();
+    const previews = [...view.list.querySelectorAll('.es-browser-preview')];
+    const visible = previews.filter(el => {
+      const { top, bottom } = el.getBoundingClientRect();
+      return top < list.bottom && bottom > list.top;
+    });
+    return visible.length > 0 && visible.every(el => el.querySelector('canvas'));
+  }, 'Visible thumbnails did not load');
+}
+
+window.prepareSidebar = async () => {
+  const leaf = app.workspace.getLeavesOfType('markdown')[0];
+  app.commands.executeCommandById('editable-screenshots:browse-screenshots');
+  await waitFor(() => sidebar()?.items?.length, 'Sidebar did not open');
+  const view = sidebar();
+  await visiblePreviews(view);
+  app.workspace.setActiveLeaf(leaf, { focus: true });
+  // Exclude the initial current-note view. Start the first whole-vault measurement with empty caches.
+  view.resetCollection();
+  view.thumbnails.clear();
+};
+
+// Capture the actual command's promise so stop time includes the outstanding adapter operations.
+async function startScan(view) {
+  let work;
+  const scan = view.scan;
+  view.scan = function () { return work = scan.call(this); };
+  try {
+    const scope = view.contentEl.querySelector('select');
+    if (scope.value !== 'vault') {
+      scope.value = 'vault';
+      scope.dispatchEvent(new Event('change'));
+    } else view.refresh.click();
+    if (!work) throw new Error('Sidebar did not start a scan');
+    await work;
+  } finally {
+    view.scan = scan;
+  }
+}
+
+function findings(view, olderThan) {
   const results = {};
-  let thumbnails = 0;
-  for (const [index, file] of files.entries()) {
-    signal.throwIfAborted();
-    const { path } = file;
-    const usage = embeds.usage(path);
-    const frames = await store.sequenceInventory(path);
-    const inspection = await store.inspectForExport(path, frames?.missing);
-    if (inspection.unchecked || inspection.missing) throw new Error('Unreadable fixture ' + path);
-    const saved = await store.savedFingerprint(path);
-    results[path] = {
-      uses: usage.total, notes: usage.notes.length,
-      missingOriginal: !!(inspection.missingOriginal || frames?.missing.length),
-      outside: !!saved?.fingerprint && saved.fingerprint !== await store.screenshotFingerprint(path),
-      reversible: !!inspection.reversible, pending: pending.has(path), old: file.stat.mtime < olderThan,
+  for (const item of view.items) {
+    if (item.unchecked || item.outdated) throw new Error('Unexpected status for ' + item.path);
+    results[item.path] = {
+      uses: item.total, notes: item.notes, missingOriginal: item.status === 'missing',
+      outside: item.outside, reversible: item.reversible, pending: item.pending, old: item.modified < olderThan,
     };
-    // One fixed viewport, no thumbnail cache. Count actual reads and release each decoded thumbnail.
-    if (index < 12) {
-      signal.throwIfAborted();
-      const bytes = await storage.readScreenshot(path);
-      thumbnails++;
-      const image = await createImageBitmap(new Blob([bytes]), { resizeWidth: 128, resizeHeight: 72 });
-      image.close();
-    }
-    progress(index + 1);
   }
-  return { results, missing: missing.sort(), thumbnails };
+  // Missing attachments have no sidebar row. Check the fixture separately, outside scan timing.
+  const missing = notes.markdownNotes().flatMap(note => notes.embedsIn(note)
+    .filter(({ link }) => !notes.resolve(link, note)).map(({ link }) => link));
+  return { results, missing: missing.sort() };
 }
 
 async function openEditor(path) {
@@ -84,10 +111,11 @@ async function drawWhile(running) {
   };
   const samples = [];
   key('r', 'KeyR', true);
-  await frame();
   while (running()) {
-    const due = now() + 16;
-    await wait(16);
+    // Warm scans may only last a few frames. Queue the first draw immediately.
+    const delay = samples.length ? 16 : 0;
+    const due = now() + delay;
+    await wait(delay);
     if (!running()) break;
     key(' ', 'Space');
     await frame();
@@ -100,54 +128,66 @@ async function drawWhile(running) {
   return samples;
 }
 
-async function cancelScan(olderThan) {
-  const controller = new AbortController();
+async function cancelScan(view) {
   let requested, stoppedAt = 0;
+  // Use a fresh index for the stop test so it always interrupts real I/O. Preserve the completed
+  // pass's index for the next measurement, including invalidation of the one changed file.
+  const completed = view.collection;
+  view.resetCollection();
+  const inspect = store.inspectForCollection;
+  store.inspectForCollection = async function (...args) {
+    const result = await inspect.apply(this, args);
+    if (++stoppedAt === 100) {
+      requested = now();
+      setTimeout(() => view.cancel.click(), 0);
+    }
+    return result;
+  };
   try {
-    await scan(olderThan, controller.signal, count => {
-      stoppedAt = count;
-      if (count === 100) {
-        requested = now();
-        setTimeout(() => controller.abort(), 0);
-      }
-    });
-    throw new Error('Scan did not stop');
-  } catch (error) {
-    if (error !== controller.signal.reason) throw error;
+    await startScan(view);
+    if (!requested || !view.cancelled || view.items.length) throw new Error('Sidebar did not stop');
     return { stopMs: now() - requested, stoppedAt };
+  } finally {
+    store.inspectForCollection = inspect;
+    view.collection = completed;
   }
 }
 
 window.measureVault = async ({ editor, olderThan }) => {
   if (plugin.settings.imageText) throw new Error('OCR must be off during collection measurements');
+  const view = sidebar();
   const writes = [];
   const listeners = ['create', 'delete', 'modify', 'rename'].map(event =>
     app.vault.on(event, file => writes.push([event, file.path])));
   const counts = {};
   const restore = [];
-  for (const method of ['exists', 'read', 'readBinary', 'readScreenshot']) {
-    const original = storage[method];
-    counts[method] = 0;
-    storage[method] = function (...args) {
-      counts[method]++;
+  function count(object, method, name = method) {
+    const original = object[method];
+    counts[name] = 0;
+    object[method] = function (...args) {
+      counts[name]++;
       return original.apply(this, args);
     };
-    restore.push(() => { storage[method] = original; });
+    restore.push(() => { object[method] = original; });
   }
+  for (const method of ['exists', 'read', 'readBinary', 'readScreenshot']) count(storage, method);
+  count(store, 'inspectForCollection');
+  count(notes, 'read', 'notes');
+  count(view.host, 'read', 'thumbnails');
   try {
     const editorMs = await openEditor(editor);
     const start = now();
-    let running = true;
-    const work = scan(olderThan, new AbortController().signal, () => {}).finally(() => { running = false; });
-    const [report, samples] = await Promise.all([work.then(result => ({ ...result, scanMs: now() - start })),
-      drawWhile(() => running)]);
-    const reads = { ...counts };
+    const work = startScan(view).then(() => now() - start);
+    const [scanMs, samples] = await Promise.all([work, drawWhile(() => !!view.controller)]);
+    await visiblePreviews(view);
+    const { thumbnails, ...reads } = counts;
+    const report = findings(view, olderThan);
     plugin.editor.close();
     if (plugin.editor) throw new Error('Editor failed to close without saving');
     const reviewMs = await reviewNote();
-    const cancelled = await cancelScan(olderThan);
+    const cancelled = await cancelScan(view);
     if (writes.length) throw new Error('Unexpected vault writes: ' + JSON.stringify(writes));
-    return { ...report, ...cancelled, editorMs, reviewMs, samples, reads, writes: writes.length };
+    return { ...report, ...cancelled, editorMs, reviewMs, scanMs, samples, reads, thumbnails, writes: writes.length };
   } finally {
     listeners.forEach(ref => app.vault.offref(ref));
     restore.forEach(reset => reset());

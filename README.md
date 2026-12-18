@@ -259,8 +259,22 @@ or the image itself if there’s no embed in scope. Use the pencil to edit. For 
 choose the note and position first.
 
 **Missing Original** means an editing record points to a missing Original or Frame. An image with
-no editing record or Original is **Unedited**. Browsing and cancelling a scan leave vault files
-unchanged. Refresh to restart a cancelled scan. Thumbnails load as they come into view.
+no editing record or Original is **Unedited**. Choose a filter under **All screenshots** to narrow
+the results. You can combine any filter with a search.
+
+- **Outside edit** means the finished image differs from the Fingerprint saved by the editor.
+- **Shared** finds images embedded in multiple notes. **Unused** finds images with no embeds anywhere
+  in the vault. Repeating an image within one note increases its usage count.
+- **Pending recognition** finds an embed in the selected scope waiting for fresh text recognition.
+- **Reversible pixelation** warns that the Original can still show the pixels beneath a pixelated area.
+- **Modified before…** uses the finished image’s last modification date. The cutoff defaults to
+  one year ago. Choose any date to review older captures. Age never marks a screenshot outdated.
+- **Incomplete check** identifies results where a note, image or editing record couldn’t be checked.
+  Refresh to retry.
+
+The sidebar reads editing records and compares finished images with saved Fingerprints when
+available. Thumbnails load as they come into view. Browsing and cancelling a scan leave vault files
+unchanged. Refresh to restart a cancelled scan.
 
 ## Review a guide
 

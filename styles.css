@@ -1708,7 +1708,8 @@
 }
 
 .es-browser-info .is-missing,
-.es-browser-info .is-unknown {
-  color: var(--text-warning);
+.es-browser-info .is-unknown,
+.es-browser-finding {
+  color: color-mix(in srgb, var(--text-warning) 55%, var(--text-normal));
   font-weight: var(--font-semibold);
 }
