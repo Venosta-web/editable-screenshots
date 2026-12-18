@@ -1,13 +1,15 @@
 import { setIcon } from 'obsidian';
-import { captionMarkdown, validCaption, type InsertionActions } from './caption';
+import { captionMarkdown, validCaption, type Caption, type InsertionActions } from './caption';
 import type { Strings } from './i18n';
 import { defaultInstructionFormat, instructionFormats, instructionMarkdown, isInstructionFormat,
-  type InstructionFormat, type InstructionStep } from './instructions';
+  type InstructionFormat, type InstructionStep, type StepDraft } from './instructions';
 import type { Item, StepMark } from './marks';
 
 export interface InstructionActions extends InsertionActions {
   format?: InstructionFormat;
   read(): { steps: InstructionStep[]; current: number; frames: number; selected: Item | null };
+  writtenSteps(): StepDraft[];
+  draftChanged(): void;
   select(step: StepMark): void;
   template(prefix: string, instructions: string): void;
 }
@@ -59,7 +61,10 @@ export class InstructionsPanel {
     const label = body.createEl('label', { text: t.caption });
     this.input = label.createEl('textarea', { attr: { rows: '2', 'aria-label': t.caption, placeholder: t.captionPlaceholder } });
     this.input.disabled = !destination;
-    this.input.addEventListener('input', () => this.update());
+    this.input.addEventListener('input', () => {
+      this.update();
+      actions.draftChanged();
+    });
     this.heading = body.createEl('strong');
     this.fields = body.createDiv({ cls: 'editable-screenshots-instruction-steps' });
     body.createEl('strong', { text: t.captionPreview });
@@ -160,6 +165,7 @@ export class InstructionsPanel {
       box.addEventListener('input', () => {
         draft[key] = box.value;
         this.update();
+        this.actions.draftChanged();
       });
       return box;
     };
@@ -169,8 +175,28 @@ export class InstructionsPanel {
     this.rows.set(step, { number, row, input });
   }
 
-  private markdown(): string {
-    return instructionMarkdown(this.input.value, this.format, this.steps, this.t.instructionColumns).trim();
+  get hasDraft(): boolean {
+    return !!this.input.value.trim() || this.actions.writtenSteps().length > 0;
+  }
+
+  // The panel may be hidden while marks are reordered, cropped or transferred to a replacement.
+  draft(): { note: string; caption?: Caption; label: string; omitted: boolean } | null {
+    const { destination } = this.actions;
+    if (!destination) return null;
+    const written = this.actions.writtenSteps();
+    if (!this.input.value.trim() && !written.length) return null;
+    const steps = this.actions.read().steps;
+    const text = this.markdown(steps);
+    const visible = new Set(steps.map(({ draft }) => draft));
+    const omitted = written.some(draft => !visible.has(draft) || this.format === 'caption'
+      || (this.format !== 'table' && !!draft.value.trim()));
+    const caption = this.prefix === undefined ? undefined : { prefix: this.prefix, text };
+    const label = text === this.input.value.trim() ? this.t.insertCaption : this.t.insertInstructions;
+    return { note: destination.note, label, omitted, caption: caption && validCaption(caption) ? caption : undefined };
+  }
+
+  private markdown(steps = this.steps): string {
+    return instructionMarkdown(this.input.value, this.format, steps, this.t.instructionColumns).trim();
   }
 
   private update(): void {

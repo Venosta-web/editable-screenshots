@@ -167,6 +167,7 @@ vi.mock('obsidian', () => ({
   Setting: class {
     label = '';
     buttonEl = new Control();
+    setDesc() { return this; }
     setButtonText(label: string) { this.label = label; return this; }
     onClick(handler: () => void) { choices.set(this.label, handler); return this; }
     setCta() { return this; }
@@ -212,7 +213,7 @@ function markEvents() {
 
 async function setup(textAreas = false, initialAction?: EditorHost['initialAction'], states = [emptyAnnotations()],
   markClipboard = new MarkClipboard(), instructionFormat?: EditorHost['instructionFormat'],
-  overrides: Pick<EditorHost, 'caption' | 'templates'> = {}) {
+  overrides: Pick<EditorHost, 'caption' | 'templates' | 'usage'> = {}) {
   vi.stubGlobal('window', { setTimeout: (callback: () => void) => callback() });
   const paths = Array.from({ length: 20 }, (_, i) => i % 4 === 0 ? 'repeat.png' : `image-${i}.png`);
   const note = 'Guide.md';
@@ -234,7 +235,7 @@ async function setup(textAreas = false, initialAction?: EditorHost['initialActio
   const frameFromBytes = vi.fn<EditorHost['frameFromBytes']>(async () => ({ ...shot, state: emptyAnnotations() }));
   const edit = vi.fn((file: TFile, guide: GuideEdit) => {
     const frames = states.map((state) => ({
-      image: { width: 640, height: 480, close: release }, state: structuredClone(state),
+      image: { width: 640, height: 480, close: release }, state: structuredClone(state), stored: {},
     }) as unknown as Shot);
     shot = frames[0]!;
     editor = new ScreenshotEditor(app, {
@@ -754,6 +755,29 @@ describe('Selecting marks in the editor', () => {
     review.close();
   });
 
+  it('checks the instructions field even if the same word appears in the template title', async () => {
+    const { review, save } = await templateSetup();
+    await key(review, 'e');
+    caption.value = 'repeat';
+    caption.dispatchEvent(new Event('input'));
+    buttons.get(t.useTemplate)!.click();
+    const instructions = stepFields.get(t.instructions)!;
+    instructions.value = 'Updated';
+    instructions.dispatchEvent(new Event('input'));
+    const submit = buttons.get(t.saveAndInsertGuide)!;
+    submit.click();
+    expect(save).not.toHaveBeenCalled();
+    choices.get(t.unsavedKeep)!();
+    await tick();
+    expect(instructions.value).toBe('Updated');
+    submit.click();
+    choices.get(t.draftPreviewOnly)!();
+    await tick();
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]![3]?.text).toContain('Updated');
+    review.close();
+  });
+
   it('retains the editable guide after a failed insertion', async () => {
     const { review, editor, save } = await templateSetup();
     await key(review, 'e');
@@ -806,11 +830,14 @@ describe('Selecting marks in the editor', () => {
     field.dispatchEvent(new Event('input'));
     expect(captionPreview.value).toBe('>   - **1.** Apply changes');
     await mod(editor(), 's');
-    expect(save.mock.calls[0]![3]).toBeUndefined();
+    expect(save).not.toHaveBeenCalled();
+    choices.get(t.insertInstructions)!();
+    await tick();
+    expect(save.mock.calls[0]![3]?.text).toBe('- **1.** Apply changes');
     review.close();
   });
 
-  it('keeps captions out of ordinary saves and cancellation, including after switching panels', async () => {
+  it('protects caption-only changes after switching panels, on Save, Cancel and Skip', async () => {
     const { editor, review, save } = await setup();
     await key(review, 'e');
     more(t.instructions);
@@ -820,15 +847,139 @@ describe('Selecting marks in the editor', () => {
     expect(buttons.get(t.insertCaption)!.disabled).toBe(false);
     more(t.stepList);
     await mod(editor(), 's');
-    expect(save.mock.calls[0]![3]).toBeUndefined();
-    await key(review, 'e');
-    more(t.instructions);
-    expect(caption.value).toBe('');
-    caption.value = 'Discard';
-    caption.dispatchEvent(new Event('input'));
-    buttons.get(t.cancel)!.click();
+    expect(save).not.toHaveBeenCalled();
+    choices.get(t.unsavedKeep)!();
     await tick();
-    expect(save).toHaveBeenCalledOnce();
+    buttons.get(t.cancel)!.click();
+    expect(choices.has(t.insertCaption)).toBe(true);
+    choices.get(t.unsavedKeep)!();
+    expect(caption.value).toBe('Draft');
+    await key(editor(), 's', {}, stage);
+    expect(choices.has(t.insertCaption)).toBe(false);
+    choices.get(t.unsavedDiscard)!();
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    expect(images.at(-1)?.src).toBe('image-1.png');
+    review.close();
+  });
+
+  it('saves the image alone only on explicit choice and does not lose the draft on a failed write', async () => {
+    const { editor, review, save, change, release } = await setup(false, 'instructions');
+    await key(review, 'e');
+    change();
+    caption.value = '保持 🔒';
+    caption.dispatchEvent(new Event('input'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    save.mockRejectedValueOnce(new Error('Read-only vault'));
+    buttons.get(t.save)!.click();
+    buttons.get(t.save)!.click();
+    expect(save).not.toHaveBeenCalled();
+    choices.get(t.saveImageOnly)!();
+    await tick();
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.anything(), false, 'everywhere', undefined);
+    expect(caption.value).toBe('保持 🔒');
+    expect(release).not.toHaveBeenCalled();
+    await key(editor(), 'Enter', { ctrlKey: true }, stage);
+    choices.get(t.insertCaption)!();
+    await tick();
+    expect(save.mock.calls[1]![3]).toEqual({ text: '保持 🔒', prefix: '>   ' });
+    expect(images.at(-1)?.src).toBe('image-1.png');
+    review.close();
+  });
+
+  it('protects table values that the active format would omit and recomputes after switching back', async () => {
+    const { review, save } = await setup(false, 'instructions', [state([step(70, 50)])], undefined, 'table');
+    await key(review, 'e');
+    const value = stepFields.get(t.stepValue(1))!;
+    value.value = '192.0.2.1';
+    value.dispatchEvent(new Event('input'));
+    caption.value = 'Gateway';
+    caption.dispatchEvent(new Event('input'));
+    instructionFormat.value = 'caption';
+    instructionFormat.dispatchEvent(new Event('change'));
+    buttons.get(t.insertCaption)!.click();
+    expect(save).not.toHaveBeenCalled();
+    expect(choices.has(t.draftPreviewOnly)).toBe(true);
+    choices.get(t.unsavedKeep)!();
+    await tick();
+    instructionFormat.value = 'table';
+    instructionFormat.dispatchEvent(new Event('change'));
+    buttons.get(t.insertCaption)!.click();
+    await tick();
+    expect(save.mock.calls[0]![3]?.text).toContain('192.0.2.1');
+    review.close();
+  });
+
+  it('keeps a mixed draft through cancelled scope selection and inserts it once on retry', async () => {
+    const selected = { link: 'repeat.png', original: '![[repeat.png]]', line: 0, ch: 0 };
+    const notes = [{ note: 'Guide.md', occurrences: [selected, { ...selected, line: 4 }] }];
+    const usage = () => ({ notes, total: 2, selected, ambiguous: false });
+    const initial = state([step(70, 50), step(180, 50)]);
+    const { editor, review, save, change } = await setup(false, 'instructions', [initial], undefined, undefined, { usage });
+    await key(review, 'e');
+    change();
+    caption.value = 'Network';
+    caption.dispatchEvent(new Event('input'));
+    for (const number of [1, 2]) {
+      const field = stepFields.get(t.stepDescription(number))!;
+      field.value = number === 1 ? 'Check DNS' : 'Set gateway';
+      field.dispatchEvent(new Event('input'));
+    }
+    buttons.get(t.closeInstructions)!.click();
+    await mod(editor(), 's');
+    choices.get(t.insertInstructions)!();
+    await tick();
+    choices.get(t.cancel)!();
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    await mod(editor(), 's');
+    choices.get(t.insertInstructions)!();
+    await tick();
+    choices.get(t.scopeOccurrence)!();
+    await tick();
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.anything(), false, 'occurrence', {
+      prefix: '>   ', text: 'Network\n\n- **1.** Check DNS\n- **2.** Set gateway',
+    });
+    expect(JSON.stringify(save.mock.calls[0]![0])).not.toContain('Check DNS');
+    review.close();
+  });
+
+  it('prevents inserting text into a missing destination and allows an explicit discard without rewriting the image', async () => {
+    const { editor, review, save, prefix, release } = await setup(false, 'instructions');
+    prefix.mockRejectedValueOnce(new Error('Missing embed'));
+    await key(review, 'e');
+    caption.value = 'Recover this text';
+    caption.dispatchEvent(new Event('input'));
+    await mod(editor(), 's');
+    expect(choices.has(t.insertCaption)).toBe(false);
+    choices.get(t.unsavedKeep)!();
+    await tick();
+    expect(caption.value).toBe('Recover this text');
+    await mod(editor(), 's');
+    choices.get(t.discardDraft)!();
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    review.close();
+  });
+
+  it('needs explicit shared redaction approval even when opened without a selected embed', async () => {
+    const usage = () => ({ notes: [{ note: 'Guide.md', occurrences: [] }], total: 2, selected: null, ambiguous: false });
+    const { save, editor, review } = await setup(false, undefined, [emptyAnnotations()], undefined, undefined, { usage });
+    await key(review, 'e');
+    more(t.toolRedact);
+    await key(editor(), ' ', {}, stage);
+    more(t.toolSelect);
+    await mod(editor(), 's');
+    expect(save).not.toHaveBeenCalled();
+    expect(choices.has(t.scopeOccurrence)).toBe(false);
+    choices.get(t.cancel)!();
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    await mod(editor(), 's');
+    choices.get(t.redactEverywhere)!();
+    await tick();
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.anything(), false, 'everywhere', undefined);
     review.close();
   });
 

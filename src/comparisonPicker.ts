@@ -70,7 +70,8 @@ export class ComparisonPicker extends Modal {
           if (this.closed) return;
           versions.createEl('option', { value: '', text: t.comparisonCurrent });
           for (const version of data.versions) {
-            const text = version.needsReview ? `${version.name} · ${t.collectionFilters.reviewVersions}` : version.name;
+            const status = version.sensitive ? t.sensitiveVersion : t.collectionFilters.reviewVersions;
+            const text = version.needsReview ? `${version.name} · ${status}` : version.name;
             versions.createEl('option', { value: version.id, text }).disabled = version.needsReview;
           }
           versions.toggle(data.versions.length > 0);

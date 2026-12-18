@@ -57,6 +57,8 @@ When you edit an embed of a shared screenshot, **Save** offers the choices that 
 - **This note** creates one editable copy for all embeds of this screenshot in the current note. Each keeps its display size.
 - **Everywhere** updates the shared file. This is also what happens when you edit the file directly from the file explorer.
 
+When you add a redaction, a warning stays visible even if you switch tools. Check the embed count before you save. For a shared image, **Redact everywhere** permanently applies the redaction to the shared screenshot and its Original. If you opened the file directly, cancel and reopen it from a note to redact a local copy.
+
 Copies live beside the shared file and have their own Originals, marks, Frames and Text recognition areas. **Redacting a copy leaves the shared screenshot and its Original unchanged.** Other embeds can still show the sensitive information.
 
 ### Tools and shortcuts
@@ -81,7 +83,7 @@ In **Settings → Editable Screenshots → Shortcuts in the editor**, choose **C
 
 With the cursor on an embed, run **Edit screenshot**, **Replace screenshot** (stills only) or **Add a Frame to a screenshot** from the command palette. Assign hotkeys for these commands and **Review screenshots in this note** in **Settings → Hotkeys**.
 
-While typing in a field, you can paste, delete or undo text without editing the image. Move focus back to the canvas to use the editor shortcuts again.
+While typing in a field, you can paste, delete or undo text without editing the image. With a written draft, **Ctrl/Cmd+S** and the guide’s **Ctrl/Cmd+Enter** work inside **Instructions**. Move focus back to the canvas to use the other editor shortcuts.
 
 | Tool | Default shortcut in the editor |
 | --- | --- |
@@ -174,7 +176,9 @@ The Markdown preview includes visible steps with text across all Frames. The num
 
 Choose **Save and insert instructions** or **Save and insert caption**. The text goes below this occurrence of the image and any generated **Image text** section. It follows the surrounding list or quotation. In an open editor, the cursor lands on the next line. For an image in a table or several images on one line, give the image its own line first.
 
-**Save** alone skips the text. Closing the panel with **Esc** keeps your draft until you close the screenshot editor. After insertion, edit the text directly in the note. Renumbering steps, redactions and text recognition leave it alone.
+Closing the panel with **Esc** keeps your draft in the screenshot editor. With a draft, **Save…** and **Ctrl/Cmd+S** ask whether to insert it, keep editing or discard the text. **Save image only** discards the draft. If the image is unchanged, **Discard draft** closes the editor without rewriting the image.
+
+Check the preview before inserting. A crop, a change of format or a template can leave out written steps or table values. The editor warns you before dropping that text. After insertion, edit the text directly in the note. Renumbering steps, redactions and text recognition leave it alone.
 
 ### Reuse text from a visible area
 
@@ -270,7 +274,7 @@ the results. You can combine any filter with a search.
 - **Modified before…** uses the finished image’s last modification date. The cutoff defaults to
   one year ago. Choose any date to review older captures. Age never marks a screenshot outdated.
 - **Marked outdated** finds screenshots an author flagged. **Named versions** finds screenshots
-  with saved copies. **Versions to review** narrows these to copies awaiting a redaction check.
+  with saved copies. **Versions to review** shows copies awaiting a redaction check or marked as sensitive.
 - **Incomplete check** identifies results where a note, image or editing record couldn’t be checked.
   Refresh to retry.
 
@@ -292,7 +296,8 @@ the same status. Browsing, editing and exporting leave the review date alone.
 
 Before replacing a screenshot, open **Review and versions**, enter a name such as `Before migration`
 and choose **Save named version**. This keeps the finished image with its current crop and marks.
-Ordinary saves and replacements create no history. Use **Preview** to inspect a saved image.
+Ordinary saves and replacements create no history. **Preview** fits the saved image in the dialog.
+Select the image to inspect it at actual size, then select it again to see the whole image.
 **Create separate image** makes a new attachment beside the current one and leaves the current
 image intact. The new attachment can be indexed and exported like any other screenshot.
 
@@ -302,9 +307,14 @@ portable exports skip them.
 
 > [!WARNING]
 > A later redaction leaves earlier copies unchanged. A password may be in a different place in
-> each capture. Open **Versions to review** in the sidebar and preview each flagged version.
-> Check the whole image and every Frame. Only choose **Mark checked** if that version is safe to
-> reuse. Check separate attachments, backups and previously shared exports independently.
+> each capture. Choose **Review earlier versions** after saving, or find the screenshot under
+> **Versions to review** in the sidebar and choose **Review**. Check the whole image and every Frame.
+>
+> Choose **Mark as sensitive** if the image exposes private information. This blocks creating a
+> separate image or comparison from that version. **Anyone with vault access can still read it.**
+> Restrict access and change any exposed passwords. Save a new redacted version for sharing.
+> Only choose **Mark checked** after confirming the version is safe to reuse.
+> Check separate attachments, backups and previously shared exports independently.
 
 ## Compare two screenshots
 
@@ -331,7 +341,7 @@ Open a note and run **Review screenshots in this note** from the command palette
 - Press **E** to edit or **R** to replace a still. The instructions remain visible while you work. Shared images use the usual edit scopes.
 - Press **Ctrl/Cmd+Enter** for **Save & Next**. **Save** alone returns to the same preview. A failed save keeps the editor open for another attempt.
 
-Moving away from unsaved changes prompts you to save, discard or keep editing. **Skip** only offers discard or keep editing. Press **Esc** in the preview to end the review.
+Moving away with unsaved edits, captions or step descriptions prompts you to save, discard or keep editing. **Skip** only offers discard or keep editing. Press **Esc** in the preview to end the review.
 
 ## Screenshot sequences
 

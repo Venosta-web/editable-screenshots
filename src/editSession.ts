@@ -195,6 +195,19 @@ export class EditSession {
     return draft;
   }
 
+  /** Include cropped steps when checking whether closing would discard the author's text. */
+  writtenSteps(): StepDraft[] {
+    const written: StepDraft[] = [];
+    for (const { state } of this.list) {
+      for (const mark of state.marks) {
+        if (mark.type !== 'step') continue;
+        const draft = this.drafts.get(mark);
+        if (draft && (draft.description.trim() || draft.value.trim())) written.push(draft);
+      }
+    }
+    return written;
+  }
+
   /** The panel edits one Frame at a time and previews all visible steps in playback order. */
   instructionSteps(): InstructionStep[] {
     const steps: InstructionStep[] = [];
@@ -210,6 +223,10 @@ export class EditSession {
       next += numbers.size;
     }
     return steps;
+  }
+
+  get hasReplacement(): boolean {
+    return this.list.some(({ shot }) => this.replacements.has(shot));
   }
 
   get replacing(): boolean {
@@ -374,7 +391,7 @@ export class EditSession {
     const frames = this.list.map(({ shot, state }) => ({ shot, state: structuredClone(state) }));
     const edited: EditedScreenshot = { frames, interval: this.wait, ...numbering(this.start) };
     if (this.pair) edited.comparison = structuredClone(this.pair);
-    if (this.list.some(({ shot }) => this.replacements.has(shot))) edited.replacement = this.still;
+    if (this.hasReplacement) edited.replacement = this.still;
     return edited;
   }
 

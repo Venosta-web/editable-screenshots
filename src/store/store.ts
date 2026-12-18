@@ -109,6 +109,14 @@ export interface EditedFrame {
   state: Annotations;
 }
 
+// Keep editor warnings and the earlier-version check in agreement, even after Undo or replacement.
+export function hasNewRedactions(frames: readonly EditedFrame[], replacement: boolean): boolean {
+  return frames.some(({ shot, state }) => {
+    const masks = redactions(state);
+    return masks.length > 0 && (replacement || JSON.stringify(masks) !== dataOf(shot.stored).savedMasks);
+  });
+}
+
 /** What a save leaves: the Screenshot's path, which changes when it becomes a Screenshot sequence, and its Frames. */
 export interface Saved {
   path: string;
@@ -436,10 +444,7 @@ export class ScreenshotStore {
     await this.requireEditable(path, !!edited.comparison);
     checkCanvases(path, edited);
     // Earlier captures can show the same secret somewhere else. Mark them before any pixels change.
-    const newMasks = edited.frames.some(({ shot, state }) => {
-      const masks = redactions(state);
-      return masks.length && (edited.replacement || JSON.stringify(masks) !== dataOf(shot.stored).savedMasks);
-    });
+    const newMasks = hasNewRedactions(edited.frames, !!edited.replacement);
     if (newMasks && edited.replacement) await this.checkReplacement(path, edited.replacement);
     const reviewVersions = newMasks ? await this.details.flagEarlier(path) : 0;
     await this.redactOriginals(edited);

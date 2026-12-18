@@ -688,7 +688,15 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     const { path, reviewVersions } = await this.store.save(file.path, edited);
     if (reviewVersions) {
       this.detailsChanged(path);
-      new Notice(strings().earlierVersions(reviewVersions), 12000);
+      const t = strings();
+      // Keep the file identity through an automatic rename after this save.
+      const saved = this.app.vault.getFileByPath(path);
+      const notice = new Notice(t.earlierVersions(reviewVersions), 12000);
+      notice.messageEl.createEl('button', { cls: 'es-review-earlier', text: t.reviewEarlier }).addEventListener('click', () => {
+        notice.hide();
+        if (saved && this.app.vault.getFileByPath(saved.path) === saved) this.showDetails(saved);
+        else new Notice(t.detailsChanged);
+      });
     }
     try {
       await insert?.(path);

@@ -41,7 +41,7 @@ A new capture the author chooses to take the place of an existing Screenshot. Th
 _Avoid_: Outside edit, restore
 
 **Named version**:
-A state of a Screenshot that the author deliberately keeps under a name such as “Before migration”.
+A finished image that the author deliberately keeps under a name such as “Before migration”. Marking it as sensitive blocks reuse in the plugin and leaves its pixels intact.
 _Avoid_: Original, automatic backup
 
 **Comparison**:

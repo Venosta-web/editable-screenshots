@@ -73,6 +73,9 @@ export class EditorToolbar {
   private active: ToolId = 'select';
   private styleMode?: 'selection' | 'default' | null;
   private cropping?: boolean;
+  private pendingText = false;
+  private readonly redactionWarning: HTMLElement;
+  private readonly redactionText: HTMLElement;
 
   constructor(parent: HTMLElement, private readonly t: Strings, private readonly prefs: EditorPreferences,
     private readonly available: Tool[], private readonly actions: ToolbarActions) {
@@ -111,6 +114,10 @@ export class EditorToolbar {
     this.save = button(end, t.save, '', actions.save, shortcutLabel(t, saveCode), ariaShortcut(saveCode));
     this.save.addClass('mod-cta');
 
+    this.redactionWarning = parent.createDiv({ cls: 'es-redaction-warning', attr: { role: 'status' } });
+    setIcon(this.redactionWarning.createSpan({ attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
+    this.redactionText = this.redactionWarning.createSpan();
+    this.redactionWarning.hide();
     const workspace = parent.createDiv({ cls: 'editable-screenshots-workspace' });
     this.stage = workspace.createDiv({ cls: 'editable-screenshots-stage', attr: { tabindex: '0' } });
     this.steps = new StepList(workspace, t, actions.steps, () => this.closePanel());
@@ -144,6 +151,22 @@ export class EditorToolbar {
     this.context(null, false, false, false);
     this.setPanel(prefs.panelOpen, false);
     this.refreshRecent();
+  }
+
+  showRedactionWarning(message: string): void {
+    if (message === this.redactionText.textContent) return;
+    this.redactionText.setText(message);
+    this.redactionWarning.toggle(!!message);
+  }
+
+  setPendingText(pending: boolean): void {
+    if (pending === this.pendingText) return;
+    this.pendingText = pending;
+    const label = pending ? this.t.saveOptions : this.t.save;
+    this.save.setText(label);
+    this.save.setAttribute('aria-label', label);
+    this.save.toggleClass('mod-cta', !pending);
+    setTooltip(this.save, `${label} (${shortcutLabel(this.t, saveCode)})`, { placement: 'bottom' });
   }
 
   private more(anchor: HTMLButtonElement): void {
