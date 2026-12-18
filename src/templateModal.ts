@@ -25,7 +25,7 @@ interface GuideSource {
   recognizedText?: () => Promise<string>;
   editing?: boolean;
   /** False keeps the draft open after a cancelled edit scope or a failed screenshot save. */
-  insert(caption: Caption): Promise<boolean>;
+  insert(caption: Caption, instructions: string): Promise<boolean>;
 }
 
 /** All six values are private to this preview. Nothing is bound to the note after insertion. */
@@ -103,7 +103,8 @@ export class DocumentationModal extends Modal {
       if (submit.disabled || this.closed) return;
       submit.disabled = true;
       contentEl.inert = true;
-      void source.insert(caption).catch(() => {
+      const instructions = fieldsIn(layout()).has('instructions') ? fields.instructions ?? '' : '';
+      void source.insert(caption, instructions).catch(() => {
         new Notice(t.captionChanged);
         return false;
       }).then((inserted) => {

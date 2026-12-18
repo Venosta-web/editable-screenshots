@@ -13,6 +13,8 @@ export interface NamedVersion {
   name: string;
   fingerprint: string;
   needsReview: boolean;
+  /** A reviewer found sensitive content. Keep needsReview set so older editors also block reuse. */
+  sensitive?: true;
 }
 
 export interface ScreenshotDetails extends ReviewStatus {
@@ -40,6 +42,7 @@ function validName(name: string): boolean {
 function validVersion(value: NamedVersion): boolean {
   return !!value && typeof value.id === 'string' && /^[a-f0-9]{32}$/.test(value.id)
     && validName(value.name) && typeof value.needsReview === 'boolean'
+    && (value.sensitive === undefined || value.sensitive === true)
     && typeof value.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(value.fingerprint);
 }
 
@@ -53,6 +56,8 @@ function parse(text: string): ScreenshotDetails {
     || new Set(data.versions.map(v => v.id)).size !== data.versions.length) {
     throw new Error('Unsupported or damaged screenshot details');
   }
+  // A client that doesn't know the sensitive flag may have cleared only needsReview.
+  for (const version of data.versions) if (version.sensitive) version.needsReview = true;
   return data;
 }
 
@@ -178,12 +183,14 @@ export class ScreenshotDetailsStore {
     return bytes;
   }
 
-  checkVersion(path: string, id: string, revision: string): Promise<void> {
+  checkVersion(path: string, id: string, revision: string, outcome: 'safe' | 'sensitive' = 'safe'): Promise<void> {
     return this.serial(async () => {
       const data = await this.read(path);
       const version = data.versions.find(v => v.id === id);
-      if (data.revision !== revision || !version) throw new DetailsChanged();
-      version.needsReview = false;
+      if (data.revision !== revision || !version?.needsReview) throw new DetailsChanged();
+      version.needsReview = outcome !== 'safe';
+      if (version.needsReview) version.sensitive = true;
+      else delete version.sensitive;
       await this.write(path, data, data.fingerprint!);
     });
   }

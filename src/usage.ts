@@ -1,4 +1,4 @@
-import { Modal, Setting, type App } from 'obsidian';
+import { Modal, Setting, setIcon, type App } from 'obsidian';
 import { editScopes, type EditScope } from './editScope';
 import type { ScreenshotUsage } from './embeds';
 import type { Strings } from './i18n';
@@ -9,6 +9,7 @@ export class Usage {
   private readonly warning: HTMLElement;
   private readonly list: HTMLElement;
   private expanded = false;
+  summary = '';
 
   constructor(footer: HTMLElement, private readonly t: Strings, private readonly read: () => ScreenshotUsage) {
     this.button = footer.createEl('button', { attr: { type: 'button' } });
@@ -30,7 +31,8 @@ export class Usage {
     const usage = this.read();
     const { total, notes, selected, ambiguous } = usage;
     const label = expanded ? t.hideUsage : t.showUsage;
-    this.button.setText(`${label} · ${t.usageCount(total, notes.length)}`);
+    this.summary = t.usageCount(total, notes.length);
+    this.button.setText(`${label} · ${this.summary}`);
     this.button.setAttribute('aria-expanded', String(expanded));
     this.warning.setText(ambiguous ? t.usageAmbiguous : '');
     this.warning.toggle(ambiguous);
@@ -65,16 +67,20 @@ export class ScopeModal extends Modal {
     const { t, contentEl, usage } = this;
     const { selected, total, notes } = usage;
     const here = selected && notes.find(({ occurrences }) => occurrences.includes(selected));
-    this.titleEl.setText(t.scopeTitle);
+    this.titleEl.setText(this.redacting && !here ? t.redactShared : t.scopeTitle);
+    if (this.redacting) {
+      const warning = contentEl.createDiv({ cls: 'es-redaction-warning' });
+      setIcon(warning.createSpan({ attr: { 'aria-hidden': 'true' } }), 'triangle-alert');
+      warning.createSpan({ text: here ? t.scopeRedaction : t.redactSharedWarning });
+    }
     if (usage.ambiguous) contentEl.createEl('p', { text: t.usageAmbiguous });
     if (here && selected) {
       contentEl.createEl('strong', { text: here.note });
       contentEl.createDiv({ text: t.usagePosition(selected.line + 1, selected.ch + 1) });
-      if (this.redacting) contentEl.createEl('p', { text: t.scopeRedaction, cls: 'editable-screenshots-usage-warning' });
       this.option('occurrence', t.scopeOccurrence, t.scopeCopy);
       if (editScopes(usage).includes('note')) this.option('note', t.scopeNote, t.scopeNoteCopy(here.occurrences.length));
     }
-    this.option('everywhere', t.scopeEverywhere, `${t.scopeShared} ${t.usageCount(total, notes.length)}`);
+    this.option('everywhere', this.redacting ? t.redactEverywhere : t.scopeEverywhere, `${t.scopeShared} ${t.usageCount(total, notes.length)}`);
     new Setting(contentEl).addButton((button) => {
       button.setButtonText(t.cancel).onClick(() => this.close());
       // Repeating the Save shortcut must never choose Everywhere on an ambiguous selection.

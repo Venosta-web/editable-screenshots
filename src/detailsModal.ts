@@ -98,15 +98,23 @@ export class DetailsModal extends Modal {
     if (!this.closed) this.list();
   }
 
-  private list(): void {
+  private list(expanded?: string): HTMLElement | undefined {
     this.clearPreview();
     this.versions.empty();
+    let preview: HTMLElement | undefined;
     for (const version of this.data.versions) {
       const row = this.versions.createDiv({ cls: 'es-details-row es-version', attr: { role: 'group', 'aria-label': version.name } });
       row.createEl('strong', { text: version.name });
-      if (version.needsReview) row.createSpan({ cls: 'es-browser-finding', text: this.t.collectionFilters.reviewVersions });
+      if (version.needsReview) row.createSpan({
+        cls: 'es-browser-finding', text: version.sensitive ? this.t.sensitiveVersion : this.t.collectionFilters.reviewVersions,
+      });
       button(row, this.t.previewVersion, () => void this.run(() => this.preview(version)));
+      if (version.sensitive) row.createDiv({ cls: 'es-sensitive-help', text: this.t.sensitiveHelp });
+      if (version.id === expanded) preview = this.versions.createDiv({
+        cls: 'es-version-preview', attr: { role: 'group', 'aria-label': version.name },
+      });
     }
+    return preview;
   }
 
   private async preview(version: NamedVersion): Promise<void> {
@@ -115,17 +123,29 @@ export class DetailsModal extends Modal {
     if (this.closed) return;
     const type = screenshotMime(new Uint8Array(bytes));
     if (!type) throw new Error('Unsupported version image');
-    this.list();
-    const panel = this.versions.createDiv({ cls: 'es-version-preview' });
-    panel.createEl('strong', { text: version.name });
+    const panel = this.list(version.id)!;
     if (version.needsReview) panel.createDiv({ cls: 'es-browser-finding', text: t.versionWarning });
     this.previewUrl = URL.createObjectURL(new Blob([bytes], { type }));
-    const image = panel.createDiv({ cls: 'es-version-image' }).createEl('img', { attr: { alt: version.name, src: this.previewUrl } });
+    const area = panel.createDiv({ cls: 'es-version-image es-comparison-scroll' });
+    const zoom = area.createEl('button', { attr: { 'aria-label': t.versionZoom, 'aria-pressed': 'false' } });
+    const image = zoom.createEl('img', { attr: { alt: version.name, src: this.previewUrl } });
+    zoom.addEventListener('click', () => {
+      const actual = zoom.classList.toggle('is-actual');
+      zoom.setAttribute('aria-pressed', String(actual));
+    });
     await image.decode();
     if (this.closed) return;
+    panel.createDiv({ cls: 'setting-item-description', text: t.comparisonSize(image.naturalWidth, image.naturalHeight) });
     if (version.needsReview) {
       const checked = checkbox(panel, t.versionChecked);
-      const confirm = button(panel, t.confirmVersion, () => void this.run(async () => {
+      const actions = panel.createDiv({ cls: 'es-details-row' });
+      if (!version.sensitive) button(actions, t.markSensitive, () => void this.run(async () => {
+        if (!this.data.revision) throw new DetailsChanged();
+        await store.details.checkVersion(path, version.id, this.data.revision, 'sensitive');
+        await this.refresh();
+        new Notice(t.sensitiveVersion);
+      }));
+      const confirm = button(actions, t.confirmVersion, () => void this.run(async () => {
         if (!checked.checked || !this.data.revision) return;
         await store.details.checkVersion(path, version.id, this.data.revision);
         await this.refresh();

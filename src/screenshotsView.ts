@@ -343,10 +343,15 @@ export class ScreenshotsView extends ItemView {
     }
     const actions = row.createDiv({ cls: 'es-browser-actions' });
     iconButton(actions, 'pencil', `${t.editScreenshot} · ${item.path}`, () => this.choose(item, true));
-    iconButton(actions, 'clipboard-check', `${t.screenshotDetails} · ${item.path}`, () => {
+    const label = item.reviewVersions ? t.reviewEarlier : t.screenshotDetails;
+    const details = iconButton(actions, 'clipboard-check', `${label} · ${item.path}`, () => {
       const file = this.app.vault.getFileByPath(item.path);
       if (file) this.host.details(file);
     });
+    if (item.reviewVersions) {
+      details.setText(t.reviewAction);
+      details.addClass('es-review-action');
+    }
   }
 
   private async thumbnail(path: string): Promise<HTMLCanvasElement> {

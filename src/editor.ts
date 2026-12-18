@@ -33,7 +33,7 @@ import {
 } from './keys';
 import {
   canvasOf, clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible,
-  pixelationArea, redactions,
+  pixelationArea,
   placedMark, rectBetween, rectHandles, resizeMark, resizeRect, roundMark, shotUnit, stepNumbers,
   type Annotations, type Handle, type Item, type LineMark, type Mark, type Point, type Rect, type StepMark, type StyledMark, type TextArea,
 } from './marks';
@@ -48,7 +48,7 @@ import { drawCropFrame, drawLineMark, drawShot, drawStep, selectionPixels, type 
 import type { Pixels } from './ocr/prepare';
 import { EditSession, type Gesture } from './editSession';
 import { clampInterval, defaultInterval, maxInterval, minInterval } from './sequence';
-import { StoreError, type EditedFrame, type EditedScreenshot, type LoadedScreenshot, type Shot } from './store/store';
+import { hasNewRedactions, StoreError, type EditedFrame, type EditedScreenshot, type LoadedScreenshot, type Shot } from './store/store';
 import type { Pixelation } from './settings';
 import {
   paletteEntry, sameStepStyle, stepPalette, stepRadii, stepSizes, stepStyleOf, type PaletteId, type StepColours, type StepSize,
@@ -144,30 +144,42 @@ function isStyleTool(tool: ToolId): tool is StyleTool {
 }
 
 type UnsavedChoice = 'save' | 'discard';
+interface UnsavedOptions {
+  title: string;
+  body: string;
+  discard: string;
+  save?: string;
+  warning?: string;
+}
 
 // Asks before the editor closes with unsaved changes. Escape, a click beside it or Keep editing returns to the editor.
 class UnsavedModal extends Modal {
   private answer: UnsavedChoice | null = null;
 
-  constructor(app: App, private readonly t: Strings, private readonly name: string,
-    private readonly done: (choice: UnsavedChoice | null) => void, private readonly skipping = false) {
+  constructor(app: App, private readonly t: Strings,
+    private readonly options: UnsavedOptions,
+    private readonly done: (choice: UnsavedChoice | null) => void) {
     super(app);
   }
 
   override onOpen(): void {
     const { t } = this;
-    this.titleEl.setText(this.skipping ? t.unsavedBadge : t.unsavedTitle);
-    this.contentEl.createEl('p', { text: t.unsavedBody(this.name) });
+    const { title, body, discard, save, warning } = this.options;
+    this.modalEl.addClass('es-unsaved');
+    this.titleEl.setText(title);
+    this.contentEl.createEl('p', { text: body });
+    if (warning) this.contentEl.createEl('p', { text: warning, cls: 'es-browser-finding' });
     let focus: HTMLButtonElement;
     const actions = new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText(t.unsavedDiscard).setDestructive().onClick(() => this.finish('discard')))
+      .addButton((button) => button.setButtonText(discard).setDestructive().onClick(() => this.finish('discard')))
       .addButton((button) => {
         focus = button.setButtonText(t.unsavedKeep).onClick(() => this.finish(null)).buttonEl;
       });
-    if (!this.skipping) actions.addButton((button) => {
-      focus = button.setButtonText(t.save).setCta().onClick(() => this.finish('save')).buttonEl;
+    if (save) actions.addButton((button) => {
+      const insert = button.setButtonText(save).setCta().onClick(() => this.finish('save'));
+      if (!warning) focus = insert.buttonEl;
     });
-    // Enter never discards. Skip offers only Keep editing and Discard.
+    // Enter must never discard text, including when a preview omits hidden steps.
     window.setTimeout(() => focus.focus(), 0);
   }
 
@@ -316,6 +328,8 @@ export class EditorView {
         read: () => ({
           steps: this.session?.instructionSteps() ?? [], current: this.current, frames: this.frames.length, selected: this.single,
         }),
+        writtenSteps: () => this.session?.writtenSteps() ?? [],
+        draftChanged: () => this.updateSaveState(),
         select: (step) => { if (this.single !== step) this.selectStep(step); },
         save: (caption) => void this.save(0, caption),
         template: (prefix, instructions) => this.previewGuide(prefix, instructions),
@@ -387,6 +401,7 @@ export class EditorView {
 
   refreshUsage(): void {
     this.usage?.refresh();
+    this.updateRedactionWarning();
   }
 
   private async start(): Promise<void> {
@@ -489,7 +504,13 @@ export class EditorView {
     return shotUnit(cropOf(this.state!, this.image).w);
   }
 
-  private isDirty(): boolean {
+  private updateSaveState(): void {
+    const pending = this.toolbar.instructions.hasDraft;
+    this.unsavedBadge.toggle(pending || this.imageChanged());
+    this.toolbar.setPendingText(pending);
+  }
+
+  private imageChanged(): boolean {
     // Saving a new capture creates the attachment even when the user placed no marks.
     return this.session !== null && (this.host.draft || this.session.dirty);
   }
@@ -746,6 +767,12 @@ export class EditorView {
     this.status.setText(`${frame}${tool.label(t)}: ${hint}`);
   }
 
+  private updateRedactionWarning(): void {
+    const pending = this.session && hasNewRedactions(this.frames, this.session.hasReplacement);
+    const count = this.usage ? ` · ${this.usage.summary}` : '';
+    this.toolbar.showRedactionWarning(pending ? this.t.redactPending + count : '');
+  }
+
   private updateControls(): void {
     this.toolbar.undo.disabled = !this.session?.canUndo && !this.adjustment;
     this.toolbar.redo.disabled = !this.session?.canRedo || Boolean(this.adjustment);
@@ -761,7 +788,8 @@ export class EditorView {
     this.review.toggle(confirmed != null);
     this.reviewed.checked = confirmed === true;
     this.toolbar.save.disabled = !this.state || this.saving || this.addingNoteFrames || this.readingImage;
-    this.unsavedBadge.toggle(this.isDirty());
+    this.updateSaveState();
+    this.updateRedactionWarning();
     this.showTextAreaWarning();
   }
 
@@ -882,6 +910,14 @@ export class EditorView {
       }
       if (!isMod(event)) return;
     } else if (isInputTarget(event.target)) {
+      // A save shortcut in a written draft opens the same choices as the toolbar.
+      if (isMod(event) && !event.altKey && !event.shiftKey && this.toolbar.instructions.root.contains(event.target as Node)
+        && this.toolbar.instructions.hasDraft && (event.code === saveCode || (this.guideControls && event.key === 'Enter'))) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void this.save(event.key === 'Enter' ? 1 : 0);
+        return;
+      }
       // Enter commits the Frame interval without saving the Screenshot.
       if (event.target === this.intervalInput && event.key === 'Enter' && !hasOtherModifier(event)) {
         this.intervalInput.blur();
@@ -1951,9 +1987,9 @@ export class EditorView {
       note: caption.note, prefix, instructions, editing: true,
       title: name.replace(/\.[^.]+$/, ''),
       screenshot: caption.screenshot ?? `![[${name}]]`,
-      recognizedText: this.isDirty() ? undefined : caption.recognizedText,
-      insert: async (guide) => {
-        await this.save(0, guide);
+      recognizedText: this.imageChanged() ? undefined : caption.recognizedText,
+      insert: async (guide, includedInstructions) => {
+        await this.save(0, guide, includedInstructions);
         return !this.opened;
       },
     }, () => { this.documentation = undefined; });
@@ -1963,7 +1999,7 @@ export class EditorView {
   // Resolve outstanding image reviews before the author starts filling out a guide.
   private readyToSave(): boolean {
     // A drag is only a preview. Saving during it could omit the Redaction the author is looking at.
-    if (!this.session || this.drag || this.saving || this.addingNoteFrames || this.readingImage) return false;
+    if (!this.session || this.drag || this.saving || this.unsavedPrompt || this.addingNoteFrames || this.readingImage) return false;
     this.settle();
     const invalid = this.frames.findIndex(({ state, shot }) => marginProblem(state.margins, canvasOf(state, shot.image), this.outputType));
     if (invalid !== -1) {
@@ -1981,18 +2017,49 @@ export class EditorView {
     return true;
   }
 
-  private async save(move: GuideMove = 0, caption?: Caption): Promise<void> {
+  private async confirmDraft(options: UnsavedOptions): Promise<UnsavedChoice | null> {
+    const choice = await new Promise<UnsavedChoice | null>((resolve) => {
+      this.unsavedPrompt = new UnsavedModal(this.app, this.t, options, resolve);
+      this.unsavedPrompt.open();
+    });
+    this.unsavedPrompt = null;
+    return this.opened ? choice : null;
+  }
+
+  private async save(move: GuideMove = 0, caption?: Caption, instructions = caption?.text): Promise<void> {
     if (!this.session || !this.readyToSave()) return;
+    const focused = this.surface.contentEl.ownerDocument.activeElement as HTMLElement | null;
     this.saving = true;
     this.surface.contentEl.inert = true;
     this.updateControls();
     try {
-      const unchanged = !this.isDirty();
+      // A regular save must neither edit a note implicitly nor silently lose text. An explicit
+      // insertion (including a template) also needs confirmation if it omits part of the draft.
+      const unchanged = !this.imageChanged();
+      const draft = this.toolbar.instructions.draft();
+      const t = this.t;
+      if (draft && !caption) {
+        const choice = await this.confirmDraft({
+          title: t.draftTitle,
+          body: t.draftSave(draft.note, unchanged),
+          warning: draft.omitted ? t.draftOmitted : !draft.caption ? t.draftUnavailable : undefined,
+          discard: unchanged ? t.discardDraft : t.saveImageOnly,
+          save: draft.caption && !draft.omitted ? draft.label : undefined,
+        });
+        if (!choice) return;
+        if (choice === 'save') caption = draft.caption;
+        else if (unchanged) return this.dismiss(move);
+      } else if (draft && (draft.omitted || !draft.caption || instructions !== draft.caption.text)) {
+        const choice = await this.confirmDraft({
+          title: t.draftPartialTitle, body: t.draftOmitted, discard: t.draftPreviewOnly,
+        });
+        if (!choice) return;
+      }
       const usage = !unchanged && this.host.usage?.();
       if (caption && usage && usage.ambiguous) throw new CaptionDestinationChanged();
       let scope: EditScope = 'everywhere';
-      if (usage && (usage.ambiguous || editScopes(usage).length > 1)) {
-        const redacting = this.session.frames.some(({ state }) => redactions(state).length > 0);
+      const redacting = hasNewRedactions(this.frames, this.session.hasReplacement);
+      if (usage && (usage.ambiguous || editScopes(usage).length > 1 || (redacting && usage.total > 1))) {
         const choice = await new Promise<EditScope | null>((resolve) => {
           this.scopePrompt = new ScopeModal(this.app, this.t, usage, redacting, resolve);
           this.scopePrompt.open();
@@ -2029,7 +2096,8 @@ export class EditorView {
       if (this.opened) {
         this.surface.contentEl.inert = false;
         this.updateControls();
-        this.stage.focus();
+        if (focused && this.toolbar.instructions.root.contains(focused)) focused.focus();
+        else this.stage.focus();
       }
     }
   }
@@ -2061,18 +2129,23 @@ export class EditorView {
     }
     if (this.saving || this.readingImage || this.unsavedPrompt) return;
     if (this.drag) this.onPointerCancel();
-    if (!this.isDirty()) {
-      this.guideMove = move;
-      this.surface.close();
-      return;
-    }
-    this.unsavedPrompt = new UnsavedModal(this.app, this.t, this.host.name, (choice) => {
+    const draft = this.toolbar.instructions.draft();
+    if (!this.imageChanged() && !draft) return this.dismiss(move);
+    const t = this.t;
+    const insert = draft && !draft.omitted ? draft.caption : undefined;
+    this.unsavedPrompt = new UnsavedModal(this.app, t, {
+      title: skipping || draft ? t.unsavedBadge : t.unsavedTitle,
+      body: draft ? t.draftClose(draft.note) : t.unsavedBody(this.host.name),
+      warning: draft && !insert ? (draft.omitted ? t.draftOmitted : t.draftUnavailable) : undefined,
+      discard: t.unsavedDiscard,
+      save: skipping ? undefined : draft ? (insert ? draft.label : undefined) : t.save,
+    }, (choice) => {
       this.unsavedPrompt = null;
       if (!this.opened) return;
-      if (choice === 'save') void this.save(move);
+      if (choice === 'save') void this.save(move, insert);
       else if (choice === 'discard') this.dismiss(move);
       else this.stage.focus();
-    }, skipping);
+    });
     this.unsavedPrompt.open();
   }
 

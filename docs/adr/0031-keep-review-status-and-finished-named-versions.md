@@ -27,7 +27,10 @@ out of automatic recognition and [portable exports](0030-limit-portable-exports-
 
 Before writing a changed Redaction or a replacement with Redactions, flag earlier versions for
 review. Leave their pixels alone. Allow preview but require a separate check of each flagged version
-before creating a new attachment from it.
+before creating a new attachment or comparison from it. If the reviewer finds sensitive content,
+record `sensitive: true` alongside `needsReview: true`. Keep reuse blocked if either flag is set.
+A subsequent explicit safe review clears both. This records a decision about reuse. Anyone with
+vault access can still read the stored image.
 
 ## Consequences
 

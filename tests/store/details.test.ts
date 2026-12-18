@@ -137,6 +137,41 @@ describe('Named versions', () => {
     expect(await store.inspectForCollection(path)).toMatchObject({ versionCount: 2, reviewVersions: 1 });
   });
 
+  it('records a sensitive review without allowing reuse or modifying either image', async () => {
+    const { details, open, storage, store } = setup();
+    await details.capture(path, 'Before');
+    await details.flagEarlier(path);
+    const { revision, versions } = await details.read(path);
+    const id = versions[0]!.id;
+    const before = await details.version(path, id, 'preview');
+    await details.checkVersion(path, id, revision!, 'sensitive');
+    const saved = await open().details.read(path);
+    expect(saved.versions[0]).toMatchObject({ sensitive: true, needsReview: true });
+    expect(await details.version(path, id, 'preview')).toEqual(before);
+    expect(await storage.readScreenshot(path)).toEqual(before);
+    await expect(store.copyVersion(path, id)).rejects.toThrow(VersionNeedsReview);
+    await expect(details.checkVersion(path, id, revision!)).rejects.toThrow(DetailsChanged);
+    await details.flagEarlier(path);
+    const latest = await details.read(path);
+    expect(latest.versions[0]).toMatchObject({ sensitive: true, needsReview: true });
+    await expect(details.version(path, id)).rejects.toThrow(VersionNeedsReview);
+    await details.checkVersion(path, id, latest.revision!);
+    expect((await details.read(path)).versions[0]?.sensitive).toBeUndefined();
+    expect(await details.version(path, id)).toEqual(before);
+  });
+
+  it('blocks reuse if another client clears only the review flag and rejects malformed sensitivity metadata', async () => {
+    const { details, storage, open } = setup();
+    await details.capture(path, 'Before');
+    const data = await details.read(path);
+    const version = data.versions[0]!;
+    version.sensitive = true;
+    storage.put(file, JSON.stringify(data));
+    await expect(open().details.version(path, version.id)).rejects.toThrow(VersionNeedsReview);
+    storage.put(file, JSON.stringify({ ...data, versions: [{ ...version, sensitive: 'invalid' }] }));
+    await expect(details.read(path)).rejects.toThrow('Unsupported or damaged screenshot details');
+  });
+
   it('keeps names out of private paths, verifies stored bytes and creates a distinct copy without overwriting', async () => {
     const { storage, store, details } = setup();
     storage.put(path, readFileSync('tests/fixtures/ocr/12-form-with-marks.png'));

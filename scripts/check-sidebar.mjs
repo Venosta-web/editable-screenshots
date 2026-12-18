@@ -115,7 +115,7 @@ export async function checkSidebar(page, manifest) {
 export async function checkDetails(page) {
   const view = page.locator('.editable-screenshots-browser');
   const filter = view.getByLabel('Filter screenshots');
-  const open = view.getByRole('button', { name: /Review and versions .*shot-0003/ });
+  const open = view.getByRole('button', { name: /Review (and versions|earlier versions) .*shot-0003/ });
   const modal = page.locator('.editable-screenshots-details');
   const action = name => modal.getByRole('button', { name, exact: true });
   const close = async () => {
@@ -158,6 +158,18 @@ export async function checkDetails(page) {
   await action('Preview').click();
   await action('Mark checked').waitFor();
   assert.equal(await action('Mark checked').isDisabled(), true);
+  assert.equal(await action('Create separate image').count(), 0);
+  const image = modal.locator('.es-version-image');
+  assert.ok(await image.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+  await action('Show version at actual size').click();
+  assert.ok(await image.evaluate(el => el.scrollWidth > el.clientWidth));
+  await action('Mark as sensitive').click();
+  await modal.getByText('Contains sensitive information', { exact: true }).waitFor();
+  await close();
+  await open.click();
+  await modal.getByText(/Reuse is blocked/).waitFor();
+  await action('Preview').click();
+  await action('Mark checked').waitFor();
   assert.equal(await action('Create separate image').count(), 0);
   await modal.getByRole('checkbox', { name: /I checked this version/ }).check();
   await action('Mark checked').click();
@@ -237,4 +249,73 @@ export async function checkComparison(page) {
     return loaded.comparison;
   }, path);
   assert.deepEqual(result, { captions: ['Old configuration', 'Updated configuration'], layout: 'vertical' });
+}
+
+// Run last. The test deliberately redacts a shared image and inserts text in the disposable guide.
+export async function checkEditorSafety(page) {
+  const editor = page.locator('.editable-screenshots-modal');
+  const dialog = page.locator('.es-unsaved');
+  const ready = editor.locator('button[aria-keyshortcuts="Control+S"]:enabled');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const noteText = () => page.evaluate(() => app.workspace.getLeavesOfType('markdown')[0].view.editor.getValue());
+  const open = async command => {
+    await page.evaluate(command => {
+      const leaf = app.workspace.getLeavesOfType('markdown')[0];
+      app.workspace.setActiveLeaf(leaf, { focus: true });
+      const ed = leaf.view.editor;
+      ed.focus();
+      const line = ed.getValue().split('\n').findIndex(line => line.includes('Captures/shot-0003.png'));
+      ed.setCursor({ line, ch: 5 });
+      if (!app.commands.executeCommandById('editable-screenshots:' + command)) throw new Error(command);
+    }, command);
+    await ready.waitFor();
+  };
+  const draft = 'Check VLAN 7 · München';
+  await open('write-screenshot-caption');
+  const field = editor.getByRole('textbox', { name: 'Caption', exact: true });
+  await field.fill(draft);
+  await editor.getByText('Unsaved changes').waitFor();
+  await editor.getByRole('button', { name: /^Save…/ }).click();
+  await dialog.getByRole('button', { name: 'Keep editing' }).click();
+  assert.equal(await field.inputValue(), draft);
+  assert.ok(!(await noteText()).includes(draft));
+  await field.press('Control+s');
+  await dialog.getByRole('button', { name: 'Save and insert caption' }).click();
+  await editor.waitFor({ state: 'hidden' });
+  assert.equal((await noteText()).split(draft).length, 2);
+
+  await page.evaluate(() => {
+    app.plugins.plugins['editable-screenshots'].editScreenshot(app.vault.getFileByPath('Captures/shot-0003.png'));
+  });
+  const stage = editor.locator('.editable-screenshots-stage');
+  await ready.waitFor();
+  await stage.focus();
+  await page.keyboard.press('Control+Shift+b');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Escape');
+  const warning = editor.locator('.es-redaction-warning').getByText(/2 embeds in 1 note/);
+  await warning.waitFor();
+  await page.keyboard.press('Control+z');
+  await warning.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Control+Shift+z');
+  await warning.waitFor();
+  await page.keyboard.press('Control+s');
+  await button('Redact everywhere').click();
+  await editor.waitFor({ state: 'hidden' });
+  await button('Review earlier versions').click();
+  const details = page.locator('.editable-screenshots-details');
+  await details.getByText('Versions to review').waitFor();
+  await page.keyboard.press('Escape');
+  await details.waitFor({ state: 'hidden' });
+
+  // Saving an ordinary mark on the redacted image should not repeat the privacy warning.
+  await open('edit-screenshot');
+  await stage.focus();
+  await page.keyboard.press('Control+i');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Control+s');
+  await button('Everywhere').waitFor();
+  assert.equal(await page.locator('.es-redaction-warning:visible').count(), 0);
+  await button('Everywhere').click();
+  await editor.waitFor({ state: 'hidden' });
 }
