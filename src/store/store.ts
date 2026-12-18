@@ -156,6 +156,15 @@ export class StoreError extends Error {
 
 const ready: Opened = { kind: 'ready' };
 
+/** Read-only details for a single attachment in the export preview. Frame numbers start at one. */
+export interface ExportInspection {
+  missing?: boolean;
+  missingOriginal?: boolean;
+  reversible?: true | number[];
+  unchecked?: boolean;
+  excluded: string[];
+}
+
 export class ScreenshotStore {
   // Marks JSON and `sequence.json` by Fingerprint, for finding the Original of a renamed Screenshot or a copy.
   private index: { built: number; entries: Map<string, string> } | null = null;
@@ -721,6 +730,39 @@ export class ScreenshotStore {
       if (!await this.storage.exists(frames.folder + '/' + file)) missing.push(index + 1);
     }
     return { count: originals.length, missing };
+  }
+
+  /** Inspect only the records for this attachment. Opening it for editing could pair or move Originals. */
+  async inspectForExport(path: string, missingFrames: readonly number[] = []): Promise<ExportInspection> {
+    if (!await this.storage.exists(path)) return { missing: true, excluded: [] };
+    const result: ExportInspection = { excluded: [] };
+    const paths = this.originalPaths(path);
+    const frames = framesPaths(paths);
+    if (frames && await this.storage.exists(frames.record)) {
+      result.excluded.push(frames.record);
+      const text = await this.storage.read(frames.record).catch(() => null);
+      if (!text || !supportsEditingFormat(text)) return { ...result, unchecked: true };
+      const sequence = readSequence(text);
+      if (!sequence || sequence.frames.length !== sequenceOriginals(text).length) return { ...result, unchecked: true };
+      const reversible: number[] = [];
+      const missing = new Set(missingFrames);
+      for (const [index, frame] of sequence.frames.entries()) {
+        if (!missing.has(index + 1)) result.excluded.push(frames.folder + '/' + frame.original);
+        if (!frame.burned && pixelations(frame.state).length) reversible.push(index + 1);
+      }
+      if (reversible.length) result.reversible = reversible;
+      return result;
+    }
+    const original = await this.storage.exists(paths.image);
+    if (original) result.excluded.push(paths.image);
+    if (!await this.storage.exists(paths.marks)) return result;
+    if (!original) result.missingOriginal = true;
+    result.excluded.push(paths.marks);
+    const text = await this.storage.read(paths.marks).catch(() => null);
+    if (!text || !supportsEditingFormat(text)) return { ...result, unchecked: true };
+    const unbounded = { width: Infinity, height: Infinity };
+    if (!readRecord(text).burned && pixelations(readAnnotations(text, unbounded)).length) result.reversible = true;
+    return result;
   }
 
   /** Whether a Screenshot already has an Original of its own, as a plain Screenshot or a Screenshot sequence. */

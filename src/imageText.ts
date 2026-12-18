@@ -279,13 +279,24 @@ export function noteSource(lines: readonly string[]): { embeds: NoteEmbed[]; pro
   return { embeds: scanNote(lines, { prose }), prose };
 }
 
-/** Find the edits needed for a standalone Markdown reader, including lines owned by the indexer. */
-export function exportSource(lines: readonly string[]): { embeds: NoteEmbed[]; generated: Set<number> } {
-  const generated = new Set<number>();
-  return { embeds: scanNote(lines, { generated }), generated };
+/** Keep positions, never the recognized text itself, for inspection of omitted sections. */
+export interface ExportSection {
+  line: number;
+  pendingPath?: string;
 }
 
-function scanNote(lines: readonly string[], { prose, generated }: { prose?: string[]; generated?: Set<number> } = {}): NoteEmbed[] {
+/** Find the edits needed for a standalone Markdown reader, including lines owned by the indexer. */
+export function exportSource(lines: readonly string[]) {
+  const generated = { lines: new Set<number>(), sections: [] as ExportSection[] };
+  return { embeds: scanNote(lines, { generated }), generated: generated.lines, sections: generated.sections };
+}
+
+interface ScanOptions {
+  prose?: string[];
+  generated?: { lines: Set<number>; sections: ExportSection[] };
+}
+
+function scanNote(lines: readonly string[], { prose, generated }: ScanOptions = {}): NoteEmbed[] {
   const found: NoteEmbed[] = [];
   const frontmatterEnd = lines[0]?.trim() === '---' ? lines.findIndex((line, i) => i > 0 && line.trim() === '---') : -1;
   let fenced: string | null = null;
@@ -317,7 +328,8 @@ function scanNote(lines: readonly string[], { prose, generated }: { prose?: stri
       const section = readSection(lines, line);
       if (section && (!indented || section.content.pending || section.content.fingerprint)) {
         sectionEnd = section.to;
-        for (let i = section.from; i < sectionEnd; i++) generated.add(i);
+        generated.sections.push({ line, pendingPath: section.path });
+        for (let i = section.from; i < sectionEnd; i++) generated.lines.add(i);
         blank = true;
         return;
       }

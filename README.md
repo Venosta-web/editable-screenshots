@@ -289,6 +289,17 @@ Select **Choose destination** and pick a parent folder outside the vault. For `S
 - Originals, editable Frame files, editing data, Named versions, generated Image text sections and pending recognition records stay out of the copy.
 - Check your own instructions, code, properties and comments before sharing. They remain in the Markdown. The plugin leaves web links in place and never downloads remote images.
 
+### Review before export
+
+In either export command, select **Review before export** to check the guide before choosing a destination. The report lists missing files, Reversible pixelation, Pending recognition and any editing data it couldn't check. It includes screenshots marked outdated when that information is available.
+
+Expand the groups under **Excluded from this copy** to see which embeds, Originals, editing files and generated Image text sections stay behind.
+
+Select a line number to close the export and jump to that part of the guide. **Back to options** keeps your layout. You can also **Cancel** or **Choose destination** directly from the report.
+
+> [!IMPORTANT]
+> A clean report can't certify privacy. Check the finished images and read your own text before sharing. A command in a code block can still contain an old password you redacted in a screenshot.
+
 ### Print a guide or prepare a PDF
 
 Run **Export documentation for print** to start with one still per Frame. Choose a destination, open the exported folder as a vault in Obsidian, then open the copied note and choose **More options → Export to PDF**. The copy works with the plugin disabled.
