@@ -197,6 +197,26 @@ Every read, including warm-up, uses only the visible pixels inside any Text reco
 Returning excluded text on **any** read fails the command and invalidates that path’s total.
 The benchmark never substitutes Tesseract for a failed Windows run. The plugin’s fallback is unchanged.
 
+#### Check the 3× Windows scale cap
+
+For the [scale cap follow-up](docs/ocr-windows-scale-cap.md), run both orders on the same Windows
+device. Install English and German Windows OCR support and the locked dependencies first.
+
+```sh
+npm run benchmark:ocr:compare -- --scale-cap
+npm run benchmark:ocr:compare -- --scale-cap --reverse
+```
+
+These runs compare current Windows OCR, the unrestricted 3× cap, a selective 3× cap and bundled
+Tesseract on the same 26 Screenshots. Selective scaling raises the cap only for English-only
+reads when the whole input, including any repeated area edges, fits the 4000 px target at 3×.
+The plugin still uses its existing settings.
+
+Keep both `ocr-benchmark/out/scale-cap.md` and `ocr-benchmark/out/scale-cap-reversed.md` for each
+device. Check the Windows build, processor, selected languages and revision in each report.
+Compare each path with the Windows OCR column in the **same run**. Inspect both orders separately
+before combining times. An incomplete total cannot establish a speedup or a quality improvement.
+
 ### Baseline
 
 Recognition version 7 keeps the automatic page layout, text-height scaling, dark-theme preparation and noise

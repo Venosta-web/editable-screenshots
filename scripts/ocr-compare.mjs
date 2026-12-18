@@ -13,18 +13,20 @@ import { comparisonCases, comparisonTables, windowsUnavailable } from './ocr-com
 const require = createRequire(import.meta.url);
 const folder = new URL('../tests/fixtures/ocr/', import.meta.url);
 const manifest = async name => JSON.parse(await readFile(new URL(name, folder), 'utf8'));
-const { values: { candidates, reverse } } = parseArgs({
-  options: { candidates: { type: 'boolean' }, reverse: { type: 'boolean' } },
+const { values: { candidates, reverse, 'scale-cap': scaleCap } } = parseArgs({
+  options: { candidates: { type: 'boolean' }, reverse: { type: 'boolean' }, 'scale-cap': { type: 'boolean' } },
 });
-if (reverse && !candidates) throw new Error('--reverse needs --candidates');
+if (candidates && scaleCap) throw new Error('Choose either --candidates or --scale-cap');
+if (reverse && !candidates && !scaleCap) throw new Error('--reverse needs --candidates or --scale-cap');
 const cases = comparisonCases(await manifest('quality-cases.json'), await manifest('cases.json'),
-  candidates ? await manifest('exact-cases.json') : []);
+  candidates || scaleCap ? await manifest('exact-cases.json') : []);
 
 // Vary one Windows preparation setting at a time, then both. Leave the two plugin defaults untouched.
 const paths = [{ name: 'Windows OCR', windows: true }];
+if (candidates || scaleCap) paths.push({ name: '3× cap', windows: true, prepare: { ...windowsPrepare, maxScale: 3 } });
+if (scaleCap) paths.push({ name: 'Selective 3×', windows: true, selective: true });
 if (candidates) {
   paths.push(
-    { name: '3× cap', windows: true, prepare: { ...windowsPrepare, maxScale: 3 } },
     { name: 'Invert dark', windows: true, prepare: { ...windowsPrepare, invertDark: true } },
     { name: 'Both', windows: true, prepare: { ...windowsPrepare, maxScale: 3, invertDark: true } },
   );
@@ -70,7 +72,7 @@ try {
 }
 const unavailable = error => ({ error, scores: new Map(), missed: [] });
 
-function run({ windows, prepare }, cases, images) {
+function run({ windows, prepare, selective }, cases, images) {
   if (windows) {
     if (process.platform !== 'win32') return unavailable('Windows OCR requires Windows');
     const reason = windowsUnavailable(cases[0].languages, available);
@@ -80,7 +82,7 @@ function run({ windows, prepare }, cases, images) {
   }
   return new Promise(resolve => {
     const worker = new Worker(new URL('./ocr-compare-worker.mjs', import.meta.url), {
-      workerData: { windows, prepare, cases, images },
+      workerData: { windows, prepare, selective, cases, images },
     });
     const timer = setTimeout(() => {
       resolve(unavailable('engine timed out'));
@@ -112,6 +114,7 @@ for (const [order, fixtures] of Map.groupBy(cases, entry => entry.languages.join
 const report = [
   '# Windows OCR and bundled Tesseract', '',
   `- ${os.version()} (build ${os.release()}), ${os.arch()}, Node ${process.version}`,
+  ...(scaleCap ? [`- Processor — ${os.cpus()[0]?.model ?? 'unknown'}`] : []),
   `- Editable Screenshots ${require('../package.json').version}, revision \`${pluginRevision()}\`, Recognition version ${recognitionVersion}`,
   `- Windows OCR languages available — ${available ? available.join(', ') || 'none' : 'unavailable'}`,
   `- Tesseract.js ${tesseractVersion ?? 'unavailable'}, ${languageDataRelease}`,
@@ -121,9 +124,14 @@ const report = [
     'enable dark-theme preparation or do both. Tesseract uses its own plugin defaults.',
     'Each language group runs in column order. Excluded text on any read invalidates that total.', '',
   ] : []),
+  ...(scaleCap ? [
+    'The 3× cap applies to all Windows inputs. Selective 3× raises the cap only for English-only reads',
+    'when the entire prepared image fits the 4000 px target at 3×. All other inputs use the Windows defaults.',
+    'Each language group runs in column order. Excluded text on any read invalidates that total.', '',
+  ] : []),
   comparisonTables(groups), '',
 ].join('\n');
 await mkdir('ocr-benchmark/out', { recursive: true });
-const filename = reverse ? 'candidates-reversed' : candidates ? 'candidates' : 'comparison';
-await writeFile(`ocr-benchmark/out/${filename}.md`, report);
+const filename = scaleCap ? 'scale-cap' : candidates ? 'candidates' : 'comparison';
+await writeFile(`ocr-benchmark/out/${filename}${reverse ? '-reversed' : ''}.md`, report);
 console.log(report);
