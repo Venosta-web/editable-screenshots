@@ -5,6 +5,8 @@ import type { AnnotationLayout, PresetLibrary } from './annotationPresets';
 import { PresetModal } from './presetModal';
 import type { EditorPreferences } from './editorPreferences';
 import { EditorToolbar } from './editorToolbar';
+import { ComparisonControls } from './comparisonControls';
+import { ComparisonChanged } from './comparisonSources';
 import { CaptionDestinationChanged, CaptionInsertFailed, type Caption, type CaptionDestination } from './caption';
 import type { InstructionFormat } from './instructions';
 import type { DocumentationTemplate } from './documentationTemplates';
@@ -259,6 +261,7 @@ export class EditorView {
   private noTextAreaText!: HTMLSpanElement;
   private unsavedBadge!: HTMLSpanElement;
   private filmstrip!: HTMLDivElement;
+  private comparisonControls?: ComparisonControls;
   private replaceButton!: HTMLButtonElement;
   private preview!: HTMLDivElement;
   private previewText!: HTMLSpanElement;
@@ -403,6 +406,13 @@ export class EditorView {
       return;
     }
     this.session = new EditSession(shots, (shot) => this.host.copyFrame(shot));
+    if (shots.comparison) {
+      const row = this.filmstrip.parentElement!;
+      row.querySelector<HTMLElement>('.editable-screenshots-add-frame')?.hide();
+      this.filmstrip.setAttribute('aria-label', this.t.comparisonEdit);
+      this.comparisonControls = new ComparisonControls(row, this.session, this.t,
+        () => this.updateControls(), this.app, () => this.host.style());
+    }
     // A hidden Originals folder may keep the sequence record out of the command palette's file index.
     if (this.host.initialAction === 'replace' && !this.session.canReplace) {
       new Notice(this.t.replaceStillOnly);
@@ -559,7 +569,7 @@ export class EditorView {
   }
 
   private get outputType(): string {
-    return this.frames.length > 1 ? 'image/webp' : imageType(this.host.name);
+    return this.session?.comparison ? 'image/png' : this.frames.length > 1 ? 'image/webp' : imageType(this.host.name);
   }
 
   private openMargins(): void {
@@ -719,7 +729,7 @@ export class EditorView {
     if (tool.id === 'select') hint += ` ${t.selectKeysHint}`;
     else if (tool.id !== 'crop' && tool.id !== 'extract') hint += ` ${t.placeKeysHint}`;
     if (tool.id === 'pixelate') hint += ` ${this.host.pixelation() === 'secure' ? t.pixelateSecureHint : t.pixelateReversibleHint}`;
-    const frame = this.frames.length > 1 ? `${t.frameLabel(this.current + 1, this.frames.length)} · ` : '';
+    const frame = this.frames.length > 1 ? `${this.viewLabel(this.current)} · ` : '';
     if (this.single?.type === 'magnifier') {
       this.status.setText(frame + t.magnifierHint);
       return;
@@ -1541,17 +1551,20 @@ export class EditorView {
     });
   }
 
+  private viewLabel(index: number): string {
+    return this.session?.comparison ? this.t.comparisonSide(index + 1) : this.t.frameLabel(index + 1, this.frames.length);
+  }
+
   // Drawn again after every change, so each thumbnail shows its Frame's marks and the numbers that continue across them.
   private updateFilmstrip(): void {
     if (!this.filmstrip) return;
-    const { t } = this;
     const focused = this.filmstrip.contains(this.filmstrip.ownerDocument.activeElement);
     this.filmstrip.empty();
     const style = this.host.style();
     for (const [index, frame] of this.frames.entries()) {
-      const label = t.frameLabel(index + 1, this.frames.length);
+      const label = this.viewLabel(index);
       const thumb = this.filmstrip.createEl('button', {
-        cls: 'editable-screenshots-thumb', attr: { type: 'button', 'aria-label': label, draggable: 'true' },
+        cls: 'editable-screenshots-thumb', attr: { type: 'button', 'aria-label': label, draggable: String(!this.comparisonControls) },
       });
       thumb.toggleClass('is-current', index === this.current);
       thumb.setAttribute('aria-pressed', String(index === this.current));
@@ -1572,6 +1585,7 @@ export class EditorView {
         if (index !== this.current) this.showFrame(index);
         thumb.focus();
       });
+      if (this.comparisonControls) continue;
       thumb.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         this.frameMenu(index).showAtMouseEvent(event);
@@ -1595,7 +1609,8 @@ export class EditorView {
       thumb.addEventListener('dragend', () => { this.dragged = null; });
     }
     if (focused) (this.filmstrip.children[this.current] as HTMLElement | undefined)?.focus();
-    this.intervalSetting.toggle(this.frames.length > 1);
+    this.comparisonControls?.update();
+    this.intervalSetting.toggle(this.frames.length > 1 && !this.comparisonControls);
     if (this.intervalInput.ownerDocument.activeElement !== this.intervalInput) this.intervalInput.value = String(this.interval / 1000);
   }
 
@@ -1678,7 +1693,8 @@ export class EditorView {
     if (event.defaultPrevented || this.labelModal || !this.state || this.drag || this.saving || this.readingImage ||
         this.addingNoteFrames || isInputTarget(event.target)) return;
     const image = takePastedImage(event, 'frame');
-    if (image) void this.addFrame(image.blob);
+    if (image && this.comparisonControls) new Notice(this.t.comparisonStill);
+    else if (image) void this.addFrame(image.blob);
     else if (this.host.markClipboard.matches(event.clipboardData)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1733,6 +1749,10 @@ export class EditorView {
   }
 
   private chooseFrameSource(): void {
+    if (this.comparisonControls) {
+      new Notice(this.t.comparisonStill);
+      return;
+    }
     if (!this.state || this.saving || this.addingNoteFrames || this.framePicker) return;
     const taken = this.session!.takenFingerprints();
     this.framePicker = new FramePicker(this.app, this.t, () => this.host.noteImages(), taken, (choice) => {
@@ -1993,6 +2013,7 @@ export class EditorView {
     } catch (error) {
       console.error('Editable Screenshots: save did not complete', error);
       const reason = error instanceof CaptionInsertFailed ? this.t.captionInsertFailed
+        : error instanceof ComparisonChanged ? this.t.comparisonChanged
         : error instanceof CaptionDestinationChanged ? this.t.captionChanged
         : error instanceof EmbedChanged ? this.t.usageAmbiguous
         : error instanceof PasteDestinationChanged ? this.t.pasteDestinationChanged
@@ -2067,6 +2088,7 @@ export class EditorView {
     this.surface.rootEl.removeEventListener('paste', this.onPaste);
     this.surface.rootEl.removeEventListener('keydown', this.onKey);
     this.framePicker?.close();
+    this.comparisonControls?.close();
     this.replacementPicker?.close();
     this.stepNumberModal?.close();
     this.marginModal?.close();

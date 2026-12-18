@@ -2,6 +2,7 @@
 // with a tag in place of pixels, so the real WebP mux accepts its Frames and a test can read back what was drawn.
 import { canvasOf, pixelations, type Annotations } from '../../src/marks';
 import type { FramePlacement, Renderer } from '../../src/store/ports';
+import { comparisonLayout, originalLayout, pair, type Comparison, type ComparisonView, type Pair } from '../../src/comparison';
 
 const ascii = (text: string) => [...text].map((character) => character.charCodeAt(0));
 
@@ -55,6 +56,26 @@ export class FakeRenderer implements Renderer {
     this.check('decode');
     const { tag, width, height } = readFake(bytes);
     return { tag, width, height, close() {} } as unknown as ImageBitmap;
+  }
+
+  async pack(images: Pair<ImageBitmap>): Promise<ArrayBuffer> {
+    this.check('pack');
+    const { width, height } = originalLayout(images);
+    return fakeImage(JSON.stringify(images.map(image => (image as FakeBitmap).tag)), width, height).buffer;
+  }
+
+  async unpack(bytes: ArrayBuffer, sizes: Pair<{ width: number; height: number }>): Promise<Pair<ImageBitmap>> {
+    this.check('unpack');
+    const tags = JSON.parse(readFake(bytes).tag) as string[];
+    return pair(await Promise.all(sizes.map(({ width, height }, i) => this.decode(fakeImage(tags[i]!, width, height).buffer))));
+  }
+
+  async renderComparison(views: Pair<ComparisonView>, comparison: Comparison) {
+    this.check('renderComparison');
+    const images = await Promise.all(views.map(async v => readFake(await this.renderShot(v.image, v.state))));
+    const { width, height, positions } = comparisonLayout(pair(images), comparison, (text, size) => text.length * size / 2);
+    const bytes = fakeImage(JSON.stringify([comparison, ...images.map(i => i.tag)]), width, height).buffer;
+    return { bytes, offsets: pair(positions.map(({ x, y }) => ({ x, y }))) };
   }
 
   async renderShot(image: ImageBitmap, state: Annotations): Promise<ArrayBuffer> {

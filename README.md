@@ -25,7 +25,7 @@ When you save an edited screenshot for the first time, the plugin keeps two file
 
 Both carry the image's name. A [Screenshot sequence](#screenshot-sequences) keeps a folder named `<image>.frames` there instead, with each Frame's Original and one `sequence.json` for all of them. Renaming the image in Obsidian renames them as well. Deleting it moves them to the trash Obsidian is set to use (**Files and links → Deleted files**).
 
-To restore the Original for a still, clear all marks, the crop, canvas margins and any Text recognition areas. Reset the starting number to 1 and save. This removes the separate editing files. Pixels covered by saved redactions or Secure pixelation stay covered.
+To restore the Original for a single view, clear all marks, the crop, canvas margins and any Text recognition areas. Reset the starting number to 1 and save. This removes the separate editing files. Pixels covered by saved redactions or Secure pixelation stay covered. A [comparison](#compare-two-screenshots) keeps both views editable even when you remove all marks.
 
 The fingerprint lets the plugin find the Original again when the name no longer leads to it:
 
@@ -305,6 +305,23 @@ portable exports skip them.
 > each capture. Open **Versions to review** in the sidebar and preview each flagged version.
 > Check the whole image and every Frame. Only choose **Mark checked** if that version is safe to
 > reuse. Check separate attachments, backups and previously shared exports independently.
+
+## Compare two screenshots
+
+1. Put the cursor on a blank line in a note and run **Create screenshot comparison** from the
+   command palette. Choose two still images from the vault. To compare a screenshot with an earlier
+   capture, choose the same file twice and select a named version for one view. Check flagged
+   versions in **Review and versions** before reusing them.
+2. Select either thumbnail to edit that view’s caption, marks and crop. The editor starts with
+   **Side by side** for tall dialogs and **Stacked** for wide windows. Change the layout at any time.
+3. Use **Preview comparison** to check the whole image. Click the preview to inspect it at actual
+   size. Choose **Save** to insert a new PNG. Both views appear together in print and portable exports.
+4. Open **Edit screenshot** on the comparison to change either view later.
+
+The comparison starts from the finished images. Existing crops and marks on each input are part
+of its pixels. The two inputs stay unchanged. Later edits to a source, including redactions, do
+not update existing comparisons. Check each copy before sharing. The comparison’s Original holds
+both views before any additional cropping and can contain pixels hidden by Reversible pixelation.
 
 ## Review a guide
 

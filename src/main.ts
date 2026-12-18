@@ -4,7 +4,9 @@ import {
 } from 'obsidian';
 import { EditButton, type EmbeddedScreenshot } from './editButton';
 import { CaptionDestinationChanged, CaptionInsertFailed, locateCaption, prepareCaption, type Caption } from './caption';
-import { draftScreenshot, takePastedImage } from './draft';
+import { draftAttachment, draftScreenshot, takePastedImage, type Destination } from './draft';
+import { ComparisonPicker } from './comparisonPicker';
+import { loadComparison, verifySources } from './comparisonSources';
 import { ScreenshotEditor, type EditorHost, type NoteImage, type NoteImageGroup } from './editor';
 import { EditorPreferences } from './editorPreferences';
 import { EmbedChanged, saveLocalEdit, type EditScope } from './editScope';
@@ -82,6 +84,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   preferences!: EditorPreferences;
   private readonly markClipboard = new MarkClipboard();
   private editor: ScreenshotEditor | null = null;
+  private comparisonPicker?: ComparisonPicker;
   private guide: GuideReview | null = null;
   private documentation?: DocumentationModal;
   private exporting?: ExportModal;
@@ -175,6 +178,33 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.registerEvent(this.app.metadataCache.on('resolved', () => this.editor?.refreshUsage()));
     this.registerEvent(this.app.metadataCache.on('changed', (file) => this.imageText.noteChanged(file.path)));
 
+    this.addCommand({
+      id: 'create-screenshot-comparison', name: t.createComparison,
+      editorCheckCallback: (checking, editor, info) => {
+        const note = info.file;
+        if (!note || this.editor || this.guide || this.documentation || this.preparing || this.comparisonPicker) return false;
+        if (checking) return true;
+        const target = this.draftDestination(editor, info, note);
+        this.comparisonPicker = new ComparisonPicker(this.app, t, this.store, sources => {
+          this.comparisonPicker = undefined;
+          if (!sources) return;
+          if (!target.current()) {
+            new Notice(t.pasteDestinationChanged);
+            return;
+          }
+          const draft = draftAttachment('png', note.basename, this.store, target, () => verifySources(this.store, sources));
+          this.openEditor({
+            ...draft,
+            load: () => loadComparison(this.store, sources, t.comparisonCaptions),
+            save: async (edited, _unchanged, _scope, caption) => { this.pastedFiles.add(await draft.save(edited, caption)); },
+            noteImages: async () => [],
+            caption: { note: note.path, prefix: draft.captionPrefix },
+          });
+        });
+        this.comparisonPicker.open();
+        return true;
+      },
+    });
     for (const [id, name, initialAction] of [
       ['edit-screenshot', t.editScreenshot, undefined],
       ['write-screenshot-caption', t.writeCaption, 'caption'],
@@ -321,6 +351,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
   }
 
   override onunload(): void {
+    this.comparisonPicker?.close();
     this.exporting?.close();
     this.documentation?.close();
     this.guide?.close();
@@ -567,11 +598,24 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
       new Notice(strings().pasteFailed);
       return;
     }
+    const notePath = note.path;
+    const insertion = { note: notePath, ...editor.getCursor('from') };
+    const draft = draftScreenshot(image.blob, image.extension, this.settings.renamePasted ? note.basename : null,
+      this.store, this.draftDestination(editor, info, note));
+    this.openEditor({
+      ...draft,
+      caption: { note: notePath, prefix: draft.captionPrefix },
+      suggestStep: () => stepSuggestion(this.embeds, this.store, editor.getValue(), insertion),
+      save: async (edited, _unchanged, _scope, caption) => { this.pastedFiles.add(await draft.save(edited, caption)); },
+      noteImages: () => this.noteFrameImages(null, notePath),
+    });
+  }
+
+  private draftDestination(editor: Editor, info: MarkdownFileInfo, note: TFile): Destination {
     const { vault, fileManager } = this.app;
     const notePath = note.path;
     const viewEditor = info.editor;
-    const insertion = { note: notePath, ...editor.getCursor('from') };
-    const draft = draftScreenshot(image.blob, image.extension, this.settings.renamePasted ? note.basename : null, this.store, {
+    return {
       editor,
       current: () => info.file === note && (!viewEditor || info.editor === editor) && vault.getFileByPath(notePath) === note,
       availablePath: (name) => fileManager.getAvailablePathForAttachment(name, notePath),
@@ -583,14 +627,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
         if (!file) throw new Error('The saved attachment could not be found');
         return fileManager.generateMarkdownLink(file, notePath);
       },
-    });
-    this.openEditor({
-      ...draft,
-      caption: { note: notePath, prefix: draft.captionPrefix },
-      suggestStep: () => stepSuggestion(this.embeds, this.store, editor.getValue(), insertion),
-      save: async (edited, _unchanged, _scope, caption) => { this.pastedFiles.add(await draft.save(edited, caption)); },
-      noteImages: () => this.noteFrameImages(null, notePath),
-    });
+    };
   }
 
   // Right-click on an embedded image in reading view or live preview.

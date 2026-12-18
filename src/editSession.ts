@@ -2,6 +2,7 @@
 // the interval and which Frame is shown, and every Shot it was given, so Undo can bring back a deleted Frame.
 // Nothing here touches Obsidian or the DOM: the editor draws, the session remembers.
 import { appendItems, duplicateSelection, selectedItems } from './markSelection';
+import type { Comparison } from './comparison';
 import type { AnnotationLayout } from './annotationPresets';
 import { sides, type Margins } from './margins';
 import { cropOf, markVisible, shotUnit, stepNumbers, type Annotations, type Item, type Rect, type StepMark } from './marks';
@@ -21,6 +22,7 @@ export interface Gesture {
 }
 
 interface Snapshot {
+  comparison?: Comparison;
   frames: [number, Annotations][];
   /** Indexes of pasted marks and Text areas per Frame. These stay in the editor's history. */
   pasted: number[][];
@@ -45,6 +47,7 @@ export class EditSession {
   private shown = 0;
   private wait: number;
   private start: number;
+  private pair?: Comparison;
   private history: HistoryEntry[] = [];
   /** States undone since the last change, for Redo. */
   private future: HistoryEntry[] = [];
@@ -67,6 +70,7 @@ export class EditSession {
    */
   constructor(loaded: LoadedScreenshot, private readonly copyFrame: (shot: Shot) => Shot) {
     this.still = loaded.still;
+    this.pair = structuredClone(loaded.comparison);
     this.list = loaded.frames.map((shot) => ({ shot: this.hold(shot), state: shot.state }));
     this.wait = loaded.interval;
     this.start = loaded.startingNumber ?? 1;
@@ -90,6 +94,16 @@ export class EditSession {
   /** How long each Frame shows, in milliseconds. */
   get interval(): number {
     return this.wait;
+  }
+
+  get comparison(): Comparison | undefined { return this.pair; }
+
+  setLayout(layout: Comparison['layout']): void {
+    if (this.pair) this.change(() => { this.pair!.layout = layout; });
+  }
+
+  setCaption(value: string): void {
+    if (this.pair) this.change(() => { this.pair!.captions[this.shown] = value; });
   }
 
   /** What saving would write differs from what was loaded. */
@@ -268,7 +282,7 @@ export class EditSession {
   }
 
   setInterval(interval: number): void {
-    if (interval !== this.wait) this.change(() => { this.wait = interval; });
+    if (!this.pair && interval !== this.wait) this.change(() => { this.wait = interval; });
   }
 
   get startingNumber(): number { return this.start; }
@@ -297,7 +311,7 @@ export class EditSession {
 
   /** Moves a Frame and shows it. False when it would not move. */
   moveFrame(from: number, to: number): boolean {
-    if (from === to || to < 0 || to >= this.list.length || !this.list[from]) return false;
+    if (this.pair || from === to || to < 0 || to >= this.list.length || !this.list[from]) return false;
     this.change(() => {
       const [frame] = this.list.splice(from, 1);
       this.list.splice(to, 0, frame!);
@@ -308,6 +322,7 @@ export class EditSession {
 
   /** Adds a copy after a Frame, with the same Original and its own copy of the marks, and shows it. */
   duplicateFrame(index: number): void {
+    if (this.pair) return;
     const frame = this.list[index];
     if (!frame) return;
     const shot = this.hold(this.copyFrame(frame.shot));
@@ -321,7 +336,7 @@ export class EditSession {
 
   /** Deletes a Frame, but never the last one. False when nothing was deleted. */
   deleteFrame(index: number): boolean {
-    if (this.list.length < 2 || !this.list[index]) return false;
+    if (this.pair || this.list.length < 2 || !this.list[index]) return false;
     this.change(() => this.list.splice(index, 1));
     this.show(Math.min(index, this.list.length - 1));
     return true;
@@ -329,7 +344,7 @@ export class EditSession {
 
   /** Adds new Frames after the current one and shows the first. Their images are the session's to close. */
   insertFrames(shots: Shot[]): void {
-    if (!shots.length) return;
+    if (this.pair || !shots.length) return;
     const frames = shots.map((shot) => ({ shot: this.hold(shot), state: shot.state }));
     const index = this.shown + 1;
     this.change(() => this.list.splice(index, 0, ...frames));
@@ -358,6 +373,7 @@ export class EditSession {
     for (const { shot } of this.list) this.images.add(shot.image);
     const frames = this.list.map(({ shot, state }) => ({ shot, state: structuredClone(state) }));
     const edited: EditedScreenshot = { frames, interval: this.wait, ...numbering(this.start) };
+    if (this.pair) edited.comparison = structuredClone(this.pair);
     if (this.list.some(({ shot }) => this.replacements.has(shot))) edited.replacement = this.still;
     return edited;
   }
@@ -390,8 +406,8 @@ export class EditSession {
     return JSON.stringify(this.content());
   }
 
-  private content(): Pick<Snapshot, 'frames' | 'interval' | 'startingNumber'> {
-    return { frames: this.list.map(({ shot, state }) => [this.keys.get(shot)!, state]), interval: this.wait, startingNumber: this.start };
+  private content(): Pick<Snapshot, 'frames' | 'interval' | 'startingNumber' | 'comparison'> {
+    return { frames: this.list.map(({ shot, state }) => [this.keys.get(shot)!, state]), interval: this.wait, startingNumber: this.start, comparison: this.pair };
   }
 
   // For Undo: the content, and the Frame shown, so undoing a change goes back to the Frame it was made on. Undo and
@@ -403,7 +419,8 @@ export class EditSession {
   }
 
   private restore({ snapshot, drafts }: HistoryEntry): void {
-    const { frames, interval, startingNumber, current, pasted } = JSON.parse(snapshot) as Snapshot;
+    const { frames, interval, startingNumber, current, pasted, comparison } = JSON.parse(snapshot) as Snapshot;
+    this.pair = comparison;
     this.list = frames.map(([key, state], index) => {
       const items = [...state.marks, ...state.textAreas];
       for (const i of pasted[index]!) this.pasted.add(items[i]!);
@@ -423,6 +440,6 @@ function currentOf({ snapshot }: HistoryEntry): number {
 
 // The content part of a snapshot, in the same form `contentKey` gives.
 function contentOf({ snapshot }: HistoryEntry): string {
-  const { frames, interval, startingNumber } = JSON.parse(snapshot) as Snapshot;
-  return JSON.stringify({ frames, interval, startingNumber });
+  const { frames, interval, startingNumber, comparison } = JSON.parse(snapshot) as Snapshot;
+  return JSON.stringify({ frames, interval, startingNumber, comparison });
 }

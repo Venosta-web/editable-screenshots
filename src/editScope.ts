@@ -63,7 +63,7 @@ export async function saveLocalEdit(
   if (!store.isScreenshot(source) || !target.selected) throw new EmbedChanged();
   if (edited.replacement) await store.checkReplacement(source, edited.replacement);
   const dot = source.lastIndexOf('.');
-  const extension = edited.frames.length > 1 ? '.webp' : source.slice(dot);
+  const extension = !edited.comparison && edited.frames.length > 1 ? '.webp' : source.slice(dot);
   let copy: string;
   let number = 1;
   do {
@@ -77,7 +77,7 @@ export async function saveLocalEdit(
     return path && store.isScreenshot(path) ? path : null;
   };
   try {
-    await store.saveDraft(copy, { frames, interval: edited.interval, startingNumber: edited.startingNumber }, async () => {
+    await store.saveDraft(copy, { ...edited, frames }, async () => {
       if (edited.replacement) await store.checkReplacement(source, edited.replacement);
       const changed = await notes.process(target.note, (text) => {
         const location = caption && locateCaption(text, target, source, resolve);

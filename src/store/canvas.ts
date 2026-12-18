@@ -1,6 +1,7 @@
 // The canvas, as the Screenshot store's Renderer.
-import type { Annotations } from '../marks';
-import { burnPixelation, reencode, renderFrame, renderShot, type MarkStyle } from '../render';
+import type { Annotations, Size } from '../marks';
+import { originalLayout, type Comparison, type ComparisonView, type Pair } from '../comparison';
+import { burnPixelation, drawComparison, encode, reencode, renderFrame, renderShot, type MarkStyle } from '../render';
 import type { FramePlacement, Renderer } from './ports';
 import { StoreError } from './store';
 
@@ -21,6 +22,46 @@ export class CanvasRenderer implements Renderer {
 
   decode(bytes: ArrayBuffer, type: string): Promise<ImageBitmap> {
     return createImageBitmap(new Blob([bytes], { type }));
+  }
+
+  pack(images: Pair<ImageBitmap>): Promise<ArrayBuffer> {
+    return drawing(async () => {
+      const { width, height, regions } = originalLayout(images);
+      const canvas = createEl('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error(failure);
+      for (const [i, image] of images.entries()) ctx.drawImage(image, regions[i]!.x, regions[i]!.y);
+      return encode(canvas, 'image/png', failure);
+    });
+  }
+
+  async unpack(bytes: ArrayBuffer, sizes: Pair<Size>): Promise<Pair<ImageBitmap>> {
+    const { width, height, regions } = originalLayout(sizes);
+    const sheet = await this.decode(bytes, 'image/png');
+    const cut = ({ x, y, w, h }: typeof regions[number]) => createImageBitmap(sheet, x, y, w, h);
+    let first: ImageBitmap | undefined;
+    try {
+      if (sheet.width !== width || sheet.height !== height) throw new StoreError('unreadable', 'Comparison size mismatch');
+      first = await cut(regions[0]);
+      return [first, await cut(regions[1])];
+    } catch (error) {
+      first?.close();
+      throw error;
+    } finally {
+      sheet.close();
+    }
+  }
+
+  async renderComparison(views: Pair<ComparisonView>, comparison: Comparison) {
+    const canvas = createEl('canvas');
+    try {
+      const offsets = drawComparison(canvas, views, comparison, this.style());
+      return { bytes: await encode(canvas, 'image/png', failure), offsets };
+    } catch (error) {
+      throw new StoreError(error instanceof RangeError ? 'canvas-size' : 'render', failure, { cause: error });
+    }
   }
 
   renderShot(image: ImageBitmap, state: Annotations, type: string, firstStep?: number): Promise<ArrayBuffer> {

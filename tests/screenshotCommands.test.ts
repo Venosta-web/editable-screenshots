@@ -84,6 +84,13 @@ it('plans an export from the active editor and reads finished attachments only o
 });
 
 describe('Screenshot commands at the cursor', () => {
+  it('can start a comparison at a blank line without opening or reading a source during command checks', async () => {
+    const { run, open, readBinary } = await setup();
+    expect(run('create-screenshot-comparison', '', true)).toBe(true);
+    expect(readBinary).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('offers the guide preview only for embedded screenshots and leaves the image editor closed when checking', async () => {
     const { open, run } = await setup();
     const id = 'use-documentation-template';

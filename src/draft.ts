@@ -26,7 +26,7 @@ export function takePastedImage(event: Paste, action: 'ordinary' | 'draft' | 'fr
   return null;
 }
 
-interface Destination {
+export interface Destination {
   editor: Pick<Editor, 'getValue' | 'getCursor' | 'transaction'>;
   /** The original editor is still editing the original note. */
   current(): boolean;
@@ -40,6 +40,16 @@ type DraftStore = Pick<ScreenshotStore, 'frameFromBytes' | 'isScreenshot' | 'can
 const samePosition = (a: EditorPosition, b: EditorPosition) => a.line === b.line && a.ch === b.ch;
 
 export function draftScreenshot(blob: Blob, extension: string, noteTitle: string | null, store: DraftStore, target: Destination) {
+  return {
+    ...draftAttachment(extension, noteTitle, store, target),
+    load: async (): Promise<ScreenshotFrames> => ({
+      frames: [await store.frameFromBytes(await blob.arrayBuffer(), blob.type)], interval: defaultInterval,
+    }),
+  };
+}
+
+export function draftAttachment(extension: string, noteTitle: string | null, store: DraftStore, target: Destination,
+  beforeWrite?: () => Promise<void>) {
   const { editor } = target;
   const markdown = editor.getValue();
   const from = { ...editor.getCursor('from') };
@@ -57,15 +67,12 @@ export function draftScreenshot(blob: Blob, extension: string, noteTitle: string
     name: `${base}.${extension}`,
     draft: true,
     captionPrefix: () => draftCaptionPrefix(markdown, from, to),
-    load: async (): Promise<ScreenshotFrames> => ({
-      frames: [await store.frameFromBytes(await blob.arrayBuffer(), blob.type)], interval: defaultInterval,
-    }),
     save: async (edited: ScreenshotFrames<EditedFrame>, caption?: Caption): Promise<string> => {
       checkDestination();
       if (caption && (!validCaption(caption) || caption.prefix !== draftCaptionPrefix(markdown, from, to))) {
         throw new CaptionDestinationChanged();
       }
-      const ext = edited.frames.length > 1 ? 'webp' : extension;
+      const ext = !edited.comparison && edited.frames.length > 1 ? 'webp' : extension;
       let path = await target.availablePath(`${base}.${ext}`);
       if (!store.isScreenshot(path)) throw new Error('Cannot save a Screenshot in an Originals folder');
       const folder = parentPath(path);
@@ -86,7 +93,7 @@ export function draftScreenshot(blob: Blob, extension: string, noteTitle: string
         const text = lines.join('\n');
         const cursor = { line: from.line + lines.length - 1, ch: caption?.prefix.length ?? 0 };
         editor.transaction({ changes: [{ from, to, text }], selection: { from: cursor } });
-      });
+      }, beforeWrite);
       return path;
     },
   };
