@@ -35,7 +35,7 @@ async function setup() {
     loadLocalStorage: () => null,
     vault: { on() {}, getFileByPath: file, readBinary },
     metadataCache: { on() {}, getFirstLinkpathDest: file },
-    workspace: { on() {}, onLayoutReady() {}, containerEl: { doc }, getActiveViewOfType: active },
+    workspace: { on() {}, onLayoutReady() {}, containerEl: { doc }, getActiveViewOfType: active, setActiveLeaf() {} },
   } as unknown as App;
   const plugin = new EditableScreenshots(app, {} as PluginManifest);
   const commands = vi.spyOn(plugin, 'addCommand');
@@ -56,7 +56,8 @@ it('plans an export from the active editor and reads finished attachments only o
   const command = registered.get('export-documentation')!.checkCallback!;
   expect(command(true)).toBe(false);
   const getValue = vi.fn(() => 'Unsaved ![[a.png]] ![[_originals/a.png]] ![[gone.jpg]]');
-  active.mockReturnValue({ file: { path: 'Guide.md' }, getMode: () => 'source', editor: { getValue } });
+  const editor = { getValue, setCursor: vi.fn(), scrollIntoView: vi.fn(), focus: vi.fn() };
+  active.mockReturnValue({ file: { path: 'Guide.md' }, getMode: () => 'source', editor });
   expect(command(true)).toBe(true);
   expect(ExportModal).not.toHaveBeenCalled();
   expect(command(false)).toBe(true);
@@ -70,6 +71,10 @@ it('plans an export from the active editor and reads finished attachments only o
   await host.read(exportPlan.images[0]!.source);
   expect(readBinary).toHaveBeenCalledExactlyOnceWith({ path: 'a.png' });
   host.closed();
+  const position = exportPlan.review.placeholders.get('gone.jpg')!;
+  host.returnToGuide(position);
+  expect(editor.setCursor).toHaveBeenCalledWith({ line: 0, ch: getValue().indexOf('![[gone.jpg]]') });
+  expect(editor.focus).toHaveBeenCalledOnce();
   expect(command(true)).toBe(true);
   const print = registered.get('export-documentation-for-print')!.checkCallback!;
   expect(print(false)).toBe(true);

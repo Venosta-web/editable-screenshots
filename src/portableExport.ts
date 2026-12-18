@@ -1,6 +1,6 @@
 import { baseName, isScreenshotPath } from './files';
 import type { Strings } from './i18n';
-import { containerPrefix, embedLinksAt, exportSource, type Resolve } from './imageText';
+import { containerPrefix, embedLinksAt, exportSource, type ExportSection, type Resolve } from './imageText';
 import type { ExportSequence, SequenceMode } from './sequenceExport';
 
 export interface PortableImage {
@@ -10,6 +10,11 @@ export interface PortableImage {
   sequence?: ExportSequence;
 }
 
+export interface ReviewPosition {
+  line: number;
+  ch: number;
+}
+
 export interface PortableExport {
   folder: string;
   markdown: string;
@@ -17,6 +22,13 @@ export interface PortableExport {
   mode: SequenceMode;
   missing: string[];
   excluded: string[];
+  /** Source locations for returning to this guide. Only markdown and images go to the destination. */
+  review: {
+    note: string;
+    locations: ReadonlyMap<string, ReviewPosition>;
+    placeholders: ReadonlyMap<string, ReviewPosition>;
+    sections: readonly ExportSection[];
+  };
 }
 
 // Make a single path component usable on Windows, macOS and Linux. Leave room for a suffix and extension.
@@ -78,17 +90,27 @@ export function prepareGuide(note: string, text: string, resolve: Resolve, origi
   t: Pick<Strings, 'exportMissingImage' | 'exportExcludedImage'>) {
   const originalLines = text.split(/\r?\n/);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
-  const { embeds, generated } = exportSource(originalLines);
-  const resolved = embeds.map(embed => ({ ...embed, path: resolve(embed.link) }));
+  const { embeds, generated, sections } = exportSource(originalLines);
+  // A raw link in this note can look identical to a different attachment's vault path.
+  const locations = new Map<string, ReviewPosition>(), placeholders = new Map<string, ReviewPosition>();
+  const resolved = embeds.map(embed => {
+    const { link, line, ch } = embed;
+    const path = resolve(link);
+    const blocked = privatePath(link, originalsFolder) || (path && (privatePath(path, originalsFolder) || !isScreenshotPath(path)));
+    if (blocked || !path) {
+      if (!placeholders.has(link)) placeholders.set(link, { line, ch });
+    } else if (!locations.has(path)) locations.set(path, { line, ch });
+    return { ...embed, path, blocked };
+  });
   return function planExport(mode: SequenceMode = 'animated', sequences?: ReadonlyMap<string, ExportSequence>): PortableExport {
     const lines = originalLines.slice();
     const images = new Map<string, PortableImage>();
     const used = new Set<string>();
     const missing = new Set<string>(), excluded = new Set<string>();
     const replacements: { line: number; ch: number; length: number; replacement: string }[] = [];
-    for (const { line, ch, link, original, path } of resolved) {
+    for (const { line, ch, link, original, path, blocked } of resolved) {
       let result: PortableImage | string;
-      if (privatePath(link, originalsFolder) || (path && (privatePath(path, originalsFolder) || !isScreenshotPath(path)))) {
+      if (blocked) {
         excluded.add(link);
         result = t.exportExcludedImage;
       } else if (!path) {
@@ -116,6 +138,7 @@ export function prepareGuide(note: string, text: string, resolve: Resolve, origi
       folder: portableStem(baseName(note).replace(/\.md$/i, '')),
       markdown: lines.filter((_, i) => !generated.has(i)).join(newline),
       images: [...images.values()], mode, missing: [...missing], excluded: [...excluded],
+      review: { note, locations, placeholders, sections },
     };
   };
 }

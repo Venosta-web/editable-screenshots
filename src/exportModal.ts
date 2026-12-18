@@ -1,12 +1,15 @@
 import { Modal, Notice, setIcon, type App } from 'obsidian';
 import { exportFolder, fileError, IncompleteExport } from './exportFolder';
+import { reviewExport, type ReviewSource } from './exportReview';
+import { reviewPanel } from './exportReviewView';
 import type { Strings } from './i18n';
-import type { prepareGuide } from './portableExport';
+import type { prepareGuide, ReviewPosition } from './portableExport';
 import { IncompleteSequence, inspectSequences, type SequenceMode, type SequenceSource } from './sequenceExport';
 
-interface ExportHost extends SequenceSource {
+interface ExportHost extends SequenceSource, ReviewSource {
   mode: SequenceMode;
   guide(): Promise<ReturnType<typeof prepareGuide>>;
+  returnToGuide(position?: ReviewPosition): void;
   closed(): void;
 }
 
@@ -24,6 +27,7 @@ type PickerWindow = Window & {
 
 export class ExportModal extends Modal {
   private readonly controller = new AbortController();
+  private reviewing?: AbortController;
 
   constructor(app: App, private readonly t: Strings, private readonly host: ExportHost) {
     super(app);
@@ -37,7 +41,7 @@ export class ExportModal extends Modal {
   }
 
   private async prepare(): Promise<void> {
-    const { contentEl, t } = this;
+    const { contentEl: root, t } = this;
     const { signal } = this.controller;
     let guide, sequences;
     try {
@@ -45,14 +49,15 @@ export class ExportModal extends Modal {
       sequences = await inspectSequences(guide().images, this.host, signal);
     } catch (error) {
       if (signal.aborted) return;
-      contentEl.empty();
-      contentEl.createEl('p', { text: failure(t, error, t.exportReadFailed), attr: { role: 'alert' } });
-      contentEl.createDiv({ cls: 'modal-button-container' }).createEl('button', { text: t.cancel })
+      root.empty();
+      root.createEl('p', { text: failure(t, error, t.exportReadFailed), attr: { role: 'alert' } });
+      root.createDiv({ cls: 'modal-button-container' }).createEl('button', { text: t.cancel })
         .addEventListener('click', () => this.close());
       return;
     }
     if (signal.aborted) return;
-    contentEl.empty();
+    root.empty();
+    const contentEl = root.createDiv();
     let plan = guide(this.host.mode, sequences);
     contentEl.createEl('p', { text: t.exportDestination });
     const modes: SequenceMode[] = ['animated', 'stills', 'sheet'];
@@ -100,17 +105,54 @@ export class ExportModal extends Modal {
       }
       warnings.createDiv({ text: t.exportPlaceholders });
     }
-    const status = contentEl.createDiv({ attr: { role: 'status' } });
+    const review = root.createDiv({ cls: 'editable-screenshots-export-review' });
+    review.toggle(false);
+    const status = root.createDiv({ attr: { role: 'status' } });
     picker?.addEventListener('change', () => {
       if (picker.disabled) return;
       plan = guide(modes[picker.selectedIndex], sequences);
       status.empty();
       refresh();
     });
-    const actions = contentEl.createDiv({ cls: 'modal-button-container' });
+    const actions = root.createDiv({ cls: 'modal-button-container' });
     actions.createEl('button', { text: t.cancel }).addEventListener('click', () => this.close());
+    const inspect = actions.createEl('button', { text: t.exportReview });
     const choose = actions.createEl('button', { cls: 'mod-cta', text: t.exportChoose });
     const win: PickerWindow | null = contentEl.ownerDocument.defaultView;
+    const go = (position?: ReviewPosition) => {
+      this.close();
+      this.host.returnToGuide(position);
+    };
+    const title = this.titleEl.textContent;
+    const toggleReview = async () => {
+      const opening = !this.reviewing;
+      contentEl.toggle(!opening);
+      review.toggle(opening);
+      review.empty();
+      this.titleEl.setText(opening ? t.exportReview : title);
+      inspect.setText(opening ? t.exportOptions : t.exportReview);
+      status.setText(win?.showDirectoryPicker ? '' : t.exportPickerUnavailable);
+      root.scrollTop = 0;
+      if (!opening) {
+        this.reviewing?.abort();
+        this.reviewing = undefined;
+        choose.disabled = !win?.showDirectoryPicker;
+        return;
+      }
+      this.reviewing = new AbortController();
+      const scan = this.reviewing.signal;
+      choose.disabled = true;
+      const panel = reviewPanel(review, t, go);
+      try {
+        const report = await reviewExport(plan, this.host, scan);
+        if (!scan.aborted) panel.show(report);
+      } catch {
+        if (!scan.aborted) panel.failed();
+      } finally {
+        if (!scan.aborted) choose.disabled = !win?.showDirectoryPicker;
+      }
+    };
+    inspect.addEventListener('click', () => void toggleReview());
     if (!win?.showDirectoryPicker) {
       status.setText(t.exportPickerUnavailable);
       choose.disabled = true;
@@ -120,6 +162,8 @@ export class ExportModal extends Modal {
     const pick = win.showDirectoryPicker.bind(win);
     const run = async () => {
       choose.disabled = true;
+      inspect.disabled = true;
+      review.inert = true;
       status.empty();
       if (picker) picker.disabled = true;
       try {
@@ -136,6 +180,8 @@ export class ExportModal extends Modal {
           status.setText(failure(t, error, t.exportFailed));
         }
         choose.disabled = false;
+        inspect.disabled = false;
+        review.inert = false;
         if (picker) picker.disabled = false;
       }
     };
@@ -144,6 +190,7 @@ export class ExportModal extends Modal {
   }
 
   override onClose(): void {
+    this.reviewing?.abort();
     this.controller.abort();
     this.contentEl.empty();
     this.host.closed();

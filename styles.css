@@ -274,6 +274,56 @@
   margin-block: var(--size-4-1) var(--size-4-2);
 }
 
+.editable-screenshots-export-review {
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-review-limit {
+  display: flex;
+  gap: var(--size-4-2);
+  margin-block: var(--size-4-3);
+  padding: var(--size-4-3);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+}
+
+.editable-screenshots-review-limit svg {
+  color: var(--text-muted);
+}
+
+.editable-screenshots-review-results {
+  max-height: clamp(10rem, 90vh - 16rem, 50vh);
+  overflow-y: auto;
+}
+
+.editable-screenshots-export-review details {
+  padding-block: var(--size-4-2);
+  border-block-end: 1px solid var(--background-modifier-border);
+}
+
+.editable-screenshots-export-review summary {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-review-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  margin-block-start: var(--size-4-1);
+}
+
+.editable-screenshots-review-item button {
+  color: var(--text-accent);
+  flex-shrink: 0;
+  gap: var(--size-4-1);
+}
+
+.editable-screenshots-review-item svg {
+  --icon-size: var(--icon-xs);
+}
+
 /* Keep the selection in view while the author corrects a command. */
 .editable-screenshots-extract {
   flex-basis: 22rem;

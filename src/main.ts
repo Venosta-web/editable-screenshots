@@ -202,15 +202,27 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     ] as const) this.addCommand({
       id, name,
       checkCallback: (checking) => {
-        const note = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
-        if (!note || this.exporting || this.guide || this.editor || this.documentation || this.preparing) return false;
+        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (!view?.file || this.exporting || this.guide || this.editor || this.documentation || this.preparing) return false;
         if (checking) return true;
-        const { path } = note;
+        const { path } = view.file;
         this.exporting = new ExportModal(this.app, t, {
           mode,
           guide: async () => prepareGuide(path, this.notes.liveText(path) ?? await this.notes.read(path),
             (link) => this.notes.resolve(link, path), this.settings.originalsFolder, t),
           inventory: (source) => this.store.sequenceInventory(source),
+          inspect: (source, missing) => this.store.inspectForExport(source, missing),
+          returnToGuide: (position) => {
+            if (view.file?.path !== path) return;
+            this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
+            if (!position) return;
+            if (view.getMode() === 'source') {
+              const { editor } = view;
+              editor.setCursor(position);
+              editor.scrollIntoView({ from: position, to: position }, true);
+              editor.focus();
+            } else view.setEphemeralState({ line: position.line });
+          },
           read: (source) => this.storage.readScreenshot(source),
           closed: () => { this.exporting = undefined; },
         });
