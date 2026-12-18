@@ -1,4 +1,5 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
+import { comparisonLayout, fitsImage, pair, type Comparison, type ComparisonView, type Pair } from './comparison';
 import {
   canvasOf, clampRect, cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
   type Annotations, type HandlePoint, type Item, type LineMark, type Mark, type Rect, type TextArea,
@@ -341,11 +342,44 @@ function newCanvas(width: number, height: number, failure: string): { canvas: HT
   return { canvas, ctx };
 }
 
-async function encode(canvas: HTMLCanvasElement, type: string, failure: string): Promise<ArrayBuffer> {
+export async function encode(canvas: HTMLCanvasElement, type: string, failure: string): Promise<ArrayBuffer> {
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((result) => (result ? resolve(result) : reject(new Error(failure))), type, encodingQuality(type));
   });
   return blob.arrayBuffer();
+}
+
+/** Match the saved PNG in the print preview. Each side has its own canvas so a Crop, pixelation
+ * or Magnifier can never sample the neighbouring side or the caption. */
+export function drawComparison(canvas: HTMLCanvasElement, views: Pair<ComparisonView>, comparison: Comparison, style: MarkStyle) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('No comparison canvas');
+  const font = (size: number) => `600 ${size}px ${style.font}`;
+  const crops = views.map(({ state, image }) => canvasOf(state, image));
+  const layout = comparisonLayout(pair(crops.map(({ w, h }) => ({ width: w, height: h }))), comparison, (text, size) => {
+    ctx.font = font(size);
+    return ctx.measureText(text).width;
+  });
+  if (!fitsImage(layout)) throw new RangeError('Comparison too large');
+  canvas.width = layout.width;
+  canvas.height = layout.height;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.font = font(layout.fontSize);
+  ctx.textBaseline = 'middle';
+  for (const [i, { image, state, firstStep }] of views.entries()) {
+    const { x, y, width, height, left, top, lines } = layout.positions[i]!;
+    ctx.fillStyle = '#182431';
+    for (const [line, text] of lines.entries()) ctx.fillText(text, left, top + (line + 0.5) * layout.lineHeight);
+    const side = newCanvas(width, height, 'Cannot render comparison side');
+    drawShot(side.ctx, image, state, style, { view: crops[i]!, firstStep });
+    ctx.fillStyle = '#bdc6cf';
+    ctx.fillRect(x - 1, y - 1, width + 2, height + 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x, y, width, height);
+    ctx.drawImage(side.canvas, x, y);
+  }
+  return pair(layout.positions.map(({ x, y }) => ({ x, y })));
 }
 
 // The flattened image the note embeds: the crop with every visible mark drawn in.

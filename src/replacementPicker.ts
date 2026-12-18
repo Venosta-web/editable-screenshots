@@ -40,7 +40,7 @@ export class ReplacementPicker {
 }
 
 /** Search paths, including folders, without opening every image or reading any Originals. */
-class VaultImagePicker extends FuzzySuggestModal<TFile> {
+export class VaultImagePicker extends FuzzySuggestModal<TFile> {
   constructor(app: App, t: Strings, private readonly files: TFile[], private readonly choose: (file: ReplacementFile) => void) {
     super(app);
     this.setPlaceholder(t.chooseVaultImage);

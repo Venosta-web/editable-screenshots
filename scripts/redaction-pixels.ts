@@ -13,6 +13,7 @@ import { ScreenshotStore, type EditedFrame } from '../src/store/store';
 import { demuxFrames, isAnimatedImage } from '../src/webp';
 import { MemoryNotes } from '../tests/support/memoryNotes';
 import { MemoryStorage } from '../tests/support/memoryStorage';
+import { checkComparisonPixels } from './comparison-pixels';
 
 Object.assign(globalThis, { createEl: (tag: string) => document.createElement(tag) });
 const renderer = new CanvasRenderer(() => ({ font: 'sans-serif' }));
@@ -622,6 +623,7 @@ async function checkNamedVersions() {
 }
 
 async function run() {
+  checked += (await checkComparisonPixels()).length;
   await checkNamedVersions();
   await checkSequenceExport();
   await checkExtraction();

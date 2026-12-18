@@ -1,5 +1,6 @@
 // A Screenshot sequence: its Frames, their order and the interval, kept in `sequence.json` in the sequence's own
 // folder beside the Originals (ADR 0014). Nothing here touches Obsidian or the DOM.
+import { comparisonVersion, parseComparison } from './comparison';
 import {
   clampRect, recordVersion, readAnnotations, screenshotTextAreas, supportsAnnotations,
   type Annotations, type Point, type Rect, type Size,
@@ -52,6 +53,9 @@ export function supportsEditingFormat(text: string): boolean {
     record = JSON.parse(text);
   } catch {
     return false;
+  }
+  if (record && typeof record === 'object' && ('comparison' in record || ('version' in record && record.version === comparisonVersion))) {
+    return !!parseComparison(record);
   }
   if (!supportsAnnotations(record)) return false;
   const { frames } = record as { frames?: unknown };

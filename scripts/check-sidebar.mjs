@@ -175,3 +175,66 @@ export async function checkDetails(page) {
   assert.equal(await modal.getByLabel('Mark as outdated').isChecked(), false);
   await close();
 }
+
+// Use the checked version from checkDetails and another still, then edit the inserted PNG.
+export async function checkComparison(page) {
+  page.setDefaultTimeout(7500);
+  const command = await page.evaluate(() => {
+    const leaf = app.workspace.getLeavesOfType('markdown')[0];
+    app.workspace.setActiveLeaf(leaf, { focus: true });
+    leaf.view.editor.setCursor({ line: 1, ch: 0 });
+    return app.commands.executeCommandById('editable-screenshots:create-screenshot-comparison');
+  });
+  assert.ok(command);
+  const picker = page.locator('.es-comparison-sources');
+  for (const [i, name] of ['shot-0003.png', 'shot-0002.png'].entries()) {
+    const group = picker.getByRole('group', { name: 'View ' + (i + 1) });
+    await group.getByRole('button', { name: 'Choose image…' }).click();
+    await page.locator('.prompt-input').fill(name);
+    await page.locator('.suggestion-item').first().click();
+    if (!i) await group.getByLabel('Named versions').selectOption({ label: 'Before migration' });
+    await group.locator('img').waitFor();
+  }
+  await page.getByRole('button', { name: 'Edit comparison', exact: true }).click();
+  const editor = page.locator('.editable-screenshots-modal');
+  const caption = editor.locator('.es-comparison-caption input');
+  const layout = editor.getByLabel('Comparison layout');
+  await caption.fill('Old configuration');
+  await layout.selectOption('vertical');
+  assert.equal(await editor.getByRole('button', { name: 'Add frame' }).count(), 0);
+  const other = editor.getByRole('button', { name: 'View 2', exact: true });
+  await other.click();
+  assert.equal(await caption.inputValue(), 'After');
+  await caption.fill('New configuration');
+  await editor.getByRole('button', { name: 'Preview comparison' }).click();
+  const preview = page.locator('.es-comparison-preview');
+  await preview.locator('canvas').waitFor();
+  await page.keyboard.press('Escape');
+  await preview.waitFor({ state: 'hidden' });
+  const save = editor.getByRole('button', { name: /^Save \(/ });
+  await save.click();
+  await editor.waitFor({ state: 'hidden' });
+  const path = await page.evaluate(() => {
+    const leaf = app.workspace.getLeavesOfType('markdown')[0];
+    const plugin = app.plugins.plugins['editable-screenshots'];
+    const shot = plugin.embeds.atCursor(leaf.view.file.path, leaf.view.editor.getValue(), { line: 1, ch: 1 });
+    if (!shot) return '';
+    plugin.editScreenshot(app.vault.getFileByPath(shot.path));
+    return shot.path;
+  });
+  assert.match(path, /\.png$/);
+  assert.equal(await caption.inputValue(), 'Old configuration');
+  assert.equal(await layout.inputValue(), 'vertical');
+  await other.click();
+  assert.equal(await caption.inputValue(), 'New configuration');
+  await caption.fill('Updated configuration');
+  await save.click();
+  await editor.waitFor({ state: 'hidden' });
+  const result = await page.evaluate(async path => {
+    const store = app.plugins.plugins['editable-screenshots'].store;
+    const loaded = await store.load(path);
+    for (const frame of loaded.frames) frame.image.close();
+    return loaded.comparison;
+  }, path);
+  assert.deepEqual(result, { captions: ['Old configuration', 'Updated configuration'], layout: 'vertical' });
+}

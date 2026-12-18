@@ -1,6 +1,7 @@
 // The two seams below the Screenshot store: where files are kept, and how pixels are drawn. Obsidian and the canvas
 // fill them in the plugin; tests fill them with an in-memory vault and a renderer that only records what it drew.
-import type { Annotations } from '../marks';
+import type { Annotations, Point, Size } from '../marks';
+import type { Comparison, ComparisonView, Pair } from '../comparison';
 import type { StepStyle } from '../stepStyle';
 import type { Pixelation } from '../settings';
 
@@ -48,6 +49,10 @@ export interface FramePlacement {
 export interface Renderer {
   /** The image in `bytes`, for drawing and for its size. The caller closes it. */
   decode(bytes: ArrayBuffer, type: string): Promise<ImageBitmap>;
+  /** One lossless Original containing both independently editable sides. */
+  pack(images: Pair<ImageBitmap>): Promise<ArrayBuffer>;
+  unpack(bytes: ArrayBuffer, sizes: Pair<Size>): Promise<Pair<ImageBitmap>>;
+  renderComparison(views: Pair<ComparisonView>, comparison: Comparison): Promise<{ bytes: ArrayBuffer; offsets: Pair<Point> }>;
   /** The Screenshot as the note shows it: the crop with every visible mark drawn in, encoded as `type`. */
   renderShot(image: ImageBitmap, state: Annotations, type: string, firstStep?: number): Promise<ArrayBuffer>;
   /** One Frame of a Screenshot sequence as a still WebP the size of the whole canvas. */

@@ -1,8 +1,12 @@
-// The Screenshot store: everything kept in an Originals folder. A Screenshot is stored in one of two shapes, an
-// Original with its marks JSON or the Frames of a Screenshot sequence with their `sequence.json` (ADR 0014); callers
+// The Screenshot store: everything kept in an Originals folder. Stills and Comparisons use an
+// Original with its marks JSON, sequences use Frames with their `sequence.json` (ADR 0014); callers
 // never see which. It reads and writes only through a Storage and draws only through a Renderer.
 import { baseName, fileNamePart, imageType, isScreenshotPath, parentPath, pastedExtensions } from '../files';
 import { fingerprintOf } from '../fingerprint';
+import {
+  comparisonTextAreas, fitsImage, originalLayout, pair, readComparison, serializeComparison,
+  type Comparison, type ComparisonSide, type Pair,
+} from '../comparison';
 import { marginProblem } from '../margins';
 import {
   canvasOf, emptyAnnotations, pixelationKey, pixelations, readAnnotations, readRecord, redactions, screenshotTextAreas, serializeAnnotations,
@@ -74,6 +78,8 @@ export interface ScreenshotToRead {
 /** A Screenshot's Frames in order, a plain Screenshot's single one included, and how long each shows. */
 export interface ScreenshotFrames<F = Shot> {
   frames: F[];
+  /** Exactly two independent views composited into a static PNG. */
+  comparison?: Comparison;
   /** Omitted for the default start at 1. This belongs to the Screenshot, not an individual Frame. */
   startingNumber?: number;
   /** How long each Frame shows, in milliseconds. */
@@ -142,8 +148,12 @@ export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported
 
 // Check the destination, not the encoding of the individual Originals. A JPEG Frame in a
 // sequence can have transparent margins, but deleting all other Frames may change the output.
-function checkCanvases(path: string, frames: EditedFrame[]): void {
-  const type = frames.length > 1 ? 'image/webp' : imageType(path);
+function checkCanvases(path: string, { frames, comparison }: ScreenshotFrames<EditedFrame>): void {
+  if (comparison && (frames.length !== 2 || imageType(path) !== 'image/png'
+    || !fitsImage(originalLayout(pair(frames.map(f => f.shot.image)))))) {
+    throw new StoreError('canvas-size', 'Invalid Comparison dimensions or format');
+  }
+  const type = frames.length > 1 && !comparison ? 'image/webp' : imageType(path);
   for (const { state, shot } of frames) {
     const problem = marginProblem(state.margins, canvasOf(state, shot.image), type);
     if (problem) throw new StoreError(problem, 'Invalid Canvas margins for the output format');
@@ -159,6 +169,12 @@ export class StoreError extends Error {
 }
 
 const ready: Opened = { kind: 'ready' };
+
+function reversibleStill(text: string): boolean {
+  const comparison = readComparison(text);
+  if (comparison) return comparison.sides.some(side => !side.burned && pixelations(side.state).length);
+  return !readRecord(text).burned && !!pixelations(readAnnotations(text, { width: Infinity, height: Infinity })).length;
+}
 
 /** Read-only details for a single attachment in the export preview. Frame numbers start at one. */
 export interface ExportInspection {
@@ -194,16 +210,21 @@ export class ScreenshotStore {
 
   // Both records can coexist after an older editor has overwritten a sequence. Check both before allowing
   // an operation that can discard either, including conversion, restore and keeping an Outside edit.
-  private async editable(path: string): Promise<boolean> {
+  private async editable(path: string, comparison?: boolean): Promise<boolean> {
     const paths = this.originalPaths(path);
     for (const record of [paths.marks, framesPaths(paths)?.record]) {
-      if (record && await this.storage.exists(record) && !supportsEditingFormat(await this.storage.read(record))) return false;
+      if (!record || !await this.storage.exists(record)) continue;
+      const text = await this.storage.read(record);
+      if (!supportsEditingFormat(text)) return false;
+      const paired = !!readComparison(text);
+      if (paired && (record !== paths.marks || imageType(path) !== 'image/png')) return false;
+      if (comparison !== undefined && paired !== comparison) return false;
     }
     return true;
   }
 
-  private async requireEditable(path: string): Promise<void> {
-    if (!(await this.editable(path))) throw new StoreError('unsupported', 'Unsupported editing format');
+  private async requireEditable(path: string, comparison?: boolean): Promise<void> {
+    if (!(await this.editable(path, comparison))) throw new StoreError('unsupported', 'Unsupported editing format');
   }
 
   /**
@@ -283,6 +304,18 @@ export class ScreenshotStore {
     const bytes = written ? await this.storage.readBinary(paths.image) : await this.storage.readScreenshot(path);
     const marks = await this.storage.exists(paths.marks) ? await this.storage.read(paths.marks) : null;
     const record = written && marks ? readRecord(marks) : null;
+    const comparison = marks && readComparison(marks);
+    if (comparison) {
+      if (!written) throw new StoreError('unreadable', 'Missing Comparison Original');
+      const images = await this.renderer.unpack(bytes, comparison.sides);
+      const frames = images.map((image, i) => {
+        const { state, burned } = comparison.sides[i]!;
+        const stored = storedFrame({ id: null, written: true, bytes, type: 'image/png', savedMasks: JSON.stringify(redactions(state)) });
+        return { image, state, stored, burnedAreas: burned ? pixelationKey(state) : null, source: null };
+      });
+      const { layout, captions } = comparison;
+      return { frames, comparison: { layout, captions }, interval: defaultInterval, ...numbering(record?.startingNumber) };
+    }
     // open() has already matched a saved Fingerprint. Use the actual bytes for a legacy or unmarked still.
     const still: StillTarget = {
       path, marks, original: written ? await fingerprintOf(bytes) : null,
@@ -321,7 +354,9 @@ export class ScreenshotStore {
       if (!supportsEditingFormat(text)) return null;
       const record = readRecord(text);
       first = record.startingNumber ?? 1;
-      count = stepCount(readAnnotations(text, { width: Infinity, height: Infinity }));
+      const comparison = readComparison(text);
+      count = comparison ? comparison.sides.reduce((n, side) => n + stepCount(side.state), 0)
+        : stepCount(readAnnotations(text, { width: Infinity, height: Infinity }));
       fingerprint = record.fingerprint;
     }
     if (fingerprint && await fingerprintOf(await this.storage.readScreenshot(path)) !== fingerprint) return null;
@@ -377,8 +412,11 @@ export class ScreenshotStore {
       const data = dataOf(shot.stored);
       const key = JSON.stringify(masks);
       if (key === data.redacted) continue;
-      const bytes = await this.renderer.renderShot(shot.image, { ...emptyAnnotations(), marks: masks }, data.type);
-      shot.image = await this.decode(bytes, data.type);
+      // Comparison sides may have started as JPEGs. Avoid another lossy encode before packing the PNG.
+      const type = edited.comparison ? 'image/png' : data.type;
+      const bytes = await this.renderer.renderShot(shot.image, { ...emptyAnnotations(), marks: masks }, type);
+      shot.image = await this.decode(bytes, type);
+      data.type = type;
       data.bytes = bytes;
       data.written = false;
       data.redacted = key;
@@ -395,8 +433,8 @@ export class ScreenshotStore {
   async save(path: string, edited: EditedScreenshot): Promise<Saved> {
     const [first] = edited.frames;
     if (!first) return { path, frames: [] };
-    await this.requireEditable(path);
-    checkCanvases(path, edited.frames);
+    await this.requireEditable(path, !!edited.comparison);
+    checkCanvases(path, edited);
     // Earlier captures can show the same secret somewhere else. Mark them before any pixels change.
     const newMasks = edited.frames.some(({ shot, state }) => {
       const masks = redactions(state);
@@ -405,6 +443,18 @@ export class ScreenshotStore {
     if (newMasks && edited.replacement) await this.checkReplacement(path, edited.replacement);
     const reviewVersions = newMasks ? await this.details.flagEarlier(path) : 0;
     await this.redactOriginals(edited);
+    if (edited.comparison) {
+      const result = await this.renderComparison(edited, edited.comparison);
+      const paths = this.originalPaths(path);
+      await this.requireEditable(path, true);
+      await this.ensureFolder(paths.folder);
+      await this.storage.writeBinary(paths.image, result.original);
+      await this.storage.modifyScreenshot(path, result.rendered);
+      await this.requireEditable(path, true);
+      await this.storage.write(paths.marks, result.marks);
+      this.index?.entries.set(result.fingerprint, paths.marks);
+      return { path, frames: result.saved, reviewVersions };
+    }
     if (edited.frames.length > 1) return { ...await this.saveSequence(path, edited), reviewVersions };
     const { shot, state } = first;
     const data = dataOf(shot.stored);
@@ -463,6 +513,40 @@ export class ScreenshotStore {
     const stored = storedFrame({ id: null, written: true, bytes: original ?? data.bytes, type: data.type,
       savedMasks: JSON.stringify(redactions(state)) });
     return { ...shot, state, burnedAreas: burned ? pixelationKey(state) : null, stored };
+  }
+
+  private async renderComparison(edited: ScreenshotFrames<EditedFrame>, comparison: Comparison) {
+    const numbers = firstStepNumbers(edited.frames.map(f => f.state), edited.startingNumber);
+    const views = pair(edited.frames.map(({ shot, state }, i) => ({ image: shot.image, state, firstStep: numbers[i]! })));
+    const { bytes: rendered, offsets } = await this.renderer.renderComparison(views, comparison);
+    const sides = pair(edited.frames.map(({ shot, state }) => ({
+      width: shot.image.width, height: shot.image.height, state,
+      burned: !pixelations(state).length || shot.burnedAreas === pixelationKey(state),
+    })));
+    const original = await this.packComparison(pair(views.map(view => view.image)), sides, this.settings().pixelation === 'secure');
+    const fingerprint = await fingerprintOf(rendered);
+    const marks = serializeComparison({ ...comparison, sides, offsets }, fingerprint, edited.startingNumber);
+    const saved = edited.frames.map(({ shot, state }, i) => ({
+      ...shot, state, burnedAreas: sides[i]!.burned ? pixelationKey(state) : null,
+      stored: storedFrame({ id: null, written: true, bytes: original, type: 'image/png', savedMasks: JSON.stringify(redactions(state)) }),
+    }));
+    return { original, rendered, marks, fingerprint, saved };
+  }
+
+  /** Redactions were applied before rendering. Burn Secure pixelation separately for each side. */
+  private async packComparison(images: Pair<ImageBitmap>, sides: Pair<ComparisonSide>, secure: boolean): Promise<ArrayBuffer> {
+    const ready = pair(images);
+    try {
+      for (const [i, side] of sides.entries()) {
+        if (!secure || side.burned) continue;
+        const bytes = await this.renderer.burnPixelation(images[i]!, side.state, 'image/png');
+        ready[i] = await this.decode(bytes, 'image/png');
+        side.burned = true;
+      }
+      return await this.renderer.pack(ready);
+    } finally {
+      for (const [i, image] of ready.entries()) if (image !== images[i]) image.close();
+    }
   }
 
   private async renderSequence(edited: ScreenshotFrames<EditedFrame>) {
@@ -562,15 +646,21 @@ export class ScreenshotStore {
   }
 
   /** Render a paste or local copy before writing, create the attachment last, then update the note (ADRs 0020, 0023). */
-  async saveDraft(path: string, edited: ScreenshotFrames<EditedFrame>, insert: () => void | Promise<void>): Promise<void> {
+  async saveDraft(path: string, edited: ScreenshotFrames<EditedFrame>, insert: () => void | Promise<void>,
+    beforeWrite?: () => Promise<void>): Promise<void> {
     const first = edited.frames[0];
     if (!first) throw new Error('Empty screenshot draft');
-    checkCanvases(path, edited.frames);
+    checkCanvases(path, edited);
     await this.redactOriginals(edited);
     const paths = this.originalPaths(path);
     const files = new Map<string, ArrayBuffer | string>();
     let rendered: ArrayBuffer;
-    if (edited.frames.length > 1) {
+    if (edited.comparison) {
+      const result = await this.renderComparison(edited, edited.comparison);
+      files.set(paths.image, result.original);
+      files.set(paths.marks, result.marks);
+      rendered = result.rendered;
+    } else if (edited.frames.length > 1) {
       const frames = framesPaths(paths);
       if (!frames) throw new Error('A screenshot sequence needs a WebP attachment');
       const result = await this.renderSequence(edited);
@@ -600,12 +690,13 @@ export class ScreenshotStore {
     }
 
     // Recheck after rendering. Never adopt or clean up someone else's attachment or Originals.
+    await beforeWrite?.();
     if (!(await this.canCreateDraft(path))) throw new Error(`The draft path is no longer available: ${path}`);
     const written: string[] = [];
     const created: string[] = [];
     try {
       const folders = files.size ? [paths.folder] : [];
-      if (edited.frames.length > 1) folders.push(framesPaths(paths)!.folder);
+      if (!edited.comparison && edited.frames.length > 1) folders.push(framesPaths(paths)!.folder);
       for (const folder of folders) {
         if (await this.storage.exists(folder)) continue;
         await this.storage.mkdir(folder);
@@ -688,7 +779,8 @@ export class ScreenshotStore {
     }
     const text = await this.storage.exists(paths.marks) ? await this.storage.read(paths.marks) : null;
     // An unsupported Note image is safe to use as rendered, never reconstructed from a subset of its marks.
-    if (text !== null && !supportsEditingFormat(text)) return null;
+    // A Comparison's Original contains both uncropped sides. A new Frame uses only the finished PNG.
+    if (text !== null && (!supportsEditingFormat(text) || readComparison(text))) return null;
     // Saved before Fingerprints existed: trusted to match, as when the editor opens the Screenshot itself.
     const saved = text ? readRecord(text).fingerprint : null;
     if (saved && saved !== fingerprint) return null;
@@ -721,6 +813,8 @@ export class ScreenshotStore {
     const text = await this.storage.read(paths.marks);
     const saved = readRecord(text).fingerprint;
     if (saved && saved !== fingerprint) return [];
+    const comparison = readComparison(text);
+    if (comparison) return [comparisonTextAreas(comparison)];
     return [screenshotTextAreas(readAnnotations(text, { width: Infinity, height: Infinity }))];
   }
 
@@ -759,6 +853,11 @@ export class ScreenshotStore {
    */
   isScreenshot(path: string): boolean {
     return isScreenshotPath(path) && !isInOriginalsFolder(path, this.settings().originalsFolder);
+  }
+
+  async finishedImage(path: string): Promise<ArrayBuffer> {
+    if (!this.isScreenshot(path)) throw new StoreError('unreadable', 'Invalid screenshot path');
+    return this.storage.readScreenshot(path);
   }
 
   /** Whether a Screenshot is a Screenshot sequence the editor made, rather than an animated image from elsewhere. */
@@ -861,9 +960,8 @@ export class ScreenshotStore {
     signal?.throwIfAborted();
     const text = await this.storage.read(paths.marks).catch(() => null);
     if (!text || !supportsEditingFormat(text)) return { ...result, unchecked: true };
-    const unbounded = { width: Infinity, height: Infinity };
-    const { burned, fingerprint } = readRecord(text);
-    if (!burned && pixelations(readAnnotations(text, unbounded)).length) result.reversible = true;
+    const { fingerprint } = readRecord(text);
+    if (reversibleStill(text)) result.reversible = true;
     return { ...result, fingerprint };
   }
 
@@ -914,7 +1012,6 @@ export class ScreenshotStore {
 
   /** Each Original whose pixelation is not burned in yet, a Frame's of a Screenshot sequence included. */
   async clearOriginals(): Promise<ClearOriginals> {
-    const unbounded = { width: Infinity, height: Infinity };
     const clear: ClearOriginal[] = [];
     let skipped = 0;
     for (const folder of await this.originalsFolders(this.settings().originalsFolder)) {
@@ -926,7 +1023,7 @@ export class ScreenshotStore {
           skipped++;
           continue;
         }
-        if (!readRecord(text).burned && pixelations(readAnnotations(text, unbounded)).length) clear.push({ marks: path });
+        if (reversibleStill(text)) clear.push({ marks: path });
       }
       for (const record of await this.sequenceRecords(folders)) {
         const text = await this.storage.read(record);
@@ -987,6 +1084,21 @@ export class ScreenshotStore {
   private async burnInOriginal(marks: string, text: string): Promise<boolean> {
     const original = await this.originalBeside(marks);
     if (!original) return false;
+    const comparison = readComparison(text);
+    if (comparison) {
+      const images = await this.renderer.unpack(await this.storage.readBinary(original), comparison.sides);
+      try {
+        const bytes = await this.packComparison(images, comparison.sides, true);
+        const record = readRecord(text);
+        await this.burnInRecord(marks, text);
+        await this.storage.writeBinary(original, bytes);
+        await this.burnInRecord(marks, text);
+        await this.storage.write(marks, serializeComparison(comparison, record.fingerprint!, record.startingNumber));
+        return true;
+      } finally {
+        for (const image of images) image.close();
+      }
+    }
     const type = imageType(original);
     const image = await this.renderer.decode(await this.storage.readBinary(original), type);
     try {

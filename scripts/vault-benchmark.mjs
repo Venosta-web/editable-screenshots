@@ -188,7 +188,7 @@ async function benchmark(root, executable) {
     const page = await connect(child);
     const { pid, userAgent } = await ready(page, vault);
     if (values.sidebar) {
-      const { checkSidebar, checkDetails } = await import('./check-sidebar.mjs');
+      const { checkSidebar, checkDetails, checkComparison } = await import('./check-sidebar.mjs');
       await checkSidebar(page, manifest);
       assert.deepEqual(snapshot(vault).hashes, before.hashes, 'Unexpected vault changes');
       console.log('Sidebar checks passed. Vault contents unchanged.');
@@ -200,9 +200,17 @@ async function benchmark(root, executable) {
       assert.ok(added.includes(prefix + 'details.json'));
       assert.ok(added.some(path => path.startsWith(prefix) && path.endsWith('.bin') &&
         after[path] === before.hashes['Captures/shot-0003.png']));
+      const versions = Object.fromEntries(added.map(path => [path, after[path]]));
       for (const path of added) delete after[path];
       assert.deepEqual(after, before.hashes, 'Unexpected changes after review');
       console.log('Review and version checks passed. Only the requested records were created.');
+      await checkComparison(page);
+      const saved = snapshot(vault).hashes;
+      for (const [name, hash] of Object.entries(before.hashes)) {
+        if (name.startsWith('Captures/')) assert.equal(saved[name], hash, name);
+      }
+      for (const path of added) assert.equal(saved[path], versions[path]);
+      console.log('Comparison created, embedded, reopened and edited independently.');
       return;
     }
     const machine = {
