@@ -89,13 +89,20 @@ export class IndexingRun {
     this.ui.local.set(indexingHereKey, on ? 'on' : 'off');
   }
 
+  /** Configuration that prevents a new Indexing run, shared by the settings row and the command. */
+  startBlocker(t: Strings = this.options.strings()): string | null {
+    if (!this.options.imageText()) return t.imageTextOff;
+    if (!this.options.indexedFolders().length) return t.noIndexedFolders;
+    if (!this.here()) return t.indexingElsewhere;
+    return null;
+  }
+
   // The Index command (ADR 0005): says how many notes change before it writes, then reads them one by one.
   async start(): Promise<void> {
     const t = this.options.strings();
     if (this.busy) return void this.ui.notice(t.alreadyIndexing);
-    if (!this.options.imageText()) return void this.ui.notice(t.imageTextOff);
-    if (!this.options.indexedFolders().length) return void this.ui.notice(t.noIndexedFolders);
-    if (!this.here()) return void this.ui.notice(t.indexingElsewhere);
+    const blocker = this.startBlocker(t);
+    if (blocker) return void this.ui.notice(blocker);
     this.busy = true;
     try {
       const notes = await this.indexer.notesToUpdate();

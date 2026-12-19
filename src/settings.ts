@@ -245,6 +245,7 @@ export class SettingsTab extends PluginSettingTab {
   /** The progress line of the Index row while it is drawn. */
   private progressEl: HTMLElement | null = null;
   private wasIndexing = false;
+  private readonly indexAvailability = new Set<() => void>();
 
   constructor(app: App, private readonly plugin: SettingsHost) {
     super(app, plugin);
@@ -362,7 +363,10 @@ export class SettingsTab extends PluginSettingTab {
       return;
     }
     if (key === 'indexHere') {
-      if (typeof value === 'boolean') this.plugin.indexing.setHere(value);
+      if (typeof value === 'boolean') {
+        this.plugin.indexing.setHere(value);
+        this.refreshIndexAvailability();
+      }
       return;
     }
     if (!isToggleKey(key) || typeof value !== 'boolean') return;
@@ -491,11 +495,28 @@ export class SettingsTab extends PluginSettingTab {
             : null;
           this.progressEl?.setAttr('aria-live', 'polite');
           // Stopping waits for the note being read, so the button goes quiet at once instead of seeming to do nothing.
-          if (state) setting.addButton((button) => button.setButtonText(t.stopIndexing).onClick(() => {
-            button.setDisabled(true);
-            this.plugin.indexing.stop();
-          }));
-          else setting.addButton((button) => button.setButtonText(t.indexImages).setCta().onClick(() => void this.plugin.indexing.start()));
+          if (state) {
+            setting.addButton((button) => button.setButtonText(t.stopIndexing).onClick(() => {
+              button.setDisabled(true);
+              this.plugin.indexing.stop();
+            }));
+            return;
+          }
+          const status = setting.descEl.createDiv({
+            cls: 'editable-screenshots-setting-status', attr: { 'aria-live': 'polite' },
+          });
+          let refresh = () => {};
+          setting.addButton((button) => {
+            button.setButtonText(t.indexImages).setCta().onClick(() => void this.plugin.indexing.start());
+            refresh = () => {
+              const blocker = this.plugin.indexing.startBlocker(t);
+              status.setText(blocker ?? '');
+              button.setDisabled(blocker !== null);
+            };
+          });
+          refresh();
+          this.indexAvailability.add(refresh);
+          return () => { this.indexAvailability.delete(refresh); };
         },
       },
       {
@@ -525,6 +546,10 @@ export class SettingsTab extends PluginSettingTab {
     ];
   }
 
+  private refreshIndexAvailability(): void {
+    for (const refresh of this.indexAvailability) refresh();
+  }
+
   // The Indexed folders, each with a remove button, and a button that adds one.
   private foldersSetting(t: Strings): SettingDefinition {
     const { plugin } = this;
@@ -534,6 +559,7 @@ export class SettingsTab extends PluginSettingTab {
       render: (setting) => {
         const list = setting.descEl.createDiv({ cls: 'editable-screenshots-folders' });
         const draw = () => {
+          this.refreshIndexAvailability();
           list.empty();
           const folders = plugin.settings.indexedFolders;
           if (!folders.length) list.createDiv({ cls: 'editable-screenshots-folders-none', text: t.settingIndexedFoldersNone });

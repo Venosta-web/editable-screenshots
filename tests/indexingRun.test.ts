@@ -142,12 +142,14 @@ describe('the Indexing run', () => {
     for (const { options, here, says } of cases) {
       const { run, ui, notes } = setup({ 'notes/a.md': stale }, options);
       run.setHere(here);
+      expect(run.startBlocker()).toBe(says);
       await run.start();
       expect(ui.notices).toEqual([says]);
       expect(ui.asked).toEqual([]);
       expect(notes.reads).toEqual([]);
     }
     const { run, ui } = setup({ 'notes/a.md': 'No images.' });
+    expect(run.startBlocker()).toBeNull();
     await run.start();
     expect(ui.notices).toEqual([t.nothingToIndex]);
     expect(ui.asked).toEqual([]);

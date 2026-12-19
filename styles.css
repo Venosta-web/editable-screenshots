@@ -1109,6 +1109,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.editable-screenshots-setting-status:empty {
+  margin-top: 0;
+}
+
 /* What the Originals give away, beneath the Pixelation setting: readable text, with the icon carrying the warning colour. */
 .editable-screenshots-warning {
   display: flex;
