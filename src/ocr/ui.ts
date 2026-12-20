@@ -62,12 +62,12 @@ class ConfirmModal extends Modal {
 
 /** Lets the user pick a file. Resolves with its bytes, or null when nothing was picked. */
 export function pickFile(accept: string): Promise<ArrayBuffer | null> {
-  return new Promise((resolve) => {
-    const input = activeDocument.createEl('input', { type: 'file', attr: { accept } });
+  return new Promise((resolve, reject) => {
+    const input = createEl('input', { type: 'file', attr: { accept } });
     input.addEventListener('change', () => {
       const file = input.files?.[0];
       if (!file) resolve(null);
-      else file.arrayBuffer().then(resolve, () => resolve(null));
+      else file.arrayBuffer().then(resolve, reject);
     }, { once: true });
     input.addEventListener('cancel', () => resolve(null), { once: true });
     input.click();

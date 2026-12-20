@@ -1,4 +1,4 @@
-import { ButtonComponent, TextComponent } from 'obsidian';
+import { ButtonComponent, Menu, TextComponent } from 'obsidian';
 import { baseName } from './files';
 import type { Strings } from './i18n';
 import { previewOpened, type PreviewOutcome } from './pixelationPreview';
@@ -10,6 +10,11 @@ export interface ReviewFile {
   path: string;
   alternatePath?: string;
   previous?: boolean;
+  // A deferred frame is restored through the control for its entire sequence.
+  sequence?: string;
+  // The control that re-includes this result can belong to a whole sequence or folder.
+  restoreKey?: string;
+  restoreCount?: number;
   // Two previous Originals folders can refer to the same visible screenshot.
   key?: string;
 }
@@ -32,7 +37,7 @@ export function isSummaryShortcut(event: Pick<KeyboardEvent, 'key' | 'altKey' | 
     && !event.isComposing && !event.defaultPrevented;
 }
 
-type SearchItem = Pick<ReviewFile, 'path' | 'alternatePath' | 'key' | 'previous'>;
+type SearchItem = Omit<ReviewFile, 'row'>;
 const identity = (file: SearchItem) => file.key ?? file.path;
 
 // This state lives for one confirmation only. It never supplies targets to the store.
@@ -40,7 +45,9 @@ export class ReviewNavigation {
   query = '';
   focusRescan = false;
   preferred?: string;
+  selected?: ReviewFile;
   readonly allFiles = new Map<string, SearchItem>();
+  readonly restoreControls = new Map<string, HTMLElement>();
   readonly outcomes = new Map<string, PreviewOutcome>();
   readonly failedRechecks = new Set<string>();
   readonly failedRetries = new Set<string>();
@@ -82,6 +89,7 @@ export class ReviewNavigation {
 
   capture(): void {
     if (!this.inventory) return;
+    this.selected = undefined;
     this.disconnect();
     const top = this.inventory.getBoundingClientRect().top;
     this.scrollTop = this.inventory.scrollTop;
@@ -195,6 +203,41 @@ export class ReviewNavigation {
     open();
   }
 
+  // A fallback match may share the same filename. Return only to the exact
+  // previously missing result, and never open a preview on the user's behalf.
+  get deferredMatch(): string | undefined {
+    return this.selected && identity(this.selected) === this.preferred ? undefined : this.preferred;
+  }
+
+  // Navigation alone must never re-include an Original or change consent.
+  visitDeferred(file: SearchItem, hint?: HTMLElement): boolean {
+    const control = this.restoreControls.get(file.restoreKey ?? identity(file));
+    if (!control?.isConnected) return false;
+    this.preferred = identity(file);
+    if (hint) {
+      const prior = control.getAttribute('aria-describedby');
+      control.setAttr('aria-describedby', [hint.id, prior].filter(Boolean).join(' '));
+      control.addEventListener('blur', () => {
+        if (prior) control.setAttr('aria-describedby', prior);
+        else control.removeAttribute('aria-describedby');
+      }, { once: true });
+    }
+    control.focus({ preventScroll: true });
+    control.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    return true;
+  }
+
+  focusRestoredMatch(prior: string | undefined): boolean {
+    if (!prior || !this.inventory || !this.selected || identity(this.selected) !== prior) return false;
+    const { row } = this.selected;
+    expandParents(row, this.inventory);
+    const target = row.querySelector<HTMLButtonElement>(':scope > .editable-screenshots-open-preview') ?? row;
+    if (target.tabIndex < 0) target.setAttr('tabindex', '-1');
+    target.focus({ preventScroll: true });
+    this.revealMatch();
+    return target.ownerDocument.activeElement === target;
+  }
+
   // The confirmation row must be back in the layout before the scroll position can be restored.
   restore(): void {
     const inventory = this.inventory;
@@ -234,27 +277,95 @@ export function reviewMatches<T extends SearchItem>(
 ) {
   const matches = matchingFiles(files, query);
   const index = preferred ? matches.findIndex((file) => identity(file) === preferred) : -1;
-  const missing = index < 0 && (!matches.length || preferred)
-    ? matchingFiles(deferred, query).find((file) => !matches.length || identity(file) === preferred)
-    : undefined;
-  return { matches, position: matches.length ? Math.max(index, 0) : -1, missing };
+  const held = matchingFiles(deferred, query);
+  const missing = index < 0 && preferred ? held.find((file) => identity(file) === preferred) : undefined;
+  return { matches, position: matches.length ? Math.max(index, 0) : -1,
+    missing: missing ?? (!matches.length ? held[0] : undefined), held };
 }
 
 export function matchIndex(current: number, step: 1 | -1, count: number): number {
   return count ? (current + step + count) % count : -1;
 }
 
+// This list can replace the inventory in a short window. Keep both queries independent.
+// Navigate in place so a search never hides an Original that still needs permission.
+export function addAffectedFind(list: HTMLElement, t: Strings) {
+  const bar = list.parentElement!.createDiv({ cls: 'editable-screenshots-affected-find' });
+  list.before(bar);
+  const field = new TextComponent(bar).setPlaceholder(t.findAffected);
+  const input = field.inputEl;
+  input.type = 'search';
+  input.spellcheck = false;
+  input.setAttr('aria-label', t.findAffected);
+  list.id = 'affected-files-' + crypto.randomUUID();
+  input.setAttr('aria-controls', list.id);
+  const status = bar.createDiv({ attr: { role: 'status', 'aria-atomic': 'true' } });
+  const previous = new ButtonComponent(bar).setIcon('chevron-up').setTooltip(t.findPrevious);
+  const next = new ButtonComponent(bar).setIcon('chevron-down').setTooltip(t.findNext);
+  previous.buttonEl.setAttr('aria-label', t.findPrevious);
+  next.buttonEl.setAttr('aria-label', t.findNext);
+  let files: ReviewFile[] = [];
+  let matches: ReviewFile[] = [];
+  let index = 0;
+  const show = (position: number) => {
+    matches[index]?.row.removeClass('editable-screenshots-match');
+    index = position;
+    status.empty();
+    if (!input.value.trim()) return;
+    const file = matches[index];
+    status.createSpan({ text: t.findCount(index + 1, matches.length) });
+    if (!file) return;
+    status.createSpan({ cls: 'editable-screenshots-announcement', text: ' · ' + file.row.innerText });
+    file.row.addClass('editable-screenshots-match');
+    const rect = file.row.getBoundingClientRect();
+    const top = list.getBoundingClientRect().top;
+    list.scrollTop += reviewScrollDelta(rect.top - top, rect.bottom - top, list.clientHeight);
+  };
+  const search = () => {
+    matches[index]?.row.removeClass('editable-screenshots-match');
+    matches = matchingFiles(files, input.value);
+    previous.setDisabled(matches.length < 2);
+    next.setDisabled(matches.length < 2);
+    show(0);
+  };
+  const jump = (step: 1 | -1) => {
+    if (matches.length) show(matchIndex(index, step, matches.length));
+  };
+  field.onChange(search);
+  previous.onClick(() => jump(-1));
+  next.onClick(() => jump(1));
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    jump(event.shiftKey ? -1 : 1);
+  });
+  return (entries: ReviewFile[]) => {
+    files = entries;
+    bar.toggle(!!input.value || files.length >= searchThreshold || list.scrollHeight > list.clientHeight);
+    search();
+  };
+}
+
 // Two sequences can have the same screenshot path. Use the actual Originals
 // folder in both labels so the highlighted match cannot be mistaken for the old one.
 export function matchNotice(current: SearchItem | undefined, deferred: SearchItem | undefined, t: Strings): string {
-  if (!current) {
-    if (!deferred) return t.findTip;
-    return deferred.previous === false ? t.findDeferredShot(identity(deferred)) : t.findDeferred(identity(deferred));
+  const unavailable = current?.previous ? t.findUnavailable : '';
+  if (!deferred) {
+    if (!current) return t.findTip;
+    return unavailable ? unavailable + ' · ' + identity(current) : '';
   }
-  const unavailable = current.previous ? t.findUnavailable : '';
-  if (!deferred) return unavailable ? unavailable + ' · ' + identity(current) : '';
-  return [t.findCurrent(identity(current)), unavailable].filter(Boolean).join(' · ')
-    + '\n' + t.findPreviousDeferred(identity(deferred));
+  const lines = [];
+  if (current) lines.push([t.findCurrent(identity(current)), unavailable].filter(Boolean).join(' · '));
+  const { restoreKey, restoreCount, previous, sequence } = deferred;
+  const path = identity(deferred);
+  if (restoreKey && restoreCount && (previous || sequence || restoreCount > 1)) {
+    const restore = previous ? t.restoreFolder : t.restoreSequence;
+    lines.push(t.findPreviousDeferred(path), restore(restoreKey, restoreCount));
+  } else if (current) lines.push(t.findPreviousDeferred([sequence, path].filter(Boolean).join(' · ')));
+  else if (sequence) lines.push(t.findDeferredShot(sequence), path);
+  else lines.push(previous === false ? t.findDeferredShot(path) : t.findDeferred(path));
+  return lines.join('\n');
 }
 
 export function addReviewSearch(
@@ -262,7 +373,9 @@ export function addReviewSearch(
 ): HTMLDivElement {
   const included = new Set(files.map(identity));
   if (!navigation.allFiles.size) {
-    for (const { path, alternatePath, key, previous } of files) navigation.allFiles.set(key ?? path, { path, alternatePath, key, previous });
+    for (const { path, alternatePath, key, previous, sequence, restoreKey, restoreCount } of files) {
+      navigation.allFiles.set(key ?? path, { path, alternatePath, key, previous, sequence, restoreKey, restoreCount });
+    }
   }
   const deferred = [...navigation.allFiles.values()].filter((file) => !included.has(identity(file)));
   const container = inventory.parentElement!;
@@ -286,32 +399,45 @@ export function addReviewSearch(
   const next = new ButtonComponent(bar).setIcon('chevron-down').setTooltip(t.findNext).setDisabled(true);
   previous.buttonEl.setAttr('aria-label', t.findPrevious);
   next.buttonEl.setAttr('aria-label', t.findNext);
+  const visit = new ButtonComponent(bar);
+  visit.buttonEl.addClass('editable-screenshots-find-deferred');
+  visit.buttonEl.hide();
 
   let matches: ReviewFile[] = [];
   let index = -1;
+  let held: SearchItem[] = [];
   let selected: HTMLElement | undefined;
   const show = (position: number, restoring = false, missing?: SearchItem) => {
     selected?.removeClass('editable-screenshots-match');
     status.empty();
     index = position;
     const file = matches[index];
+    navigation.selected = file;
     selected = file?.row;
-    const message = matchNotice(file, missing, t);
+    const deferredHit = missing ?? (held.length === 1 ? held[0] : undefined);
+    const message = matchNotice(file, deferredHit, t);
     const described = !!input.value.trim() && !!message;
     tip.setText(message);
-    tip.toggleClass('has-deferred-match', !!file && !!missing);
+    tip.toggleClass('has-deferred-match', !!file && !!deferredHit);
     tip.toggle(described);
+    if (deferredHit) visit.buttonEl.setAttr('aria-describedby', tip.id);
+    else visit.buttonEl.removeAttribute('aria-describedby');
     input.setAttr('aria-describedby', described ? hint.id + ' ' + tip.id : hint.id);
     const action = selected && navigation.previews.get(selected);
     if (action) {
       preview.buttonEl.setAttr('aria-label', t.previewMatch + ' · ' + action.label);
-      preview.buttonEl.setAttr('aria-describedby', missing ? tip.id + ' ' + action.status : action.status);
+      preview.buttonEl.setAttr('aria-describedby', deferredHit ? tip.id + ' ' + action.status : action.status);
       status.after(preview.buttonEl);
     } else preview.buttonEl.remove();
     if (!input.value.trim()) return;
-    status.createSpan({ text: t.findCount(index + 1, matches.length) });
+    const count = held.length ? t.findIncluded(index + 1, matches.length) : t.findCount(index + 1, matches.length);
+    status.createSpan({ text: count });
+    if (held.length) status.createSpan({ cls: 'editable-screenshots-announcement', text: ' · ' + t.deferredMatches(held.length) });
     status.createSpan({ cls: 'editable-screenshots-announcement', text: ' · ' + (message || file?.path || '') });
-    if (!file) return;
+    if (!file) {
+      if (missing) navigation.preferred = identity(missing);
+      return;
+    }
     if (!missing) navigation.preferred = identity(file);
     file.row.addClass('editable-screenshots-match');
     if (restoring && !missing) return;
@@ -324,11 +450,33 @@ export function addReviewSearch(
     if (!restoring) navigation.preferred = undefined;
     const result = reviewMatches(files, deferred, value, navigation.preferred);
     matches = result.matches;
+    held = result.held;
+    visit.buttonEl.toggle(!!held.length);
+    if (held.length) visit.setButtonText(t.goToDeferred(held.length));
+    if (held.length > 1) visit.buttonEl.setAttr('aria-haspopup', 'menu');
+    else visit.buttonEl.removeAttribute('aria-haspopup');
     previous.setDisabled(matches.length < 2);
     next.setDisabled(matches.length < 2);
     show(result.position, restoring, result.missing);
   };
   field.onChange((value) => search(value));
+  visit.onClick(() => {
+    const go = (file: SearchItem) => {
+      if (!visit.buttonEl.isConnected) return;
+      show(index, true, file);
+      navigation.visitDeferred(file, tip);
+    };
+    if (held.length === 1) return go(held[0]!);
+    const menu = new Menu();
+    for (const file of held) {
+      menu.addItem((item) => item.setTitle(identity(file)).onClick(() => {
+        // Wait for Obsidian to release the menu's keyboard focus.
+        visit.buttonEl.win.requestAnimationFrame(() => go(file));
+      }));
+    }
+    const { left, bottom } = visit.buttonEl.getBoundingClientRect();
+    menu.showAtPosition({ x: left, y: bottom }, visit.buttonEl.ownerDocument);
+  });
   preview.onClick(() => {
     if (preview.buttonEl.isConnected && selected) navigation.previews.get(selected)?.show();
   });

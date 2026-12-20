@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { App, SettingDefinitionItem } from 'obsidian';
+import type { App, Setting, SettingDefinitionItem, SettingGroup } from 'obsidian';
 import {
-  batchLocations, changedEditImpact, changedSinceReview, currentFrameOrder, deferralNotice, failedPreviewLabel, fileCheck, framePositions, groupedFiles,
+  batchLocations, changedEditImpact, changedSinceReview, currentFrameOrder, deferralForecast, deferralNotice, failedPreviewLabel, fileCheck, framePositions, groupedFiles,
   includedAfterRescan, nextReviewSummary, outstandingFiles, previewBreakdown, reviewReminder, recoveryAdvice, recoveryPaths, rescannedPreviews, reviewScope,
-  movedFrames, repeatableFolders, reportLabels, resultVerification, returningOriginals, reviewCheck, reviewPreviewAdvice, verificationAdvice,
+  movedFrames, previewActivity, previewChoice, previewExceptions, repeatableFolders, reportLabels, resultVerification, returningOriginals, reviewCheck, reviewPreviewAdvice, verificationAdvice,
 } from '../src/burnInReview';
 import { canDeferPreview, PreviewHistory, previewErrorOutcome, previewFailure, previewView, unopenedAfter, type PreviewOutcome } from '../src/pixelationPreview';
 import { emptyAnnotations } from '../src/marks';
@@ -17,6 +17,11 @@ import {
 } from '../src/settings';
 
 vi.mock('obsidian', () => ({
+  ButtonComponent: class {
+    buttonEl = { toggle: vi.fn(), setAttr: vi.fn() };
+    setButtonText = vi.fn();
+    onClick = vi.fn();
+  },
   FuzzySuggestModal: class {},
   Modal: class {},
   PluginSettingTab: class { update = vi.fn(); },
@@ -204,6 +209,201 @@ describe('Editable Screenshots settings', () => {
     }
   });
 
+  it('counts failed frames once for inclusion and complete sequences once for deferral', () => {
+    const frame = 'Guides/_originals/Setup.frames/';
+    const still = 'Guides/_originals/Welcome.png';
+    const current = { folder: 'Guides/_originals', previous: false, count: 4, screenshots: [
+      { name: 'Welcome.png', totalFrames: 0, frames: [] },
+      { name: 'Setup.webp', totalFrames: 4, frames: ['a', 'b', 'c'].map((name, i) => ({ number: i + 1, file: 'Setup.frames/' + name + '.png' })) },
+    ] };
+    const old = { folder: 'Old/_old', previous: true, count: 1, screenshots: [current.screenshots[0]!] };
+    const failed = new Set([still, frame + 'b.png', frame + 'c.png', 'Old/_old/Welcome.png', 'Elsewhere/_originals/Welcome.png']);
+    const all = previewExceptions([old, current], failed);
+    expect(all).toMatchObject({ count: 4, deferCount: 5, frames: 3, stills: 1, previous: 1 });
+    expect(all.consent).toEqual([
+      { path: 'Old/_old/Welcome.png', previous: true },
+      { path: still, previous: false },
+      { path: frame + 'b.png', frame: 2, previous: false },
+      { path: frame + 'c.png', frame: 3, previous: false },
+    ]);
+    expect(all.linked).toEqual([{ path: frame + 'a.png', frame: 1, sequence: 'Setup.webp' }]);
+    expect([...all.shots]).toEqual([
+      [still, { original: still, count: 1 }],
+      [frame + 'b.png', { original: 'Guides/_originals/Setup.webp', count: 3 }],
+    ]);
+    expect(previewExceptions([old], failed)).toMatchObject({ count: 1, deferCount: 1, failed: [] });
+    expect(previewExceptions([current], new Set())).toMatchObject({ count: 0, deferCount: 0 });
+    expect(previewExceptions([], failed).count).toBe(0);
+    for (const language of [t, stringsFor('de')]) {
+      expect(language.includeUnseen(4)).toMatch(/4 Original/);
+      expect(language.deferredContents(all.stills, all.frames, all.previous)).toMatch(/1 Screenshot.*3 Einzelbilder.*1 Original aus einem früheren|1 screenshot.*3 frames.*1 Original from a previous/);
+      expect(language.deferredContents(0, 0, 2)).toMatch(/2 Originals from previous|2 Originale aus früheren/);
+      expect(language.deferTogether(all.deferCount, all.remaining)).toMatch(/5 Original.*(nothing|nichts)/);
+      expect(language.deferTogether(3, 1)).toMatch(/3 Original.*1 /);
+      expect(language.deferTogether(1, 2)).toMatch(/1 Original .*(2 to approve|2 zu bestätigen)/);
+      expect(language.linkedFrames).toMatch(/if you defer|wenn du/);
+      expect(language.previewSelected(1, 3)).toMatch(/1 of 3 Originals|1 von 3 Originalen/);
+      expect(deferralForecast(all, language)).toMatch(/^(If you defer|Wenn du zurückstellst).*3 (frames|Einzelbilder).*1 Original.*(unchanged|unverändert).*1 .*Setup.webp/);
+      expect(language.withRemaining(language.deferGroup(all.deferCount), all.remaining)).toMatch(/5 Original.*0 (remain|verbleiben)/);
+      expect(language.writeScope(5, 4)).toMatch(/5 Original.*4 (previews unavailable|Vorschauen nicht verfügbar)/);
+      expect(language.retryTarget(3)).toMatch(/First of 3 failed|Erste von 3 fehlgeschlagenen/);
+    }
+  });
+
+  it('distinguishes the sequence remainder from the grouped remainder after a failed frame', () => {
+    const folder = 'Guides/_originals';
+    const frames = [{ file: 'a.png', number: 1 }, { file: 'b.png', number: 3 }];
+    const current = { folder, previous: false, count: 3, screenshots: [
+      { name: 'Walkthrough.webp', frames, totalFrames: 4 }, { name: 'Still.png', frames: [], totalFrames: 0 },
+    ] };
+    const old = { folder: 'Archive/_old', previous: true, count: 1, screenshots: [{ name: 'Still.png', frames: [], totalFrames: 0 }] };
+    const failed = new Set([folder + '/a.png']);
+    const mixed = previewExceptions([current, old], failed);
+    const shot = mixed.shots.get(folder + '/a.png')!;
+    expect(mixed).toMatchObject({ count: 2, deferCount: 3, remaining: 1 });
+    expect(previewExceptions([current], failed).remaining).toBe(1);
+    for (const language of [t, stringsFor('de')]) {
+      expect(language.withRemaining(language.deferSequence, 4 - shot.count)).toMatch(/2 (remain|verbleiben)$/);
+      expect(language.withRemaining(language.deferGroup(mixed.deferCount), mixed.remaining)).toMatch(/3 Original.*1 (remains|verbleibt)$/);
+      expect(deferralForecast(mixed, language)).toContain(language.deferredContents(0, 2, 1));
+      expect(deferralForecast(previewExceptions([current], failed), language)).toContain(language.deferTogether(2, 1));
+      expect(language.withRemaining(language.deferShot, 0)).toMatch(/0 (remain|verbleiben)$/);
+      expect(language.ifDeferred(3)).toContain('3');
+    }
+  });
+
+  it('keeps linked frames in the alternative and counts only unavailable previews in the current selection', () => {
+    const folder = 'Guides/_originals';
+    const frames = ['first', 'second', 'last'].map((file, i) => ({ file, number: i + 1 }));
+    const current = { folder, previous: false, count: 3, screenshots: [{ name: 'Walkthrough.webp', frames, totalFrames: 3 }] };
+    const previous = { folder: 'Archive/_old', previous: true, count: 1, screenshots: [{ name: 'Other.png', frames: [], totalFrames: 0 }] };
+    const pending = previewExceptions([current, previous], new Set([folder + '/second']));
+    expect(pending).toMatchObject({ count: 2, deferCount: 4, remaining: 0 });
+    for (const language of [t, stringsFor('de')]) {
+      expect(deferralForecast(pending, language)).toContain(language.linkedDeferral(1, 'Walkthrough.webp', 1));
+      expect(language.writeScope(4, pending.count)).toMatch(/4 Original.*2 (previews unavailable|Vorschauen nicht verfügbar)/);
+      expect(language.writeScope(1, 1)).toMatch(/1 (preview unavailable|Vorschau nicht verfügbar)/);
+      expect(language.writeScope(1, 0)).not.toMatch(/unavailable|nicht verfügbar/);
+      expect(language.findIncluded(0, 0)).toMatch(/0 (included matches|enthaltene Treffer)/);
+      expect(deferralForecast(previewExceptions([current], new Set()), language)).toBe('');
+    }
+  });
+
+  it('omits empty activity when all current previews are exceptions and restores progress on retry', () => {
+    for (const language of [t, stringsFor('de')]) {
+      const outcomes = new Map<string, PreviewOutcome>([['a', 'failed'], ['b', 'failed']]);
+      const activity = (total: number, previous = 1) =>
+        previewActivity(total, previous, reviewPreviewAdvice(outcomes, 'retry', language), language);
+      expect(activity(3)).toBe('');
+      expect(activity(2, 0)).toBe('');
+      expect(activity(4)).toBe(language.previewSelected(0, 4) + ' · ' + language.leftToPreview(1));
+      outcomes.set('b', 'changed');
+      expect(activity(3)).toBe('');
+      outcomes.set('b', 'clipped');
+      expect(activity(3)).toBe(language.previewSelected(1, 3) + ' · ' + language.leftToPreview(0));
+      outcomes.set('a', 'opened');
+      expect(activity(3)).toBe(language.previewSelected(2, 3) + ' · ' + language.leftToPreview(0));
+      expect(activity(2, 0)).toBe(language.previewProgress(2, 2) + ' · ' + language.leftToPreview(0));
+    }
+  });
+
+  it('distinguishes unopened previews from files with no usable preview', () => {
+    for (const language of [t, stringsFor('de')]) {
+      const outcomes = new Map<string, PreviewOutcome>();
+      const activity = () => previewActivity(20, 17, reviewPreviewAdvice(outcomes, 'initial', language), language);
+      expect(activity()).toMatch(/0 (of|von) 20.*3 (left to preview|Vorschauen übrig)/);
+      outcomes.set('A', 'failed');
+      outcomes.set('B', 'clipped');
+      expect(activity()).toMatch(/1 (of|von) 20.*1 (left to preview|Vorschau übrig)/);
+      outcomes.set('A', 'opened');
+      outcomes.set('C', 'opened');
+      expect(activity()).toMatch(/3 (of|von) 20.*0 (left to preview|Vorschauen übrig)/);
+    }
+  });
+
+  it('keeps the result conditional for both deferral actions and out of consent', () => {
+    for (const language of [t, stringsFor('de')]) {
+      expect(language.consentEffect).toMatch(/approval starts pixelation|Bestätigung startet die Verpixelung/);
+      expect(language.consentEffect).not.toMatch(/unchanged|defer|zurückstell|unverändert/i);
+      expect(language.deferredContents(0, 0, 1)).toMatch(/^(If you defer|Wenn du zurückstellst).*1 Original/);
+      expect(language.deferTogether(2, 1)).toMatch(/^(If you defer|Wenn du zurückstellst).*2 Original/);
+    }
+  });
+
+  it('lists every older frame for consent and limits linked frames to the active failed sequence', () => {
+    const shot = { name: 'Image.webp', totalFrames: 5, frames: [{ number: 2, file: 'a.png' }, { number: 5, file: 'b.png' }] };
+    const old = { folder: 'Vault/_old', previous: true, count: 2, screenshots: [shot] };
+    const current = { ...old, folder: 'Vault/_originals', previous: false };
+    const failed = new Set(['Vault/_originals/b.png']);
+    const result = previewExceptions([old, current], failed);
+    expect(result.remaining).toBe(0);
+    expect(result.consent.map((file) => [file.path, file.frame])).toEqual([
+      ['Vault/_old/a.png', 2], ['Vault/_old/b.png', 5], ['Vault/_originals/b.png', 5],
+    ]);
+    expect(result.linked).toEqual([{ path: 'Vault/_originals/a.png', frame: 2, sequence: 'Image.webp' }]);
+    expect(previewExceptions([old], failed).linked).toEqual([]);
+    expect(previewExceptions([current], new Set()).consent).toEqual([]);
+  });
+
+  it('keeps unresolved reads through a rescan or a deferred batch, until retry succeeds or the file leaves the scope', () => {
+    const session = new PreviewSession({} as App, {} as ScreenshotStore, t);
+    const still = 'Guides/_originals/Welcome.png';
+    session.remember(still, 'failed');
+    session.remember('gone', 'failed');
+    session.rescan({ pendingPaths: [still], frames: new Map() }, '_originals', null);
+    expect([...session.unresolved]).toEqual([still]);
+    session.clear([still]);
+    expect([...session.unresolved]).toEqual([still]);
+    session.remember(still, 'opened');
+    expect(session.unresolved.size).toBe(0);
+  });
+
+  it('requires explicit consent again for a new failure, even when the number of exceptions stays the same', () => {
+    const failures = new Set<string>();
+    const folders = [
+      { previous: false, folder: '_originals', count: 2, screenshots: ['A.png', 'B.png'].map((name) => ({ name, frames: [], totalFrames: 0 })) },
+      { previous: true, folder: '_old', count: 1, screenshots: [{ name: 'C.png', frames: [], totalFrames: 0 }] },
+    ];
+    const checkbox = { checked: false, addEventListener: vi.fn() };
+    const label = { createEl: vi.fn(() => checkbox), createSpan: () => ({ setText: vi.fn() }) };
+    const details = { createEl: () => ({ id: 'files', createSpan: vi.fn() }), createDiv: () => ({ empty: vi.fn() }), addEventListener: vi.fn() };
+    const effect = { setText: vi.fn() };
+    const consentText = vi.fn<(options: { text: string; attr: { id: string } }) => void>();
+    const group = { createSpan: consentText, createEl: (tag: string) => tag === 'details' ? details : label, createDiv: () => ({ createDiv: () => effect }),
+      toggle: vi.fn(), hide: vi.fn(), empty: vi.fn() };
+    const removeClass = vi.fn();
+    const container = { createDiv: () => group, removeClass } as unknown as HTMLElement;
+    const render = () => previewChoice(container, folders, t, failures, vi.fn(), vi.fn());
+    const choice = render();
+    const consent = consentText.mock.calls[0]![0];
+    expect(consent.text).toBe(t.consentEffect);
+    expect(label.createEl).toHaveBeenCalledWith('input', { type: 'checkbox', attr: { 'aria-describedby': consent.attr.id } });
+    expect(effect.setText).toHaveBeenLastCalledWith(t.deferredContents(0, 0, 1));
+    expect(removeClass).toHaveBeenCalledWith('has-exception-files');
+    expect(choice.allows()).toBe(false);
+    checkbox.checked = true;
+    choice.refresh(false);
+    expect(choice.allows()).toBe(true);
+    failures.add('_originals/A.png');
+    choice.refresh(false);
+    expect(effect.setText).toHaveBeenLastCalledWith(t.deferredContents(1, 0, 1));
+    expect(choice.allows()).toBe(false);
+    checkbox.checked = true;
+    failures.clear();
+    failures.add('_originals/B.png');
+    choice.refresh(false);
+    expect(choice.allows()).toBe(false);
+    checkbox.checked = true;
+    expect(render().allows()).toBe(false);
+    folders.pop();
+    const current = render();
+    expect(current.allows()).toBe(false);
+    failures.clear();
+    current.refresh(false);
+    expect(effect.setText).toHaveBeenLastCalledWith('');
+    expect(current.allows()).toBe(true);
+  });
+
   it('blocks the whole stale review through successful retries until a new scan', () => {
     const session = new PreviewSession({} as App, {} as ScreenshotStore, t);
     const changed = 'A/_originals/Welcome.png';
@@ -333,11 +533,11 @@ describe('Editable Screenshots settings', () => {
         const combined = previewBreakdown(n, n, language, { failed: 1, changed: 0, clipped: 0 });
         expect(combined).toBe([language.returningWithoutPreview(n), language.previewFailures(1)].join(' · '));
         expect(combined).toMatch(/without (a preview|previews)|ohne Vorschau/);
-        expect(combined).not.toContain(language.previouslyDeferred(n));
+        expect(combined).toContain(language.returningCount(n));
       }
       const subset = previewBreakdown(3, 1, language);
       expect(subset).toContain(language.previewUnavailable(3));
-      expect(subset).toContain(language.previouslyDeferred(1));
+      expect(subset).toContain(language.returningCount(1));
       expect(subset).not.toContain(language.returningWithoutPreview(3));
       expect(previewBreakdown(2, 2, language)).toContain(language.returningWithoutPreview(2));
     }
@@ -490,8 +690,8 @@ describe('Editable Screenshots settings', () => {
     expect(includedAfterRescan([previous, older], returning, 'current')).toBe(0);
     expect(includedAfterRescan([previous], new Set())).toBe(0);
     for (const language of [t, stringsFor('de')]) {
-      expect(language.previouslyDeferred(1)).toMatch(/Original (is|ist) /);
-      expect(language.previouslyDeferred(3)).toMatch(/Original(s are|e sind) /);
+      expect(language.returningCount(1)).toMatch(/^1 (included again|wieder enthalten)$/);
+      expect(language.returningCount(3)).toMatch(/^3 (included again|wieder enthalten)$/);
       expect(language.previewUnavailable(1)).toMatch(/1 (in previous folders|aus früheren Ordnern ohne Vorschau)/);
       expect(language.previewUnavailable(2)).toMatch(/2 (in previous folders|aus früheren Ordnern ohne Vorschau)/);
     }
@@ -511,6 +711,31 @@ describe('Editable Screenshots settings', () => {
       expect(language.includedAgain(1)).toMatch(/1 Original /);
       expect(language.includedAgain(2)).toMatch(/2 Originals?e? /);
     }
+  });
+
+  it('reopens Review directly with matching reminders but no inherited approvals or stale preview reset', () => {
+    const session = new PreviewSession({} as App, {} as ScreenshotStore, t);
+    const previous = 'Archive/_old/Welcome.png';
+    const current = 'Help/_originals/Setup.frames/b.png';
+    const scan = {
+      pendingPaths: [current, previous, 'New/_originals/Welcome.png'],
+      frames: new Map([[current, { name: 'Setup.webp', number: 4, total: 5 }]]),
+    };
+    const last = { deferred: [previous, current, 'Help/_originals/Setup.frames/gone.png'] };
+    session.matchDeferrals(scan, '_originals', last);
+    expect([...session.returning]).toEqual([current, previous]);
+    expect(session.repeatable.size).toBe(0);
+    session.cancelledExclusions = [];
+    session.matchDeferrals(scan, '_originals', last);
+    expect([...session.returning]).toEqual([current, previous]);
+    session.cancelledExclusions = [previous];
+    session.remember(current, 'changed');
+    session.matchDeferrals(scan, '_originals', last);
+    expect([...session.repeatable]).toEqual([previous]);
+    expect(session.requiresRescan).toBe(true);
+    session.clear();
+    session.matchDeferrals(scan, '_originals', null);
+    expect(session.returning.size).toBe(0);
   });
 
   it('reminds about a deferred current still and moved frame without repeating a mixed or partial selection', () => {
@@ -537,12 +762,12 @@ describe('Editable Screenshots settings', () => {
 
   it('separates current-file history from unavailable previous folders, even at matching counts', () => {
     for (const language of [t, stringsFor('de')]) {
-      expect(language.initialPreview).toMatch(/defer a screenshot or sequence|Screenshot oder eine Sequenz zurückstellen/);
+      expect(language.initialPreview).toMatch(/defer a screenshot or sequence|Screenshot oder eine Sequenz zurück/);
       expect(previewBreakdown(1, 0, language, undefined, 1)).toBe(
-        language.previewUnavailable(1) + ' · ' + language.currentIncludedAgain(1));
+        language.returningCount(1) + ' · ' + language.previewUnavailable(1));
       expect(previewBreakdown(1, 1, language, undefined, 2)).toBe(
-        language.returningWithoutPreview(1) + ' · ' + language.currentIncludedAgain(2));
-      expect(previewBreakdown(0, 0, language, undefined, 2)).toBe(language.currentIncludedAgain(2));
+        language.returningCount(3) + ' · ' + language.previewUnavailable(1));
+      expect(previewBreakdown(0, 0, language, undefined, 2)).toBe(language.returningCount(2));
     }
   });
 
@@ -567,7 +792,7 @@ describe('Editable Screenshots settings', () => {
       expect(language.previousDefer).toContain(language.burnSkip);
       expect(language.deferHelp).toMatch(/included by default.*Uncheck.*defer|standardmäßig enthalten.*Zum Zurückstellen Häkchen entfernen/);
       expect(language.includeFolder('Archive', 2)).toMatch(/Include Archive|Archive einbeziehen/);
-      expect(language.findDeferred('Test.png')).toMatch(/Check its box|Setze das Häkchen/);
+      expect(language.restoreFolder('Archive', 2)).toMatch(/Checking .*Archive.*all 2 Originals|Häkchen .*Archive.*alle 2 Originale/);
       expect(language.allDeferred).toMatch(/Check a box|Setze ein Häkchen/);
       expect(language.deferWarning).toMatch(/can’t be previewed|keine Vorschau/);
       expect(language.previousDefer).toMatch(/privat/);
@@ -834,10 +1059,10 @@ describe('Editable Screenshots settings', () => {
 
   it('keeps the retry instruction independent of the focused row and Find', () => {
     for (const language of [t, stringsFor('de')]) {
-      expect(language.folderStatus(true)).toMatch(/Included|Enthalten/);
-      expect(language.folderStatus(false)).toMatch(/Deferred|Zurückgestellt/);
+      expect(language.ifDeferred(0)).toMatch(/If deferred, 0 remain|Beim Zurückstellen verbleiben 0/);
+      expect(language.folderDeferred).toMatch(/Deferred|Zurückgestellt/);
       expect(language.previewIncluded).toMatch(/Original is still included|Original bleibt enthalten/);
-      expect(language.previewIncluded).toMatch(/try to pixelate|versucht das Plugin, es zu verpixeln/);
+      expect(language.previewIncluded).toMatch(/allow pixelation without a preview|Verpixelung ohne Vorschau/);
       expect(language.previewRecheck).toMatch(/count as opened|als geöffnet/);
       expect(language.changedRecheck).toMatch(/Changed files|Geänderte Dateien/);
       for (const action of [language.checkFrame(2), language.openPreview, language.previewMatch]) {
@@ -1073,14 +1298,62 @@ describe('Editable Screenshots settings', () => {
     const second = still('B');
     const third = still('C');
     expect(reviewMatches([second, third], [first], 'image', third.path)).toEqual({
-      matches: [second, third], position: 1, missing: undefined,
+      matches: [second, third], position: 1, missing: undefined, held: [first],
     });
     expect(reviewMatches([first, second], [third], 'image', third.path)).toEqual({
-      matches: [first, second], position: 0, missing: third,
+      matches: [first, second], position: 0, missing: third, held: [third],
     });
-    expect(reviewMatches([first, second], [third], 'C/Image.png')).toEqual({ matches: [], position: -1, missing: third });
-    expect(reviewMatches([first], [third], 'missing.png')).toEqual({ matches: [], position: -1, missing: undefined });
-    expect(reviewMatches([first], [third], '  ')).toEqual({ matches: [], position: -1, missing: undefined });
+    expect(reviewMatches([first, second], [third], 'C/Image.png')).toEqual({ matches: [], position: -1, missing: third, held: [third] });
+    expect(reviewMatches([first], [third], 'missing.png')).toEqual({ matches: [], position: -1, missing: undefined, held: [] });
+    expect(reviewMatches([first], [third], '  ')).toEqual({ matches: [], position: -1, missing: undefined, held: [] });
+    expect(reviewMatches([], [first, third], 'image', third.path)).toEqual({ matches: [], position: -1, missing: third, held: [first, third] });
+  });
+
+  it('jumps to a deferred folder or sequence without toggling it, remembering the exact matching frame', () => {
+    const nav = new ReviewNavigation(true);
+    const target = { isConnected: true, focus: vi.fn(), scrollIntoView: vi.fn(), click: vi.fn() };
+    const frame = { path: 'A/_current/Demo.frames/b.png', restoreKey: 'A/_current/Demo.webp' };
+    const old = { path: 'A/_old/Demo.frames/b.png', restoreKey: 'A/_old' };
+    for (const hit of [frame, old]) {
+      expect(nav.visitDeferred(hit)).toBe(false);
+      nav.restoreControls.set(hit.restoreKey, target as unknown as HTMLElement);
+      expect(nav.visitDeferred(hit)).toBe(true);
+      expect(nav.deferredMatch).toBe(hit.path);
+    }
+    target.isConnected = false;
+    expect(nav.visitDeferred(frame)).toBe(false);
+    expect(nav.deferredMatch).toBe(old.path);
+    expect(target.focus).toHaveBeenCalledTimes(2);
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(target.click).not.toHaveBeenCalled();
+  });
+
+  it('associates the deferred match with the restore control before focus and keeps the original help on blur', () => {
+    const nav = new ReviewNavigation(true);
+    const described = vi.fn();
+    const listen = vi.fn<(event: string, handler: () => void, options: AddEventListenerOptions) => void>();
+    const target = { isConnected: true, getAttribute: () => 'folder-help', setAttr: described, addEventListener: listen,
+      focus: () => expect(described).toHaveBeenLastCalledWith('aria-describedby', 'match-tip folder-help'), scrollIntoView: vi.fn() };
+    nav.restoreControls.set('Archive', target as unknown as HTMLElement);
+    nav.visitDeferred({ path: 'Archive/One.png', restoreKey: 'Archive' }, { id: 'match-tip' } as HTMLElement);
+    expect(listen).toHaveBeenCalledWith('blur', expect.any(Function), { once: true });
+    listen.mock.calls[0]![1]();
+    expect(described).toHaveBeenLastCalledWith('aria-describedby', 'folder-help');
+    for (const language of [t, stringsFor('de')]) {
+      expect(language.restoreFrames(2)).toContain('2 ');
+      expect(language.includeWholeFolder('Archive', 12)).toMatch(/12 Original.*Archive/);
+    }
+  });
+
+  it('distinguishes a missing preferred result from a same-named fallback before restoring focus', () => {
+    const nav = new ReviewNavigation(true);
+    nav.preferred = 'A/_current/Demo.webp';
+    nav.selected = { key: 'A/_old/Demo.webp', path: 'A/Demo.webp', row: {} as HTMLElement };
+    expect(nav.deferredMatch).toBe('A/_current/Demo.webp');
+    nav.selected = { ...nav.selected, key: nav.preferred };
+    expect(nav.deferredMatch).toBeUndefined();
+    expect(t.deferredMatches(1)).toBe('1 deferred match');
+    expect(stringsFor('de').deferredMatches(2)).toBe('2 zurückgestellte Treffer');
   });
 
   it('identifies the included previous-folder match separately from the deferred one', () => {
@@ -1095,6 +1368,34 @@ describe('Editable Screenshots settings', () => {
       expect(matchNotice(undefined, deferred, language)).toBe(language.findDeferred(deferred.path));
       expect(matchNotice(undefined, { ...current, previous: false }, language)).toBe(language.findDeferredShot(current.key));
       expect(language.findDeferredShot(current.key)).toContain(language.includeAgain);
+    }
+  });
+
+  it('names the restore control’s sequence alongside the exact deferred frame in Find', () => {
+    const sequence = 'A/_current/Demo.webp';
+    const frame = { path: 'A/_current/Demo.frames/f.png', sequence, previous: false };
+    const other = { path: 'A/_older/Demo.frames/f.png', previous: true };
+    for (const language of [t, stringsFor('de')]) {
+      expect(matchNotice(undefined, frame, language)).toBe(language.findDeferredShot(sequence) + '\n' + frame.path);
+      expect(matchNotice(other, frame, language)).toContain(language.findPreviousDeferred(sequence + ' · ' + frame.path));
+    }
+  });
+
+  it('reports the full restoration scope of a single hit even beside a current match', () => {
+    const current = { path: 'Other/_originals/Welcome.png', previous: false };
+    const archived = { path: 'Archive/_old/Welcome.png', previous: true, restoreKey: 'Archive/_old', restoreCount: 12 };
+    const frame = { path: 'A/_current/Demo.frames/b.png', previous: false, restoreKey: 'A/_current/Demo.webp', restoreCount: 2 };
+    for (const language of [t, stringsFor('de')]) {
+      for (const active of [undefined, current]) {
+        const folder = matchNotice(active, archived, language);
+        expect(folder).toContain(archived.path);
+        expect(folder).toContain(language.restoreFolder(archived.restoreKey, 12));
+        expect(folder).toMatch(/12 Original/);
+        const sequence = matchNotice(active, frame, language);
+        expect(sequence).toContain(frame.path);
+        expect(sequence).toContain(language.restoreSequence(frame.restoreKey, 2));
+        expect(sequence).toContain('2 ');
+      }
     }
   });
 
@@ -1342,6 +1643,25 @@ describe('Editable Screenshots settings', () => {
     await tab.setControlValue('imageText', true);
     expect(page(tab, t.settingsImageText)).toContainEqual(expect.objectContaining({ name: t.settingIndexedFolders }));
     expect(page(tab, t.settingsShortcuts)).toContainEqual(expect.objectContaining({ name: t.toolText, desc: t.defaultShortcut('Ctrl+T') }));
+  });
+
+  it('removes the previous offline summary on a reused row and ignores a late readiness result', async () => {
+    const { tab, indexing, settings } = setup();
+    settings.imageText = true;
+    const entry = page(tab, t.settingsImageText).find((item) => 'name' in item && item.name === t.settingLanguageData);
+    if (!entry || !('render' in entry) || !entry.render) throw new Error('Missing language data setting');
+    const pending = Promise.resolve({ engine: 'tesseract', ready: [], selected: ['English'], missing: [] });
+    Object.assign(indexing, { languageData: () => pending });
+    const files = { empty: vi.fn() };
+    const status = { createDiv: () => ({ setText: vi.fn() }) };
+    const info = { createDiv: vi.fn().mockReturnValueOnce(status).mockReturnValueOnce(files), remove: vi.fn() };
+    const row = { setName: vi.fn().mockReturnThis(), setDesc: vi.fn().mockReturnThis(), setClass: vi.fn(),
+      settingEl: { createDiv: () => info } };
+    const cleanup = entry.render(row as unknown as Setting, {} as SettingGroup);
+    cleanup?.();
+    expect(info.remove).toHaveBeenCalledOnce();
+    await pending;
+    expect(files.empty).not.toHaveBeenCalled();
   });
 
   it('keeps device choices local and only offers the area-only preview when setup is complete', async () => {

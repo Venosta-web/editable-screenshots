@@ -1113,6 +1113,50 @@
   overflow-wrap: anywhere;
 }
 
+.editable-screenshots-language-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--size-2-1) var(--size-4-2);
+  margin-top: var(--size-4-1);
+}
+
+.editable-screenshots-language-file a {
+  color: color-mix(in srgb, var(--text-accent) 60%, var(--text-normal));
+  text-underline-offset: 0.15em;
+}
+
+.editable-screenshots-language-file a:is(:hover, :focus-visible) {
+  color: var(--text-normal);
+}
+
+.editable-screenshots-language-file a:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.editable-screenshots-language-info {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
+}
+
+.editable-screenshots-language-selection {
+  font-weight: var(--font-semibold);
+}
+
+.editable-screenshots-language-import:not(:empty),
+.editable-screenshots-installed {
+  margin-top: var(--size-4-1);
+}
+
+.editable-screenshots-language-help {
+  margin-top: var(--size-4-2);
+  color: var(--text-muted);
+}
+
 .editable-screenshots-removal-progress {
   color: var(--text-normal);
   font-variant-numeric: tabular-nums;
@@ -2234,16 +2278,19 @@ ul.editable-screenshots-locations {
   cursor: var(--cursor-link);
 }
 
+.editable-screenshots-language-data .setting-item-info,
 .editable-screenshots-pixelation .setting-item-info {
   flex: 1 1 18em;
   min-width: 0;
 }
 
+.setting-item.editable-screenshots-language-data,
 .setting-item.editable-screenshots-pixelation {
   flex-wrap: wrap;
   row-gap: var(--size-4-2);
 }
 
+.editable-screenshots-language-data .setting-item-control,
 .editable-screenshots-pixelation .setting-item-control {
   flex: 0 1 auto;
 }
@@ -2354,9 +2401,12 @@ ul.editable-screenshots-locations {
 }
 
 .editable-screenshots-deferred-shots button {
-  flex: none;
+  flex: 0 0 auto;
+  max-width: 55%;
+  white-space: normal;
   font-size: inherit;
-  height: var(--size-4-6);
+  min-height: var(--size-4-6);
+  height: auto;
 }
 
 .editable-screenshots-defer {
@@ -2365,7 +2415,154 @@ ul.editable-screenshots-locations {
   margin-bottom: var(--size-4-2);
 }
 
-.editable-screenshots-defer label {
+.editable-screenshots-exception-choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-1) var(--size-4-2);
+  margin-bottom: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
+.editable-screenshots-exception-choice > details[open] {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.editable-screenshots-burn .editable-screenshots-exception-choice summary {
+  display: list-item;
+  width: fit-content;
+  padding-block: var(--size-4-1);
+  list-style-position: inside;
+  color: var(--text-normal);
+}
+
+.editable-screenshots-exception-files {
+  max-height: min(12em, 20vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--size-4-2);
+  background-color: var(--background-secondary);
+  border-radius: var(--radius-s);
+  overflow-wrap: anywhere;
+}
+
+.editable-screenshots-exception-files:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.editable-screenshots-burn .editable-screenshots-exception-files ul {
+  margin-bottom: var(--size-4-2);
+}
+
+.editable-screenshots-burn .editable-screenshots-exception-files li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(42%);
+  gap: var(--size-4-3);
+  padding-block: var(--size-2-1);
+}
+
+.editable-screenshots-exception-files li + li {
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+/* Keep a reason beside its own wrapping path, even partway through a long row. */
+.editable-screenshots-exception-files li > span {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  text-align: end;
+  color: var(--text-muted);
+}
+
+.editable-screenshots-defer-option {
+  display: flex;
+  flex-basis: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding-top: var(--size-4-1);
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.editable-screenshots-defer-option > button {
+  flex: none;
+  max-width: min(100%, 25em);
+  text-wrap: balance;
+}
+
+.editable-screenshots-defer-effect {
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+.editable-screenshots-burn .editable-screenshots-write-actions .setting-item-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.editable-screenshots-burn .editable-screenshots-write-count {
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+@media (max-width: 40rem) {
+  .editable-screenshots-defer-option,
+  .editable-screenshots-burn .editable-screenshots-write-actions {
+    flex-wrap: wrap;
+  }
+
+  .editable-screenshots-defer-effect {
+    flex-basis: 100%;
+  }
+}
+
+.editable-screenshots-exception-choice label {
+  flex: 1 1 15em;
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+
+.editable-screenshots-return-list,
+.editable-screenshots-return-tools {
+  display: none;
+}
+
+.editable-screenshots-exception-choice button,
+.editable-screenshots-review .editable-screenshots-row-defer {
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+  white-space: normal;
+  height: auto;
+  min-height: var(--size-4-6);
+  padding: var(--size-4-1) var(--size-4-2);
+}
+
+.editable-screenshots-review .editable-screenshots-row-defer {
+  flex: 0 1 auto;
+  max-width: 46%;
+  text-wrap: balance;
+  background: transparent;
+  box-shadow: none;
+}
+
+.editable-screenshots-review .editable-screenshots-row-defer:hover {
+  background: var(--background-modifier-hover);
+}
+
+.editable-screenshots-review .editable-screenshots-row-defer:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.editable-screenshots-defer label,
+.editable-screenshots-exception-choice label {
   display: flex;
   align-items: center;
   gap: var(--size-4-2);
@@ -2375,32 +2572,39 @@ ul.editable-screenshots-locations {
   cursor: var(--cursor-link);
 }
 
-.editable-screenshots-defer input {
+.editable-screenshots-defer input,
+.editable-screenshots-exception-choice input[type="checkbox"] {
   flex: none;
 }
 
 .editable-screenshots-folder-state {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   font-weight: var(--font-medium);
-}
-
-.editable-screenshots-defer input:not(:checked) ~ .editable-screenshots-folder-state {
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
-.editable-screenshots-find {
+.editable-screenshots-defer input:not(:checked) ~ .editable-screenshots-folder-state {
+  color: var(--text-normal);
+}
+
+.editable-screenshots-find,
+.editable-screenshots-affected-find {
   display: flex;
   align-items: center;
   gap: var(--size-4-1);
   margin-bottom: var(--size-4-2);
 }
 
-.editable-screenshots-find input[type="search"] {
+.editable-screenshots-find input[type="search"],
+.editable-screenshots-affected-find input[type="search"] {
   min-width: 0;
   flex: 1;
 }
 
-.editable-screenshots-find [role="status"] {
+.editable-screenshots-find [role="status"],
+.editable-screenshots-affected-find [role="status"] {
   font-size: var(--font-ui-small);
   font-variant-numeric: tabular-nums;
   margin-inline: var(--size-4-1);
@@ -2410,7 +2614,7 @@ ul.editable-screenshots-locations {
   padding-inline: var(--size-4-2);
 }
 
-.editable-screenshots-find .editable-screenshots-preview-match {
+.editable-screenshots-find :is(.editable-screenshots-preview-match, .editable-screenshots-find-deferred) {
   font-size: var(--font-ui-small);
   flex: none;
 }
@@ -2437,6 +2641,7 @@ ul.editable-screenshots-locations {
 }
 
 .editable-screenshots-was-deferred {
+  flex-shrink: 0;
   color: var(--text-normal);
   font-size: var(--font-ui-smaller);
   font-weight: var(--font-medium);
@@ -2488,13 +2693,16 @@ ul.editable-screenshots-locations {
   overflow: auto;
 }
 
-.editable-screenshots-review .editable-screenshots-match {
+.editable-screenshots-review .editable-screenshots-match,
+.editable-screenshots-exception-files .editable-screenshots-match {
   background-color: color-mix(in srgb, var(--interactive-accent) 15%, var(--background-primary));
   border-radius: var(--radius-s);
   box-shadow: inset 0 0 0 1px var(--interactive-accent);
 }
 
-/* Find keeps its place when Go to file focuses a different preview. */
+/* Keep Find's place without competing with focus on a restore or preview control. */
+.editable-screenshots-deferred-shots:focus-within ~ .editable-screenshots-review .editable-screenshots-match,
+.editable-screenshots-defer:focus-within ~ .editable-screenshots-review .editable-screenshots-match,
 .editable-screenshots-review.has-preview-focus .editable-screenshots-match:not(:focus-within) {
   background-color: var(--background-secondary);
   box-shadow: inset 0 0 0 1px var(--background-modifier-border);
@@ -2837,7 +3045,7 @@ ul.editable-screenshots-locations {
   line-height: 1.3;
 }
 
-.editable-screenshots-burn .editable-screenshots-verify.has-retry + .setting-item {
+.editable-screenshots-burn .editable-screenshots-verify.has-retry ~ .setting-item {
   padding-top: var(--size-4-2);
 }
 
@@ -2965,8 +3173,14 @@ ul.editable-screenshots-locations {
 /* Use the available width for folder choices and recovery. Let the inventory
    take the remaining height, even with the skipped file details open. */
 .modal.editable-screenshots-wide-review {
-  width: min(52rem, 94vw);
+  width: min(56rem, 94vw);
   max-width: 94vw;
+  max-height: 92vh;
+}
+
+/* Preserve the approval row when the inventory and the affected files share a tall window. */
+.modal-content.editable-screenshots-burn.has-scope-controls.has-exception-files {
+  max-height: calc(92vh - 5rem);
 }
 
 .editable-screenshots-burn > p {
@@ -2984,13 +3198,33 @@ ul.editable-screenshots-locations {
 }
 
 @media (max-height: 780px) {
-  /* Keep the deferral help, both file lists and the approval buttons in the same viewport. */
+  /* The breakdown temporarily takes the file list's place on short windows.
+     Closing it restores Find, folder expansion, and the original review. */
+  .editable-screenshots-burn.has-exception-files > :is(
+    .editable-screenshots-review, .editable-screenshots-review-scope, .editable-screenshots-find,
+    .editable-screenshots-find-tip, .editable-screenshots-review-skipped
+  ),
+  .editable-screenshots-burn.has-exception-files .editable-screenshots-inventory-instruction,
+  .editable-screenshots-exception-choice details[open] summary > span:first-child {
+    display: none;
+  }
+
+  .editable-screenshots-exception-choice details[open] .editable-screenshots-return-list {
+    display: inline;
+  }
+
+  .editable-screenshots-exception-choice details[open] .editable-screenshots-return-tools {
+    display: inline;
+    color: var(--text-muted);
+    margin-inline-start: var(--size-4-3);
+  }
+
   .modal.editable-screenshots-wide-review {
-    width: min(56rem, 94vw);
     max-height: 96vh;
   }
 
-  .modal-content.editable-screenshots-burn.has-scope-controls {
+  .modal-content.editable-screenshots-burn.has-scope-controls,
+  .modal-content.editable-screenshots-burn.has-scope-controls.has-exception-files {
     max-height: calc(96vh - 5rem);
   }
 
@@ -3028,7 +3262,7 @@ ul.editable-screenshots-locations {
     margin-bottom: var(--size-2-1);
   }
 
-  .editable-screenshots-burn .editable-screenshots-verify + .setting-item {
+  .editable-screenshots-burn .editable-screenshots-verify ~ .setting-item {
     padding-top: var(--size-4-2);
   }
 }

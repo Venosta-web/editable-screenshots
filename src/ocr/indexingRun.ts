@@ -4,7 +4,7 @@
 // all of it through a small UI port; obsidianIndexingUi (ui.ts) is the one over Obsidian.
 import type { Strings } from '../i18n';
 import type { ImageTextIndexer } from './indexer';
-import { LanguageDataError } from './languageStore';
+import { LanguageDataError, languageFile } from './languageStore';
 import { languageName } from './languages';
 import { recognitionVersion } from '../imageText';
 
@@ -17,14 +17,22 @@ export type IndexingState = { phase: 'checking' | 'stopping' | 'removal' }
 interface IndexingOutcome {
   message: string;
   notice?: string;
+  cleanupFailures?: readonly string[];
+  cleanedNotes?: readonly string[];
   paths: readonly string[];
 }
 
-/** Names of the languages to read whose Language data is on this device, and of those still to download. */
+/** All installed Tesseract languages, with missing files limited to those needed for the current selection. */
 export interface LanguageData {
+  engine: ImageTextIndexer['recognitionEngine'];
+  selected: string[];
   ready: string[];
-  missing: string[];
+  missing: { name: string; filename: string; url: string }[];
 }
+
+export type LanguageImport =
+  | { kind: 'cancelled' | 'read' | 'unknown' | 'storage'; message: string }
+  | { kind: 'ready'; name: string; message: string };
 
 export interface IndexingUi {
   /** Asks before something that changes notes. Resolves true for the confirming button. */
@@ -195,7 +203,8 @@ export class IndexingRun {
       this.setState({ downloading: false, done, total });
     };
     try {
-      const { changed, failed } = await this.indexer.update(notes, showProgress, async () => {
+      const cleanup = new Set<string>();
+      const { changed, cleanedNotes, failed, interrupted } = await this.indexer.update(notes, showProgress, async () => {
         const missing = !(await this.indexer.hasLanguages());
         const downloading = missing ? this.ui.notice(t.languageDownloading, true) : null;
         if (missing && !this.indexer.wasCancelled) this.setState({ downloading: true });
@@ -208,14 +217,20 @@ export class IndexingRun {
           downloading?.hide();
           if (missing) showProgress(progress);
         }
-      }, (path) => paths.add(path));
-      const summary = this.indexer.wasCancelled ? t.indexStopped : t.indexDone(changed);
-      // The same image can occur in more than one selected note.
+      }, (path) => paths.add(path), (note) => cleanup.add(note));
+      if (interrupted) console.error('Editable Screenshots: indexing failed', interrupted.error);
+      const stopped = interrupted ? t.indexInterrupted : this.indexer.wasCancelled ? t.indexStopped : '';
+      const cleaned = cleanedNotes.length;
+      const summary = [stopped, !stopped || changed || cleaned ? t.indexDone(changed) : '',
+        cleaned ? t.indexCleaned(cleaned) : '', cleanup.size ? t.indexCleanupFailed(cleanup.size) : ''].filter(Boolean).join(' ');
+      // The same image can occur in more than one selected note. Paths stay in the settings disclosures.
       const failure = failed ? languageError ?? t.indexFailed(paths.size || failed) : '';
       const message = [summary, failure].filter(Boolean).join(' ');
-      if (!paths.size) return { message, paths: [] };
-      const notice = [languageError ?? t.failedImageCount(paths.size), summary, t.seeAffected].join(' ');
-      return { message, notice, paths: [...paths] };
+      const outcome: IndexingOutcome = { message, paths: [...paths] };
+      if (cleaned) outcome.cleanedNotes = cleanedNotes;
+      if (cleanup.size) outcome.cleanupFailures = [...cleanup];
+      if (paths.size) outcome.notice = [languageError ?? t.failedImageCount(paths.size), summary, t.seeAffected].join(' ');
+      return outcome;
     } finally {
       this.progress = undefined;
       this.reading = false;
@@ -296,22 +311,35 @@ export class IndexingRun {
     }
   }
 
-  /** The Language data this device needs for the languages to read, split by whether it is here yet. */
+  /** Include installed languages even when a different second language is selected. */
   async languageData(): Promise<LanguageData> {
-    const data: LanguageData = { ready: [], missing: [] };
-    for (const code of this.indexer.languages()) {
-      (await this.indexer.languageStore.has(code) ? data.ready : data.missing).push(languageName(code));
-    }
-    return data;
+    const engine = this.indexer.recognitionEngine;
+    const needed = this.indexer.languages();
+    const installed = await this.indexer.languageStore.installed();
+    const ready = [...installed].sort().map(languageName);
+    const missing = engine === 'windows' ? [] : needed.filter((code) => !installed.has(code))
+      .map((code) => ({ name: languageName(code), ...languageFile(code) }));
+    return { engine, selected: needed.map(languageName), ready, missing };
   }
 
   // For a device that can't download: a file from the Language data release (ADR 0009), picked by hand.
-  async importLanguageData(): Promise<void> {
+  async importLanguageData(): Promise<LanguageImport> {
     const t = this.options.strings();
-    const bytes = await this.ui.pickFile('.gz');
-    if (!bytes) return;
-    const code = await this.indexer.languageStore.import(bytes);
-    this.ui.notice(code ? t.importDone(languageName(code)) : t.importUnknown);
+    let bytes: ArrayBuffer | null;
+    try {
+      bytes = await this.ui.pickFile('.gz');
+    } catch {
+      return { kind: 'read', message: t.importReadFailed };
+    }
+    if (!bytes) return { kind: 'cancelled', message: t.importCancelled };
+    try {
+      const code = await this.indexer.languageStore.import(bytes);
+      if (!code) return { kind: 'unknown', message: t.importUnknown };
+      const name = languageName(code);
+      return { kind: 'ready', name, message: t.importDone(name) };
+    } catch {
+      return { kind: 'storage', message: t.importStorageFailed };
+    }
   }
 
   // After an update that improves recognition, tells the Indexing device once that indexing can refresh old text.

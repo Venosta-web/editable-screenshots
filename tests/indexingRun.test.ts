@@ -27,6 +27,7 @@ vi.mock('obsidian', () => ({ getLanguage: () => 'en', requestUrl: async () => ({
 
 vi.mock('../src/ocr/engine', () => ({
   OcrEngine: class {
+    selection = () => 'tesseract';
     usesWindows = usesWindows;
     recognize = recognize;
     terminate = async () => {};
@@ -37,6 +38,7 @@ vi.mock('../src/ocr/engine', () => ({
 vi.mock('../src/ocr/languageStore', async (importActual) => ({
   ...await importActual<typeof import('../src/ocr/languageStore')>(),
   LanguageStore: class {
+    installed = async () => new Set(held);
     has = async (code: string) => held.has(code);
     get = async (code: string) => {
       await download(code);
@@ -248,7 +250,7 @@ describe('the Indexing run', () => {
 
   it('uses the measured failure count only on completed runs and names the retry action in both languages', async () => {
     const { run, ui, indexer } = setup({ 'notes/a.md': stale });
-    vi.spyOn(indexer, 'update').mockResolvedValueOnce({ changed: 0, failed: 3 });
+    vi.spyOn(indexer, 'update').mockResolvedValueOnce({ changed: 0, cleanedNotes: [], failed: 3 });
     await run.start();
     expect(ui.notices).toEqual([t.indexDone(0) + ' ' + t.indexFailed(3)]);
     expect(run.lastOutcome?.message).toBe(ui.notices[0]);
@@ -267,7 +269,7 @@ describe('the Indexing run', () => {
       failure?.('Archive/item.png');
       failure?.('Guides/item.png');
       failure?.('Archive/item.png');
-      return { changed: 1, failed: 3 };
+      return { changed: 1, cleanedNotes: [], failed: 3 };
     });
     const message = t.indexDone(1) + ' ' + t.indexFailed(2);
     await run.start();
@@ -301,11 +303,64 @@ describe('the Indexing run', () => {
 
     expect(notes.text('notes/a.md')).toContain('> Fresh text');
     expect(notes.text('notes/b.md')).toBe(pending);
-    expect(ui.notices).toEqual([t.indexStopped]);
+    expect(ui.notices).toEqual([t.indexStopped + ' ' + t.indexDone(2)]);
     expect(ui.lines[0]!.texts.at(-1)).toBe(t.stoppingIndex);
-    expect(run.lastOutcome).toEqual({ message: t.indexStopped, paths: [] });
+    expect(run.lastOutcome).toEqual({ message: t.indexStopped + ' ' + t.indexDone(2), paths: [] });
     expect(ui.lines[0]!.removed).toBe(true);
     expect(run.state).toBeNull();
+  });
+
+  it('counts shared cleanup once per other note, without disclosing paths or counting unchanged notes', async () => {
+    const { run, ui, notes } = setup({
+      'notes/a.md': stale, 'notes/b.md': stale, 'archive/private.md': stale, 'archive/other.md': stale, 'archive/unchanged.md': pending,
+    });
+    await run.start();
+    expect(notes.text('archive/private.md')).toBe(pending);
+    expect(notes.text('archive/other.md')).toBe(pending);
+    const message = t.indexDone(2) + ' ' + t.indexCleaned(2);
+    expect(ui.notices).toEqual([message]);
+    expect(run.lastOutcome).toEqual({ message, paths: [], cleanedNotes: ['archive/other.md', 'archive/private.md'] });
+    await run.start();
+    expect(run.lastOutcome?.cleanedNotes).toBeUndefined();
+    expect(stringsFor('de').indexCleaned(1)).toContain('1 weiterer Notiz');
+    expect(stringsFor('de').indexCleaned(2)).toContain('2 weiteren Notizen');
+  });
+
+  it('keeps verified cleanup totals after a later note write is interrupted', async () => {
+    const { run, ui, notes } = setup({ 'notes/a.md': '![[image.png]]', 'archive/private.md': stale });
+    const process = notes.process.bind(notes);
+    vi.spyOn(notes, 'process').mockImplementation(async (path, edit) => {
+      if (path === 'notes/a.md') throw new Error('Locked');
+      return process(path, edit);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await run.start();
+      expect(ui.notices).toEqual([[t.indexInterrupted, t.indexDone(0), t.indexCleaned(1)].join(' ')]);
+      expect(run.lastOutcome?.cleanedNotes).toEqual(['archive/private.md']);
+      expect(notes.text('archive/private.md')).toBe(pending);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('separates unsuccessful cleanup from confirmed writes and keeps the failed path in settings', async () => {
+    const { run, ui, notes } = setup({ 'notes/a.md': stale, 'archive/private.md': stale, 'archive/ok.md': stale });
+    const process = notes.process.bind(notes);
+    vi.spyOn(notes, 'process').mockImplementation(async (path, edit) => {
+      if (path === 'archive/private.md') throw new Error('Locked');
+      return process(path, edit);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await run.start();
+      expect(ui.notices).toEqual([[t.indexDone(1), t.indexCleaned(1), t.indexCleanupFailed(1)].join(' ')]);
+      expect(run.lastOutcome?.cleanupFailures).toEqual(['archive/private.md']);
+      expect(run.lastOutcome?.cleanedNotes).toEqual(['archive/ok.md']);
+      expect(notes.text('archive/private.md')).toBe(stale);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('downloads missing Language data on the first read, then shows the progress again', async () => {
@@ -588,21 +643,62 @@ describe('the Indexing run', () => {
     await removing;
     expect(notes.text('notes/a.md')).toBe('![[image.png]]\n');
     expect(notes.text('notes/b.md')).toBe('![[image.png]]\n');
-    expect(ui.notices).toEqual([t.indexStopped, t.removeDone(2)]);
+    expect(ui.notices).toEqual([t.indexStopped + ' ' + t.indexDone(2), t.removeDone(2)]);
   });
 
   it('imports a Language data file, and lists what this device has and still needs', async () => {
     const { run, ui } = setup({}, { second: 'deu' });
-    await run.importLanguageData();
+    expect(await run.importLanguageData()).toEqual({ kind: 'cancelled', message: t.importCancelled });
     expect(ui.notices).toEqual([]);
 
     ui.picked = new Uint8Array([1]).buffer;
-    await run.importLanguageData();
+    expect(await run.importLanguageData()).toEqual({ kind: 'unknown', message: t.importUnknown });
     importFile.mockResolvedValueOnce('deu');
     held.add('deu');
-    await run.importLanguageData();
-    expect(ui.notices).toEqual([t.importUnknown, t.importDone('Deutsch')]);
-    expect(await run.languageData()).toEqual({ ready: ['Deutsch'], missing: ['English'] });
+    expect(await run.importLanguageData()).toEqual({ kind: 'ready', name: 'Deutsch', message: t.importDone('Deutsch') });
+    expect(await run.languageData()).toEqual({ engine: 'tesseract', selected: ['Deutsch', 'English'], ready: ['Deutsch'], missing: [{
+      name: 'English', filename: 'eng.traineddata.gz',
+      url: 'https://github.com/Venosta-web/editable-screenshots/releases/download/language-data-4.0.0-best-int/eng.traineddata.gz',
+    }] });
+    held.add('eng');
+    expect(await run.languageData()).toEqual({ engine: 'tesseract', selected: ['Deutsch', 'English'], ready: ['Deutsch', 'English'], missing: [] });
+    expect(usesWindows).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('reports the complete installed set and requests only files needed for the selected languages', async () => {
+    const { run } = setup({}, { second: 'deu' });
+    held.add('fra');
+    held.add('eng');
+    expect(await run.languageData()).toMatchObject({ ready: ['English', 'Français'], missing: [{ name: 'Deutsch' }] });
+    held.add('deu');
+    const data = await run.languageData();
+    expect(data.selected).toEqual(['Deutsch', 'English']);
+    expect(data.ready).toEqual(['Deutsch', 'English', 'Français']);
+    expect(data.missing).toEqual([]);
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes unverified Windows fallback files from a confirmed offline engine', async () => {
+    const { run, indexer } = setup({});
+    vi.spyOn(indexer, 'recognitionEngine', 'get').mockReturnValueOnce('windows-first').mockReturnValueOnce('windows');
+    expect(await run.languageData()).toMatchObject({ engine: 'windows-first', selected: ['English'], missing: [{ name: 'English' }] });
+    expect(await run.languageData()).toEqual({ engine: 'windows', selected: ['English'], ready: [], missing: [] });
+    expect(usesWindows).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes an unreadable file and a failed local save and accepts a retry without stale notices', async () => {
+    const { run, ui } = setup({});
+    const pick = vi.spyOn(ui, 'pickFile').mockRejectedValueOnce(new Error('Read failed'));
+    expect(await run.importLanguageData()).toEqual({ kind: 'read', message: t.importReadFailed });
+    expect(importFile).not.toHaveBeenCalled();
+    ui.picked = new Uint8Array([1]).buffer;
+    importFile.mockRejectedValueOnce(new Error('Quota exceeded')).mockResolvedValueOnce('eng');
+    expect(await run.importLanguageData()).toEqual({ kind: 'storage', message: t.importStorageFailed });
+    expect(await run.importLanguageData()).toEqual({ kind: 'ready', name: 'English', message: t.importDone('English') });
+    expect(pick).toHaveBeenCalledTimes(3);
+    expect(ui.notices).toEqual([]);
   });
 
   it('tells an Indexing device once per Recognition version that older text can be read again', async () => {

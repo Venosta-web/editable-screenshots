@@ -10,6 +10,11 @@ const database = 'editable-screenshots-language-data';
 const store = 'files';
 const releases = 'https://github.com/Venosta-web/editable-screenshots/releases/download';
 
+export function languageFile(code: string) {
+  const filename = code + '.traineddata.gz';
+  return { filename, url: [releases, languageDataRelease, filename].join('/') };
+}
+
 export class LanguageDataError extends Error {
   constructor(readonly reason: 'unknown' | 'download' | 'mismatch', readonly code: string, options?: { cause?: unknown }) {
     super(`Language data for ${code}: ${reason}`, options);
@@ -29,9 +34,11 @@ async function run<T>(mode: IDBTransactionMode, action: (files: IDBObjectStore) 
   const db = await open();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const request = action(db.transaction(store, mode).objectStore(store));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
+      // A successful put can still be rolled back, for example when the device runs out of storage.
+      const transaction = db.transaction(store, mode);
+      const request = action(transaction.objectStore(store));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error ?? new Error('Language data transaction aborted'));
     });
   } finally {
     db.close();
@@ -42,6 +49,14 @@ async function run<T>(mode: IDBTransactionMode, action: (files: IDBObjectStore) 
 const keyOf = (code: string, sha256: string) => `${code}:${sha256}`;
 
 export class LanguageStore {
+  /** One snapshot of the installed versions, without loading the language files themselves. */
+  async installed(): Promise<Set<string>> {
+    const keys = new Set(await run('readonly', (files) => files.getAllKeys()));
+    return new Set(Object.entries(languageFiles)
+      .filter(([code, file]) => keys.has(keyOf(code, file.sha256)))
+      .map(([code]) => code));
+  }
+
   async has(code: string): Promise<boolean> {
     const file = languageFiles[code];
     return Boolean(file && await run('readonly', (files) => files.count(keyOf(code, file.sha256))));
@@ -55,7 +70,7 @@ export class LanguageStore {
     if (stored instanceof ArrayBuffer) return new Uint8Array(stored);
     let bytes: ArrayBuffer;
     try {
-      bytes = (await requestUrl({ url: `${releases}/${languageDataRelease}/${code}.traineddata.gz`, throw: true })).arrayBuffer;
+      bytes = (await requestUrl({ url: languageFile(code).url, throw: true })).arrayBuffer;
     } catch (error) {
       throw new LanguageDataError('download', code, { cause: error });
     }

@@ -3,7 +3,7 @@ import { baseName, isScreenshotPath, isVaultFolderPath, parentPath } from './fil
 import type { Strings } from './i18n';
 import { altLabel, shortcutLabel } from './keys';
 import { canDeferPreview, previewOpened, unopenedAfter, type PreviewDeferral, type PreviewItem, type PreviewOutcome } from './pixelationPreview';
-import { addReviewSearch, isSummaryShortcut, screenshotSearchPaths, type ReviewFile, type ReviewNavigation } from './reviewSearch';
+import { addAffectedFind, addReviewSearch, isSummaryShortcut, screenshotSearchPaths, type ReviewFile, type ReviewNavigation } from './reviewSearch';
 import type { BurnInDetails, FrameLabel } from './store/burnInDetails';
 import { screenshotForOriginal } from './store/layout';
 import type { FileIssue } from './store/originals';
@@ -128,6 +128,164 @@ type CheckFile = (path: string) => FileCheck | undefined;
 
 type Check = 'image' | 'frames' | 'previous';
 
+// Approval covers individual Originals. Deferral covers a whole edit, even if
+// only one of its frames failed. Use the reviewed paths, never a displayed name.
+export function previewExceptions(folders: readonly ReviewFolder[], failures: ReadonlySet<string>) {
+  const failed: string[] = [];
+  const shots = new Map<string, { original: string; count: number }>();
+  const consent: { path: string; frame?: number; previous: boolean }[] = [];
+  const linked: { path: string; frame: number; sequence: string }[] = [];
+  let total = 0;
+  let previous = 0;
+  let frames = 0;
+  let stills = 0;
+  for (const { folder, previous: unavailable, count, screenshots } of folders) {
+    total += count;
+    if (unavailable) previous += count;
+    else if (!failures.size) continue;
+    for (const shot of screenshots) {
+      const files = shot.frames.length
+        ? shot.frames.map(({ file, number }) => ({ path: folder + '/' + file, frame: number }))
+        : [{ path: folder + '/' + shot.name, frame: undefined }];
+      if (!unavailable) {
+        const first = files.find(({ path }) => failures.has(path));
+        if (!first) continue;
+        shots.set(first.path, { original: folder + '/' + shot.name, count: files.length });
+        if (shot.frames.length) frames += files.length;
+        else stills++;
+      }
+      for (const { path, frame } of files) {
+        if (!unavailable && !failures.has(path) && frame !== undefined) {
+          linked.push({ path, frame, sequence: shot.name });
+          continue;
+        }
+        if (!unavailable) failed.push(path);
+        consent.push({ path, frame, previous: unavailable });
+      }
+    }
+  }
+  const deferCount = previous + frames + stills;
+  // A single failed screenshot or sequence already has a named Defer action beside Retry.
+  return { failed, shots, consent, linked, previous, frames, stills, bulk: previous > 0 || shots.size > 1,
+    count: previous + failed.length, deferCount, remaining: total - deferCount };
+}
+
+export function deferralForecast(pending: ReturnType<typeof previewExceptions>, t: Strings): string {
+  if (!pending.count) return '';
+  const outcome = pending.bulk
+    ? t.deferredContents(pending.stills, pending.frames, pending.previous)
+    : t.deferTogether(pending.deferCount, pending.remaining);
+  const first = pending.linked[0];
+  if (!first) return outcome;
+  return outcome + ' ' + t.linkedDeferral(first.frame, first.sequence, pending.linked.length - 1);
+}
+
+function showExceptionFiles(list: HTMLElement, pending: ReturnType<typeof previewExceptions>, t: Strings): ReviewFile[] {
+  list.empty();
+  const entries: ReviewFile[] = [];
+  list.createEl('strong', { text: t.consentFiles(pending.count) });
+  const names = list.createEl('ul');
+  for (const { path, frame, previous } of pending.consent) {
+    const row = names.createEl('li');
+    entries.push({ row, path });
+    row.createEl('bdi', { text: path });
+    row.createSpan({ text: [frame && t.reviewFrame(frame), previous ? t.previousFolder : t.previewState.failed].filter(Boolean).join(' · ') });
+  }
+  if (pending.linked.length) {
+    list.createEl('strong', { text: t.linkedFrames });
+    const extra = list.createEl('ul');
+    for (const { path, frame } of pending.linked) {
+      const row = extra.createEl('li');
+      entries.push({ row, path });
+      row.createEl('bdi', { text: path });
+      row.createSpan({ text: t.reviewFrame(frame) });
+    }
+  }
+  return entries;
+}
+
+// Each inventory rebuild gets a new, unchecked choice. Within that inventory,
+// opening an unrelated preview must not change consent. A different failure must.
+export function previewChoice(container: HTMLElement, folders: readonly ReviewFolder[], t: Strings,
+  failures: ReadonlySet<string>, defer: (shots: ReturnType<typeof previewExceptions>['shots']) => void,
+  updateApproval: () => void, searchable = false) {
+  const group = container.createDiv({ cls: 'editable-screenshots-exception-choice' });
+  const details = group.createEl('details');
+  const summary = details.createEl('summary');
+  summary.createSpan({ text: t.affectedOriginals });
+  const canPreview = folders.some((folder) => !folder.previous);
+  const tools = searchable ? (canPreview ? t.returnForBoth : t.returnForSearch) : canPreview ? t.returnForPreview : '';
+  summary.createSpan({ cls: 'editable-screenshots-return-list', text: t.backToInventory });
+  if (tools) summary.createSpan({ cls: 'editable-screenshots-return-tools', text: tools });
+  const list = details.createDiv({ cls: 'editable-screenshots-exception-files',
+    attr: { tabindex: '0', role: 'region', 'aria-label': t.affectedOriginals } });
+  let pending = previewExceptions(folders, failures);
+  let find: ReturnType<typeof addAffectedFind> | undefined;
+  const renderFiles = () => {
+    find ??= addAffectedFind(list, t);
+    find(showExceptionFiles(list, pending, t));
+  };
+  const label = group.createEl('label');
+  const consentId = 'consent-' + crypto.randomUUID();
+  const effectId = 'defer-effect-' + crypto.randomUUID();
+  const include = label.createEl('input', { type: 'checkbox', attr: { 'aria-describedby': consentId } });
+  const description = label.createSpan({ attr: { id: 'choice-' + crypto.randomUUID() } });
+  group.createSpan({ text: t.consentEffect, attr: { id: consentId, hidden: '' } });
+  // Keep the hypothetical outcome with Defer, separate from the current write count.
+  const alternative = group.createDiv({ cls: 'editable-screenshots-defer-option' });
+  const effect = alternative.createDiv({ cls: 'editable-screenshots-defer-effect', attr: { id: effectId } });
+  const omit = new ButtonComponent(alternative);
+  omit.buttonEl.setAttr('aria-describedby', effectId);
+  // Retry needs the inventory visible before focus moves, ahead of the queued toggle event.
+  const closeDetails = () => {
+    details.open = false;
+    container.removeClass('has-exception-files');
+  };
+  details.addEventListener('toggle', () => {
+    if (!details.isConnected) return;
+    container.toggleClass('has-exception-files', details.open);
+    if (!details.open || !pending.count) return;
+    renderFiles();
+    group.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  });
+  const render = () => {
+    include.checked = false;
+    group.toggle(!!pending.count);
+    if (!pending.count || !details.open) closeDetails();
+    if (details.open) renderFiles();
+    else list.empty();
+    description.setText(pending.count ? t.includeUnseen(pending.count) : '');
+    omit.buttonEl.toggle(pending.bulk);
+    omit.setButtonText(pending.bulk ? t.withRemaining(t.deferGroup(pending.deferCount), pending.remaining) : '');
+    effect.setText(deferralForecast(pending, t));
+  };
+  render();
+  include.addEventListener('change', updateApproval);
+  omit.onClick(() => {
+    if (group.isConnected && pending.count) defer(pending.shots);
+  });
+  return {
+    describedBy: description.id,
+    get exceptions() { return pending.count; },
+    closeDetails,
+    allows: () => !pending.count || include.checked,
+    refresh: (locked: boolean) => {
+      if (locked) {
+        closeDetails();
+        include.checked = false;
+        group.hide();
+        group.empty();
+        return;
+      }
+      const next = previewExceptions(folders, failures);
+      if (next.failed.length === pending.failed.length && next.failed.every((path, i) => path === pending.failed[i])) return;
+      pending = next;
+      render();
+      updateApproval();
+    },
+  };
+}
+
 // Find can highlight a different file. Identify the retry target from the same
 // checked inventory as the button, including the frame's own filename.
 export function failedPreviewLabel(file: Pick<PreviewAction, 'label' | 'position' | 'path'>): string {
@@ -157,15 +315,23 @@ export function reviewPreviewAdvice(
   return { text, rescan, target, opened, checks };
 }
 
+// A failed preview must never shrink the denominator. A crop counts as opened and keeps its warning.
+export function previewActivity(selected: number, previous: number, { opened, checks }: ReturnType<typeof reviewPreviewAdvice>, t: Strings): string {
+  const unavailable = previous + checks.failed + checks.changed;
+  if (selected <= unavailable) return '';
+  const progress = unavailable ? t.previewSelected(opened, selected) : t.previewProgress(opened, selected);
+  return progress + ' · ' + t.leftToPreview(selected - unavailable - opened);
+}
+
 // An opened crop can still need attention. Keep exceptions apart from both the total and the progress counter.
 export function previewBreakdown(
   previous: number, returning: number, t: Strings, checks?: ReturnType<typeof reviewPreviewAdvice>['checks'], currentReturning = 0,
 ): string {
-  // Only previous-folder returns can overlap the no-preview count.
-  const same = returning > 0 && returning === previous;
-  return [previous && !same ? t.previewUnavailable(previous) : '',
-    same ? t.returningWithoutPreview(returning) : returning ? t.previouslyDeferred(returning) : '',
-    currentReturning ? t.currentIncludedAgain(currentReturning) : '',
+  // A single count covers all returns. Combine it with availability only for identical sets.
+  const total = returning + currentReturning;
+  const same = returning > 0 && returning === previous && !currentReturning;
+  return [same ? t.returningWithoutPreview(returning) : total ? t.returningCount(total) : '',
+    previous && !same ? t.previewUnavailable(previous) : '',
     checks?.changed ? t.previewChanges(checks.changed) : '',
     checks?.failed ? t.previewFailures(checks.failed) : '',
     checks?.clipped ? t.previewCrops(checks.clipped) : ''].filter(Boolean).join(' · ');
@@ -407,7 +573,7 @@ function showScreenshot(
       cls: 'editable-screenshots-frame-before', text: t.previousFrame(before), attr: { id: 'before-' + crypto.randomUUID() },
     });
     if (history) position.addClass('editable-screenshots-frame-now');
-    index?.push({ row, previous, path: image });
+    index?.push({ row, previous, path: image, sequence: previous ? undefined : folder + '/' + shot.name });
     const path = changed.get(image);
     if (path !== image) identity.createEl('bdi', { cls: 'editable-screenshots-frame-file', text: file });
     if (addPreview(row, image, history?.id)) sequence.open = true;
@@ -471,19 +637,25 @@ function folderNavigation(container: HTMLElement, folders: ReviewFolder[], heade
   });
 }
 
-/** A read-only inventory. Collapsing a folder never changes the confirmed batch. */
+/** Collapsing a folder never changes the confirmed batch. */
 export function showBurnInReview(
   container: HTMLElement, review: BurnInReview, t: Strings, result: BurnInResult | null,
   navigation: ReviewNavigation, createPreview: (deferral: PreviewDeferral) => Preview, rescanned: ReadonlySet<string>,
   returning: { paths: ReadonlySet<string>; previous: number; current: number },
-  deferral: { hasScreenshots: boolean; defer(path: string, screenshot: string, count: number): void }, reveal?: Reveal,
+  deferral: { hasScreenshots: boolean; onOutcome(): void; showInventory(): void; defer(path: string, original: string, count: number): void }, reveal?: Reveal,
 ): string | undefined {
   container.addClass('editable-screenshots-burn');
-  container.toggleClass('has-find', review.count > 0 && navigation.searchable);
+  container.toggleClass('has-find', navigation.searchable);
   navigation.focusRescan = false;
   if (!review.count) {
+    // Keep deferred files reachable by name even when the last included folder is unchecked.
+    const anchor = navigation.searchable ? container.createDiv() : undefined;
     const empty = container.createDiv({ cls: 'editable-screenshots-verify', text: deferral.hasScreenshots ? t.shotsDeferred : t.allDeferred,
-      attr: { id: 'empty-' + crypto.randomUUID() } });
+      attr: { id: 'empty-' + crypto.randomUUID(), tabindex: '-1' } });
+    if (anchor) {
+      anchor.hide();
+      addReviewSearch(anchor, [], empty, t, navigation);
+    }
     return empty.id;
   }
   const scope = container.createDiv({ cls: 'editable-screenshots-review-scope' });
@@ -500,15 +672,17 @@ export function showBurnInReview(
   });
   const changed = changedSinceReview(result);
   const moved = movedFrames(result, review.frames);
-  const targets = new Map<string, ReturnType<typeof previewButton> & { count: number }>();
-  const deferAction = ({ check, count }: { check: PreviewAction; count: number }) =>
-    check.position ? t.deferSequence + ' · ' + t.reviewCount(count) : t.deferShot;
+  type Target = ReturnType<typeof previewButton> & { original: string; count: number };
+  const targets = new Map<string, Target>();
+  // The sequence action skips all marked frames, even if just one preview failed.
+  const deferAction = ({ check, count }: Target) =>
+    t.withRemaining(check.position ? t.deferSequence : t.deferShot, review.count - count);
   const preview = createPreview((path) => {
     const target = targets.get(path);
     if (!target?.button.isConnected || !canDeferPreview(navigation.outcomes.get(path))) return;
     const { screenshot } = target.check;
     return { action: deferAction(target), screenshot, apply: () => {
-      if (target.button.isConnected) deferral.defer(path, screenshot, target.count);
+      if (target.button.isConnected) deferral.defer(path, target.original, target.count);
     } };
   });
   let refreshInstruction: (() => void) | undefined;
@@ -527,19 +701,47 @@ export function showBurnInReview(
     summary.createSpan({ text: t.reviewCount(count), cls: 'editable-screenshots-review-count' });
     const list = group.createEl('ul');
     for (const shot of screenshots) {
+      const original = folder + '/' + shot.name;
       const addPreview = (row: HTMLElement, image: string, description?: string) => {
-        const check = reviewCheck(image, location, review.frames, t, watchPreview);
-        if (!check) return false;
         const history = returning.paths.has(image) ? row.createSpan({
           cls: 'editable-screenshots-was-deferred', text: t.wasDeferred, attr: { id: 'return-' + crypto.randomUUID() },
         }) : undefined;
+        const check = reviewCheck(image, location, review.frames, t, watchPreview);
+        if (!check) return false;
         const describedBy = [description, history?.id].filter(Boolean).join(' ');
-        const control = previewButton(row, check, t, describedBy, navigation, () => refreshInstruction?.());
-        targets.set(image, { ...control, count: shot.frames.length || 1 });
+        const control = previewButton(row, check, t, describedBy, navigation, () => {
+          deferral.onOutcome();
+          refreshInstruction?.();
+        });
+        targets.set(image, { ...control, original, count: shot.frames.length || 1 });
         return true;
       };
+      const start = index?.length ?? 0;
       const row = showScreenshot(list, location, shot, t, changed, moved, addPreview, navigation, reveal, index);
-      if (row.tagName === 'DETAILS') navigation.track(folder + '/' + shot.name, row as HTMLDetailsElement);
+      // Include frame paths and changed edit records in the same jump as their parent.
+      if (index) {
+        for (let i = start; i < index.length; i++) {
+          const entry = index[i]!;
+          entry.previous = previous;
+          entry.restoreKey = previous ? folder : original;
+          entry.restoreCount = previous ? count : shot.frames.length || 1;
+        }
+      }
+      if (row.tagName === 'DETAILS') navigation.track(original, row as HTMLDetailsElement);
+      if (!previous) {
+        const path = folder + '/' + (shot.frames[0]?.file ?? shot.name);
+        const target = row.querySelector<HTMLElement>(':scope > summary') ?? row;
+        const remaining = review.count - (shot.frames.length || 1);
+        const action = t.withRemaining(t.deferRow, remaining);
+        const button = new ButtonComponent(target).setButtonText(action);
+        button.buttonEl.addClass('editable-screenshots-row-defer');
+        button.buttonEl.setAttr('aria-label', [action, shot.frames.length ? t.deferSequence : t.deferShot, original].join(' · '));
+        button.onClick((event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (button.buttonEl.isConnected) deferral.defer(path, original, shot.frames.length || 1);
+        });
+      }
     }
   }
   folderNavigation(scope, review.folders, headers, t);
@@ -622,17 +824,20 @@ export function showBurnInReview(
     jump.buttonEl.addClass('editable-screenshots-goto-preview');
     const defer = new ButtonComponent(overview);
     defer.buttonEl.addClass('editable-screenshots-defer-failed');
+    const outcome = overview.createSpan({ cls: 'editable-screenshots-announcement', attr: { id: 'defer-one-' + crypto.randomUUID() } });
+    defer.buttonEl.setAttr('aria-describedby', outcome.id);
     const priority = guidance.createSpan();
     const inclusion = priority.createSpan({ attr: { id: 'failed-' + crypto.randomUUID() } });
     const instruction = priority.createSpan({ attr: { id: 'preview-advice-' + crypto.randomUUID() } });
-    let target: ReturnType<typeof previewButton> & { count: number } | undefined;
+    let target: Target | undefined;
     defer.onClick(() => {
       if (!target?.button.isConnected || navigation.outcomes.get(target.path) !== 'failed') return;
-      deferral.defer(target.path, target.check.screenshot, target.count);
+      deferral.defer(target.path, target.original, target.count);
     });
     jump.onClick(() => {
       const file = target;
       if (!file?.button.isConnected) return;
+      deferral.showInventory();
       // Only the explicit full-image action may bypass the saved crop on entry.
       const outcome = navigation.outcomes.get(file.path);
       const open = outcome === 'clipped'
@@ -658,9 +863,14 @@ export function showBurnInReview(
         const action = deferAction(file);
         defer.setButtonText(action);
         defer.buttonEl.setAttr('aria-label', action + ' · ' + file.check.screenshot);
-        defer.buttonEl.setAttr('aria-describedby', inclusion.id);
-      } else defer.buttonEl.removeAttribute('aria-label');
-      current.setText(t.previewProgress(advice.opened, targets.size));
+        outcome.setText(t.deferTogether(file.count, review.count - file.count));
+      } else {
+        outcome.empty();
+        defer.buttonEl.removeAttribute('aria-label');
+      }
+      const activity = previewActivity(review.count, previous, advice, t);
+      current.setText(activity);
+      current.toggle(!!activity);
       showChecks(previewBreakdown(previous, returning.previous, t, advice.checks, returning.current));
       const showFull = file && navigation.outcomes.get(file.path) === 'clipped';
       if (needsRetry) jump.buttonEl.setAttr('aria-describedby', inclusion.id);
@@ -686,10 +896,12 @@ export function showBurnInReview(
       } else jump.buttonEl.removeAttribute('aria-label');
       inclusion.empty();
       if (needsRetry && file) {
+        if (advice.checks.failed > 1) inclusion.createSpan({ text: t.retryTarget(advice.checks.failed) + ' · ' });
         inclusion.createEl('bdi', { text: failedPreviewLabel(file.check) });
         inclusion.append(' ' + t.stillIncluded(!!file.check.position) + ' ');
       }
       instruction.setText(advice.text);
+      instruction.toggleClass('editable-screenshots-inventory-instruction', !advice.target);
       priority.toggleClass('is-unresolved', advice.rescan);
       updateNotes(advice.rescan, needsRetry && navigation.failedRetries.has(file.path));
       navigation.focusRescan = advice.rescan;

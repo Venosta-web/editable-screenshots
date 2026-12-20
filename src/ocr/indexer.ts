@@ -50,6 +50,13 @@ export interface Progress {
   total: number;
 }
 
+interface IndexResult {
+  changed: number;
+  cleanedNotes: string[];
+  failed: number;
+  interrupted?: { error: unknown };
+}
+
 interface RemovalChanges {
   added: string[];
   excluded: string[];
@@ -134,6 +141,10 @@ export class ImageTextIndexer {
     return languagesToRead(this.host.secondLanguage(), this.host.appLanguage());
   }
 
+  get recognitionEngine() {
+    return this.engine.selection(this.languages());
+  }
+
   /** Whether this device can read every language: with Windows OCR, or with Tesseract and its Language data. */
   async hasLanguages(): Promise<boolean> {
     if (await this.engine.usesWindows(this.languages())) return true;
@@ -186,20 +197,30 @@ export class ImageTextIndexer {
   /** Brings the notes' sections up to date, one note after another. Resolves with how many notes changed. */
   async update(
     notes: string[], onProgress: (progress: Progress) => void, prepareRecognition?: () => Promise<void>,
-    onFailure?: (path: string) => void,
-  ): Promise<{ changed: number; failed: number }> {
+    onFailure?: (path: string) => void, onCleanupFailure?: (note: string) => void,
+  ): Promise<IndexResult> {
     this.cancelled = false;
     const changed = new Set<string>();
     let failed = 0;
     let preparation: Promise<void> | undefined;
     const prepare = prepareRecognition && (() => preparation ??= prepareRecognition());
-    for (const [index, note] of notes.entries()) {
-      if (this.cancelled) break;
-      onProgress({ done: index, total: notes.length });
-      failed += await this.enqueue(() => this.updateNote(note, true, changed, prepare, undefined, onFailure));
+    const result = (): IndexResult => {
+      // Only clearStale writes outside this selection. Count confirmed note changes once per run.
+      const selected = new Set(notes);
+      const cleanedNotes = [...changed].filter((path) => !selected.has(path)).sort();
+      return { changed: changed.size - cleanedNotes.length, cleanedNotes, failed };
+    };
+    try {
+      for (const [index, note] of notes.entries()) {
+        if (this.cancelled) break;
+        onProgress({ done: index, total: notes.length });
+        failed += await this.enqueue(() => this.updateNote(note, true, changed, prepare, undefined, onFailure, onCleanupFailure));
+      }
+    } catch (error) {
+      return { ...result(), interrupted: { error } };
     }
     onProgress({ done: notes.length, total: notes.length });
-    return { changed: notes.filter((note) => changed.has(note)).length, failed };
+    return result();
   }
 
   cancel(): void {
@@ -276,13 +297,15 @@ export class ImageTextIndexer {
     return this.cleanup;
   }
 
-  private cleanupFailed(note: string, error: unknown): void {
+  private cleanupFailed(note: string, error: unknown, report?: (path: string) => void): void {
     console.error(`Editable Screenshots: stale image text could not be cleared in ${note}`, error);
-    this.host.onCleanupFailed?.(note);
+    if (report) report(note);
+    else this.host.onCleanupFailed?.(note);
   }
 
   private async clearStale(
     path: string, source: RecognitionSource | null, notes: string[], onChanged: (note: string) => void,
+    onFailure?: (note: string) => void,
   ): Promise<void> {
     for (const note of notes) {
       const resolve = this.resolverFor(note);
@@ -294,7 +317,7 @@ export class ImageTextIndexer {
         // Avoid processing an unchanged file. Recheck the latest section inside the atomic write.
         if (clear(text) !== text && await this.host.notes.process(note, clear)) onChanged(note);
       } catch (error) {
-        this.cleanupFailed(note, error);
+        this.cleanupFailed(note, error, onFailure);
       }
     }
   }
@@ -432,7 +455,7 @@ export class ImageTextIndexer {
 
   private async updateNote(
     note: string, refreshOlder: boolean, changed: Set<string>, prepareRecognition?: () => Promise<void>, retryPending = new Set<string>(),
-    onFailure?: (path: string) => void,
+    onFailure?: (path: string) => void, onCleanupFailure?: (note: string) => void,
   ): Promise<number> {
     await this.cleanup;
     if (!this.host.indexing() || !this.inScope(note)) return 0;
@@ -463,7 +486,7 @@ export class ImageTextIndexer {
         await this.clearStale(path, source, [...affected], (affectedNote) => {
           changed.add(affectedNote);
           if (affectedNote === note) retryPending.add(path);
-        });
+        }, onCleanupFailure);
       }
       if (!shot || !textAreas || !source) {
         (shot ? skipped : unreadable).add(path);

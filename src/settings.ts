@@ -9,17 +9,17 @@ import { TemplateSettingsModal } from './templateModal';
 import type { EditorPreferences } from './editorPreferences';
 import {
   batchLocations, batchMeter, changedSinceReview, deferralNotice, includedAfterRescan, nextReviewSummary, rescannedPreviews, returningOriginals, reviewScope,
-  repeatableFolders, showBurnInPaths, showBurnInReview, showProblemPath,
+  previewChoice, previewExceptions, repeatableFolders, showBurnInPaths, showBurnInReview, showProblemPath,
 } from './burnInReview';
 import { markSetting } from './markSettings';
-import { canDeferPreview, PixelationPreview, type PreviewExit, type PreviewItem, type PreviewOutcome } from './pixelationPreview';
+import { PixelationPreview, type PreviewExit, type PreviewItem, type PreviewOutcome } from './pixelationPreview';
 import { ReviewNavigation, searchThreshold } from './reviewSearch';
 import { deferScreenshots, deferPreviousFolders, type BurnInResult, type BurnInReview, type ClearOriginals, type ScreenshotStore } from './store/store';
 import { defaultLineStyle, type LineStyle, type LineTool } from './lineStyle';
 import { strings, type Strings } from './i18n';
 import { defaultInstructionFormat, isInstructionFormat, type InstructionFormat } from './instructions';
 import { isSecondLanguage, languageForInterface, ocrLanguages, type SecondLanguage } from './ocr/languages';
-import type { IndexingRun, IndexingState } from './ocr/indexingRun';
+import type { IndexingRun, IndexingState, LanguageImport } from './ocr/indexingRun';
 import { tidyFolders, wholeVault } from './ocr/scope';
 import {
   altLabel, deleteKeys, duplicateCode, menuKeys, redoKeys, saveCode, selectAllCode, shortcutChoices, shortcutId, shortcutLabel, toolKeys, tools, undoCode,
@@ -238,13 +238,15 @@ class BurnInModal extends Modal {
     this.titleEl.setText(t.burnTitle);
     const body = contentEl.createEl('p');
     const deferred = new Set<string>();
-    const shots = new Map<string, { screenshot: string; count: number }>();
+    const shots = new Map<string, { original: string; count: number }>();
     const navigation = new ReviewNavigation(full.count >= searchThreshold);
     this.navigation = navigation;
+    for (const path of previewExceptions(full.folders, this.previews.unresolved).failed) navigation.outcomes.set(path, 'failed');
     const previous = full.folders.filter((folder) => folder.previous);
     let exclusions: HTMLElement | undefined;
-    let updateShortcut: (() => void) | undefined;
-    const hasFolders = previous.length > 0 && full.folders.length > 1;
+    let updateShortcut: ((selected: number) => void) | undefined;
+    const hasFolders = previous.length > 0;
+    const folders: { input: HTMLInputElement; folder: string; count: number; state: HTMLElement; sync: () => void }[] = [];
     if (hasFolders || navigation.searchable) {
       this.modalEl.addClass('editable-screenshots-wide-review');
       contentEl.addClass('has-scope-controls');
@@ -259,24 +261,27 @@ class BurnInModal extends Modal {
       exclusions = help.createDiv({ cls: 'editable-screenshots-exclusions', attr: { id: 'excluded-' + crypto.randomUUID() } });
       const choices = contentEl.createDiv({ cls: 'editable-screenshots-defer' });
       const repeat = new Set(repeatableFolders(previous, this.previews.repeatable));
-      const matched: { input: HTMLInputElement; folder: string; count: number; sync: () => void }[] = [];
       for (const { folder, count } of previous) {
         const label = choices.createEl('label');
         const input = label.createEl('input', { type: 'checkbox', attr: { 'aria-describedby': help.id } });
         input.checked = true;
-        label.createSpan({ text: t.includeFolder(folder, count) });
-        const state = label.createSpan({ cls: 'editable-screenshots-folder-state', text: t.folderStatus(input.checked) });
+        const name = label.createSpan({ text: t.includeFolder(folder, count) });
+        const state = label.createSpan({ cls: 'editable-screenshots-folder-state' });
         const sync = () => {
+          name.setText(!input.checked && count > 1 ? t.includeWholeFolder(folder, count) : t.includeFolder(folder, count));
+          input.setAttr('aria-describedby', help.id);
           if (input.checked) deferred.delete(folder);
           else deferred.add(folder);
-          state.setText(t.folderStatus(input.checked));
         };
-        if (repeat.has(folder)) matched.push({ input, folder, count, sync });
+        folders.push({ input, folder, count, state, sync });
         input.addEventListener('change', () => {
+          const match = input.checked ? navigation.deferredMatch : undefined;
           sync();
           update();
+          navigation.focusRestoredMatch(match);
         });
       }
+      const matched = folders.filter(({ folder }) => repeat.has(folder));
       if (matched.length) {
         const again = new ButtonComponent(header).onClick(() => {
           const pending = matched.filter(({ input }) => input.checked);
@@ -292,11 +297,12 @@ class BurnInModal extends Modal {
           first.input.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         });
         again.buttonEl.addClass('editable-screenshots-defer-again');
-        updateShortcut = () => {
+        updateShortcut = (selected) => {
           const pending = matched.filter(({ input }) => input.checked);
           again.buttonEl.toggle(pending.length > 0);
           if (!pending.length) return;
-          again.setButtonText(t.deferAgain(pending.length, pending.reduce((sum, item) => sum + item.count, 0)));
+          const count = pending.reduce((sum, item) => sum + item.count, 0);
+          again.setButtonText(t.withRemaining(t.deferAgain(pending.length, count), selected - count));
           const names = pending.map(({ folder }) => folder).join('\n');
           again.buttonEl.setAttr('aria-description', names);
           again.buttonEl.title = names;
@@ -310,19 +316,27 @@ class BurnInModal extends Modal {
       navigation.capture();
       while (status.nextElementSibling) status.nextElementSibling.remove();
       const review = deferScreenshots(deferPreviousFolders(full, deferred), new Set(shots.keys()));
-      updateShortcut?.();
+      updateShortcut?.(review.count);
       held.empty();
-      for (const [path, { screenshot, count }] of shots) {
+      navigation.restoreControls.clear();
+      for (const { folder, input, count, state } of folders) {
+        state.setText(input.checked ? t.ifDeferred(review.count - count) : t.folderDeferred);
+        if (!input.checked) navigation.restoreControls.set(folder, input);
+      }
+      for (const [path, { original, count }] of shots) {
         const row = held.createDiv();
-        const label = row.createEl('bdi', { text: screenshot + ' · ' + t.deferredFiles(count) });
-        const restore = new ButtonComponent(row).setButtonText(t.includeAgain);
-        restore.buttonEl.setAttr('aria-label', t.includeAgain + ' · ' + label.innerText);
+        row.createEl('bdi', { text: original + ' · ' + t.deferredFiles(count) });
+        const action = count > 1 ? t.restoreFrames(count) : t.includeAgain + ' · ' + t.reviewCount(count);
+        const restore = new ButtonComponent(row).setButtonText(action);
+        navigation.restoreControls.set(original, restore.buttonEl);
+        restore.buttonEl.setAttr('aria-label', action + ' · ' + original);
         if (path === focusPath) restore.buttonEl.focus();
         restore.onClick(() => {
           if (!restore.buttonEl.isConnected) return;
+          const match = navigation.deferredMatch;
           shots.delete(path);
           update();
-          contentEl.querySelector<HTMLElement>('.editable-screenshots-verify')?.focus();
+          if (!navigation.focusRestoredMatch(match)) contentEl.querySelector<HTMLElement>('.editable-screenshots-verify')?.focus();
         });
       }
       this.excluded = review.deferred;
@@ -331,15 +345,16 @@ class BurnInModal extends Modal {
       const paths = this.previews.returning;
       const previousCount = includedAfterRescan(review.folders, paths);
       const currentCount = includedAfterRescan(review.folders, paths, 'current');
-      const returning = [previousCount && t.previouslyDeferred(previousCount), currentCount && t.currentIncludedAgain(currentCount)]
-        .filter(Boolean).join(' ');
+      const returning = previousCount + currentCount ? t.returningCount(previousCount + currentCount) : '';
       body.setText(t.burnBody(review.folders.some((folder) => folder.screenshots.some((s) => s.totalFrames)), this.switched));
       let approval: ButtonComponent | undefined;
       let exit: ButtonComponent | undefined;
-      const canApprove = () => review.count > 0 && !this.previews.requiresRescan;
+      let active: HTMLElement | undefined;
       const lockReview = () => {
         approval?.setDisabled(true);
+        active?.empty();
         exit?.setButtonText(t.endReview);
+        for (const button of contentEl.querySelectorAll<HTMLButtonElement>('.editable-screenshots-row-defer')) button.disabled = true;
       };
       const guidance = showBurnInReview(contentEl, review, t, this.last, navigation,
         (deferral) => this.previews.forSource(review, lockReview, {
@@ -348,17 +363,40 @@ class BurnInModal extends Modal {
         }),
         this.previews.paths, { paths, previous: previousCount, current: currentCount }, {
           hasScreenshots: shots.size > 0,
-          defer: (path, screenshot, count) => {
-            if (this.previews.requiresRescan || !canDeferPreview(navigation.outcomes.get(path))) return;
-            shots.set(path, { screenshot, count });
+          showInventory: () => choice.closeDetails(),
+          onOutcome: () => choice.refresh(this.previews.requiresRescan),
+          defer: (path, original, count) => {
+            if (this.previews.requiresRescan) return;
+            shots.set(path, { original, count });
             update(false, path);
           },
         }, revealFile(this.app));
+      const choice = previewChoice(contentEl, review.folders, t, this.previews.unresolved, (failed) => {
+        if (this.previews.requiresRescan) return;
+        const first = folders.find(({ input }) => input.checked);
+        for (const { input, sync } of folders) {
+          input.checked = false;
+          sync();
+        }
+        for (const [path, shot] of failed) shots.set(path, shot);
+        update(false, failed.keys().next().value);
+        if (!failed.size) first?.input.focus();
+      }, () => updateApproval(), navigation.searchable);
+      const canApprove = (): boolean => review.count > 0 && !this.previews.requiresRescan && choice.allows();
+      const actions = new Setting(contentEl).setClass('editable-screenshots-write-actions');
+      active = actions.nameEl;
+      active.id = 'write-count-' + crypto.randomUUID();
+      active.setAttr('role', 'status');
+      active.addClass('editable-screenshots-write-count');
+      const updateApproval = () => {
+        approval?.setDisabled(!canApprove());
+        actions.nameEl.setText(review.count && !this.previews.requiresRescan ? t.writeScope(review.count, choice.exceptions) : '');
+      };
       const confirm = t.burnConfirm(review.count);
-      const description = [guidance, notice && exclusions?.id].filter(Boolean).join(' ');
+      const description = [active.id, guidance, choice.describedBy, notice && exclusions?.id].filter(Boolean).join(' ');
       if (!initial) status.setText([review.count ? reviewScope(review.folders, t) : shots.size ? t.shotsDeferred : t.allDeferred, returning, notice]
         .filter(Boolean).join(' '));
-      new Setting(contentEl)
+      actions
         .addButton((button) => {
           exit = button.setButtonText(this.previews.requiresRescan ? t.endReview : t.burnSkip).onClick(() => this.close());
           button.buttonEl.setAttr('aria-describedby', description);
@@ -370,12 +408,17 @@ class BurnInModal extends Modal {
           approval = button;
           button.buttonEl.addClass('editable-screenshots-confirm-pixelation');
           button.buttonEl.setAttr('aria-describedby', description);
-          button.setButtonText(confirm).setDestructive().setDisabled(!canApprove()).onClick(() => {
+          button.setButtonText(confirm).setDestructive().onClick(() => {
             if (!canApprove() || !button.buttonEl.isConnected) return;
             this.answer = review;
             this.close();
           });
         });
+      if (this.previews.requiresRescan) {
+        choice.refresh(true);
+        lockReview();
+      }
+      updateApproval();
       navigation.restore();
     };
     update(true);
@@ -489,6 +532,7 @@ export class PreviewSession {
   constructor(private readonly app: App, private readonly store: ScreenshotStore, private readonly t: Strings) {}
 
   get requiresRescan(): boolean { return this.stale.size > 0; }
+  get unresolved(): ReadonlySet<string> { return this.failures; }
 
   // A retry can recover a read error. Even identical bytes returning cannot renew a stale approval.
   remember(path: string, outcome: PreviewOutcome): PreviewOutcome {
@@ -513,7 +557,17 @@ export class PreviewSession {
     const hints = [...this.stale, ...this.failures, ...this.paths, ...changedSinceReview(last).keys()];
     const first = this.stale.values().next().value ?? this.failures.values().next().value;
     this.paths = rescannedPreviews(hints, found, folder, first);
-    const excluded = this.cancelledExclusions ?? last?.deferred;
+    this.matchDeferrals(found, folder, last);
+    this.stale.clear();
+    // A metadata scan cannot prove that a failed preview now opens.
+    const pending = new Set(found.pendingPaths);
+    for (const path of this.failures) if (!pending.has(path)) this.failures.delete(path);
+  }
+
+  // Direct Review and Rescan both start fully included. Only the exact path reminders carry over.
+  matchDeferrals(found: Pick<ClearOriginals, 'pendingPaths' | 'frames'>, folder: string,
+    last: Pick<BurnInResult, 'deferred'> | null): void {
+    const excluded = this.cancelledExclusions?.length ? this.cancelledExclusions : last?.deferred;
     const prior = excluded ? new Set(excluded) : this.returning;
     const complete = excluded !== undefined || this.repeatable.size === prior.size;
     this.returning = returningOriginals(prior, found);
@@ -521,17 +575,16 @@ export class PreviewSession {
     const allPrevious = this.returning.size > 0 && !rescannedPreviews(this.returning, found, folder).size;
     this.repeatable = complete && allPrevious && prior.size === this.returning.size ? this.returning : new Set();
     this.cancelledExclusions = undefined;
-    this.stale.clear();
-    this.failures.clear();
   }
 
-  clear(): void {
+  clear(deferred: readonly string[] = []): void {
     this.paths.clear();
     this.returning.clear();
     this.repeatable = new Set();
     this.cancelledExclusions = undefined;
     this.stale.clear();
-    this.failures.clear();
+    const retained = new Set(deferred);
+    for (const path of this.failures) if (!retained.has(path)) this.failures.delete(path);
   }
 }
 
@@ -540,6 +593,9 @@ export class SettingsTab extends PluginSettingTab {
   /** The progress line of the Index row while it is drawn. */
   private progressEl: HTMLElement | null = null;
   private removalProgress?: (text: string) => void;
+  private importResult?: LanguageImport;
+  private importing = false;
+  private refreshLanguages?: () => void;
   private indexMode = 'idle';
   private unresolved: string[] = [];
   private changingOriginals: OriginalsTask = null;
@@ -632,6 +688,7 @@ export class SettingsTab extends PluginSettingTab {
     if (key === 'imageTextLanguage') {
       if (!isSecondLanguage(value)) return;
       this.plugin.settings.imageTextLanguage = value;
+      this.importResult = undefined;
       await this.plugin.saveSettings();
       // The Language data row lists what the new language needs.
       this.update();
@@ -857,6 +914,7 @@ export class SettingsTab extends PluginSettingTab {
           if (ownsBatchFocus(existing)) status.focus();
           return;
         }
+        this.previews.matchDeferrals(found, this.plugin.settings.originalsFolder, this.lastBurnIn);
         const approved = await new Promise<BurnInReview | null>((resolve) =>
           new BurnInModal(this.app, batch, switched, t, this.lastBurnIn, this.previews, (answer, rescan) => {
             focusRescan = rescan;
@@ -865,7 +923,7 @@ export class SettingsTab extends PluginSettingTab {
         cancelled = !approved;
         if (!approved || !stillOpen() || this.previews.requiresRescan) return;
         const locations = batchLocations(approved.folders, t);
-        this.previews.clear();
+        this.previews.clear(approved.deferred);
         beginWriting(locations);
         try {
           this.lastBurnIn = await store.burnIn(approved, (done, total) => {
@@ -1133,11 +1191,23 @@ export class SettingsTab extends PluginSettingTab {
           if (outcome) {
             result.createEl('strong', { text: t.lastIndexRun + ' · ' });
             result.createSpan({ text: outcome.message });
+            if (outcome.cleanupFailures?.length) {
+              const details = setting.descEl.createEl('details', { cls: 'editable-screenshots-index-files' });
+              details.createEl('summary', { text: t.removalPending + ' · ' + outcome.cleanupFailures.length });
+              const list = details.createEl('ul', { cls: 'editable-screenshots-locations' });
+              for (const path of outcome.cleanupFailures) showProblemPath(list.createEl('li'), path, t, { role: t.noteWriteUnconfirmed });
+            }
             if (outcome.paths.length) {
               const details = setting.descEl.createEl('details', { cls: 'editable-screenshots-index-files' });
               details.createEl('summary', { text: t.failedImagePaths });
               const list = details.createEl('ul', { cls: 'editable-screenshots-locations' });
               for (const path of outcome.paths) showProblemPath(list.createEl('li'), path, t, { image: true });
+            }
+            if (outcome.cleanedNotes?.length) {
+              const details = setting.descEl.createEl('details', { cls: 'editable-screenshots-index-files' });
+              details.createEl('summary', { text: t.otherNotesCleaned + ' · ' + outcome.cleanedNotes.length });
+              const list = details.createEl('ul', { cls: 'editable-screenshots-locations' });
+              for (const path of outcome.cleanedNotes) list.createEl('li').createEl('bdi', { text: path });
             }
           }
           setting.addButton((button) => {
@@ -1154,15 +1224,79 @@ export class SettingsTab extends PluginSettingTab {
     return {
       name: t.settingLanguageData, desc: t.settingLanguageDataDesc,
       render: (setting) => {
-        setting.setName(t.settingLanguageData).setDesc(t.settingLanguageDataDesc)
-          .addButton((button) => button.setButtonText(t.importLanguageData)
-            .onClick(() => void this.plugin.indexing.importLanguageData().then(() => this.update())));
-        const status = setting.descEl.createDiv({ cls: 'editable-screenshots-setting-status' });
-        void this.plugin.indexing.languageData().then(({ ready, missing }) => {
-          const list = new Intl.ListFormat(getLanguage(), { type: 'conjunction' });
-          if (ready.length) status.createDiv({ text: t.languageDataReady(list.format(ready)) });
-          if (missing.length) status.createDiv({ text: t.languageDataMissing(list.format(missing)) });
+        setting.setName(t.settingLanguageData).setDesc(t.settingLanguageDataDesc).setClass('editable-screenshots-language-data');
+        const info = setting.settingEl.createDiv({ cls: 'editable-screenshots-language-info' });
+        const status = info.createDiv({
+          cls: 'editable-screenshots-language-result', attr: { role: 'status', id: 'import-' + crypto.randomUUID() },
         });
+        const selection = status.createDiv({ cls: 'editable-screenshots-language-selection' });
+        const lastImport = status.createDiv({ cls: 'editable-screenshots-language-import' });
+        const files = info.createDiv();
+        const button = new ButtonComponent(setting.controlEl);
+        button.buttonEl.setAttr('aria-describedby', status.id);
+        let checkFailed = false;
+        let generation = 0;
+        let readiness = '';
+        const showResult = () => {
+          const result = this.importResult;
+          const retry = result && result.kind !== 'ready' && result.kind !== 'cancelled';
+          selection.setText(checkFailed ? t.languageCheckFailed : readiness);
+          lastImport.setText(this.importing ? t.importingLanguage : checkFailed ? '' : result?.message ?? '');
+          button.setButtonText(checkFailed ? t.retryLanguageCheck : retry ? t.retryImport : t.importLanguageData);
+          button.buttonEl.setAttr('aria-disabled', String(this.importing));
+        };
+        const refresh = async () => {
+          const current = ++generation;
+          try {
+            const { selected, ready, missing, engine } = await this.plugin.indexing.languageData();
+            if (current !== generation) return;
+            checkFailed = false;
+            files.empty();
+            const names = new Intl.ListFormat(getLanguage());
+            const active = names.format(selected);
+            const tesseract = missing.length ? t.offlineMissing(active, names.format(missing.map(({ name }) => name))) : t.offlineReady(active);
+            readiness = engine === 'windows' ? t.windowsReady(active) : engine === 'windows-first' ? t.windowsFirst + ' ' + tesseract : tesseract;
+            if (ready.length) files.createDiv({ cls: 'editable-screenshots-installed', text: t.languageDataReady(names.format(ready)) });
+            if (missing.length) {
+              files.createDiv({ cls: 'editable-screenshots-language-help', text: t.languageDataMissing });
+              for (const { name, filename, url } of missing) {
+                const row = files.createDiv({ cls: 'editable-screenshots-language-file' });
+                row.createSpan({ text: name });
+                row.createEl('a', { text: filename, cls: 'external-link',
+                  attr: { href: url, 'aria-label': t.languageDownload(name, filename), target: '_blank', rel: 'noopener noreferrer' } });
+              }
+            }
+          } catch {
+            if (current !== generation) return;
+            files.empty();
+            readiness = '';
+            checkFailed = true;
+          }
+          showResult();
+        };
+        const refreshCurrent = () => void refresh();
+        this.refreshLanguages = refreshCurrent;
+        button.onClick(async () => {
+          if (this.importing) return;
+          if (checkFailed) {
+            await refresh();
+            return;
+          }
+          this.importing = true;
+          showResult();
+          this.importResult = await this.plugin.indexing.importLanguageData();
+          this.importing = false;
+          // Keep the same button focused. The page may have reopened while the picker was open.
+          this.refreshLanguages?.();
+        });
+        showResult();
+        void refresh();
+        return () => {
+          generation++;
+          // Obsidian reuses this row and only clears its own description and controls.
+          info.remove();
+          if (this.refreshLanguages === refreshCurrent) this.refreshLanguages = undefined;
+        };
       },
     };
   }
