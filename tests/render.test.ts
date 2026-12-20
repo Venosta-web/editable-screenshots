@@ -111,6 +111,29 @@ describe('drawing a pixelated area', () => {
     await expect(renderShot(image, state([pixelate]), style, 'image/png', 'failed'))
       .resolves.toBeInstanceOf(ArrayBuffer);
   });
+
+  it('draws off-crop pixelation and redaction in the full preview with the saved block size', () => {
+    const crop = { x: 200, y: 100, w: 100, h: 100 };
+    const marks = state([pixelate, { type: 'redact', x: 12, y: 10, w: 10, h: 20, fill: '#000000' }]);
+    marks.crop = crop;
+    const { ctx, calls } = fakeContext(fakeCanvas());
+    const large = { width: 1920, height: 1080 } as ImageBitmap;
+    drawShot(ctx, large, marks, style, { view: crop });
+    expect(calls.filter((s) => s.startsWith('drawImage('))).toEqual(['drawImage(0,0)']);
+    calls.length = 0;
+    drawShot(ctx, large, marks, style, { view: { x: 0, y: 0, w: 1920, h: 1080 }, showHidden: true });
+    expect(calls.filter((s) => s.startsWith('drawImage(') || s.startsWith('fillRect('))).toEqual([
+      'drawImage(0,0)', 'drawImage(0,0,10,6,10,10,100,60)', 'fillRect(12,10,10,20)',
+    ]);
+    expect(marks.crop).toEqual(crop);
+  });
+
+  it('rejects a preview instead of silently omitting pixelation if a canvas is unavailable', () => {
+    vi.stubGlobal('createEl', () => ({ getContext: () => null }));
+    const { ctx } = fakeContext(fakeCanvas());
+    expect(() => drawShot(ctx, image, state([pixelate]), style,
+      { view: { x: 0, y: 0, w: 400, h: 300 }, showHidden: true })).toThrow(/pixelation/);
+  });
 });
 
 describe('burning pixelation into the Original', () => {

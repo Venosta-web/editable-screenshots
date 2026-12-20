@@ -43,6 +43,20 @@ export function isStepSize(value: unknown): value is StepSize {
   return typeof value === 'string' && stepSizes.some((size) => size === value);
 }
 
+// The preview number is small text. Compare the relative luminance of the actual sRGB colours.
+export function lowStepContrast(fill: string, ink: string): boolean {
+  const luminance = (colour: string) => {
+    const channel = (offset: number) => {
+      const value = parseInt(colour.slice(offset, offset + 2), 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  };
+  const a = luminance(fill);
+  const b = luminance(ink);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5;
+}
+
 export function sameColours(a: StepColours, b: StepColours): boolean {
   return a.fill.toLowerCase() === b.fill.toLowerCase() && a.ink.toLowerCase() === b.ink.toLowerCase();
 }

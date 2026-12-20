@@ -33,13 +33,13 @@ export const tools: Tool[] = [
 
 export const undoCode = 'KeyZ';
 // Redo is Ctrl/Cmd+Shift+Z, or Ctrl/Cmd+Y.
-export const redoCode = 'KeyY';
+const redoCode = 'KeyY';
 export const saveCode = 'KeyS';
 export const selectAllCode = 'KeyA';
 export const duplicateCode = 'KeyD';
 export const deleteKeys = ['Delete', 'Backspace'];
 
-// Physical key codes keep the existing Ctrl/Cmd bindings independent of the interface language.
+// Stored bindings use KeyA–KeyZ and Digit0–Digit9 independently of the interface language.
 // Leave editor actions and standard clipboard operations available.
 const reserved = new Set([
   saveCode, undoCode, 'Shift+' + undoCode, redoCode, selectAllCode, duplicateCode, 'KeyC', 'KeyV', 'KeyX', 'Shift+KeyV',
@@ -93,8 +93,29 @@ export function menuKeys(t: Strings): string[] {
   return [`${t.keyShift}+F10`, t.keyMenu];
 }
 
-export function isMod(event: KeyboardEvent): boolean {
+type LetterEvent = Pick<KeyboardEvent, 'key' | 'code' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>;
+
+export function isMod(event: Pick<LetterEvent, 'ctrlKey' | 'metaKey'>): boolean {
   return Platform.isMacOS ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+/** Match the displayed letter. On QWERTZ the key labelled Z has the physical code KeyY. */
+export function shortcutCode({ key, code }: Pick<LetterEvent, 'key' | 'code'>): string {
+  if (/^[a-z]$/i.test(key)) return 'Key' + key.toUpperCase();
+  // Retain number-row bindings with Shift and physical keys on non-Latin layouts.
+  if (/^Digit\d$/.test(code) || key === 'Unidentified' || (/^\p{Letter}$/u.test(key) && !/\p{Script=Latin}/u.test(key))) return code;
+  return '';
+}
+
+export function editorCommand(event: LetterEvent, available: Tool[]): ToolId | 'undo' | 'redo' | 'save' | null {
+  if (!isMod(event) || event.altKey) return null;
+  const { shiftKey } = event;
+  const code = shortcutCode(event);
+  if (!code) return null;
+  if (code === undoCode) return shiftKey ? 'redo' : 'undo';
+  if (code === redoCode && !shiftKey) return 'redo';
+  if (code === saveCode && !shiftKey) return 'save';
+  return available.find((tool) => tool.code === code && Boolean(tool.shift) === shiftKey)?.id ?? null;
 }
 
 export function hasOtherModifier(event: KeyboardEvent): boolean {
@@ -124,6 +145,13 @@ export function shortcutLabel(t: Strings, code: string, shift = false): string {
 // The same shortcut in the form `aria-keyshortcuts` expects, for screen readers.
 export function ariaShortcut(code: string, shift = false): string {
   return [Platform.isMacOS ? 'Meta' : 'Control', ...(shift ? ['Shift'] : []), keyName(code)].join('+');
+}
+
+export function redoKeys(t: Strings) {
+  return {
+    labels: [shortcutLabel(t, undoCode, true), shortcutLabel(t, redoCode)],
+    aria: [ariaShortcut(undoCode, true), ariaShortcut(redoCode)].join(' '),
+  };
 }
 
 export function toolAriaKeys(tool: Tool): string | null {

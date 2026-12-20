@@ -173,7 +173,13 @@ describe('Static comparisons', () => {
     expect((await store.inspectForExport(path)).reversible).toBe(true);
     const clear = await store.clearOriginals();
     expect(clear.count).toBe(1);
-    expect(await store.burnIn(clear)).toEqual({ burned: 1, failed: 0 });
+    const review = await store.reviewBurnIn(clear);
+    const preview = await store.loadPixelationPreview(review, original);
+    expect(preview.comparison?.captions).toEqual(titles);
+    expect(preview.second?.state.marks).toContainEqual({ type: 'pixelate', ...rect });
+    preview.image.close();
+    preview.second?.image.close();
+    expect(await store.burnIn(review)).toMatchObject({ burned: 1, failed: 0 });
     expect((await store.clearOriginals()).count).toBe(0);
     expect(readFake(storage.bytes(original)).tag).toBe('["old","burned(current)"]');
     expect(await store.screenshotFingerprint(path)).toBe(before);

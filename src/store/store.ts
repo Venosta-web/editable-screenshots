@@ -1,7 +1,7 @@
 // The Screenshot store: everything kept in an Originals folder. Stills and Comparisons use an
 // Original with its marks JSON, sequences use Frames with their `sequence.json` (ADR 0014); callers
 // never see which. It reads and writes only through a Storage and draws only through a Renderer.
-import { baseName, fileNamePart, imageType, isScreenshotPath, parentPath, pastedExtensions } from '../files';
+import { baseName, fileNamePart, imageType, isScreenshotPath, isVaultFolderPath, parentPath, pastedExtensions } from '../files';
 import { fingerprintOf } from '../fingerprint';
 import {
   comparisonTextAreas, fitsImage, originalLayout, pair, readComparison, serializeComparison,
@@ -25,6 +25,8 @@ import {
   sequencePathFor, sequenceRecordIn, sequenceRecordName, versionsFolder, type FramesPaths, type OriginalPaths,
 } from './layout';
 import type { Renderer, Storage, StoreSettings } from './ports';
+import { folderConflict, inspectOriginals, moveGroups, rejectedFormat, type FileIssue, type MoveResult, type OriginalGroup } from './originals';
+import { compareOriginals, comparePaths, frameLabels, problem, ReviewError, type BurnInDetails } from './burnInDetails';
 
 // How old the index of Fingerprints may get before a miss rebuilds it.
 const indexMaxAge = 10_000;
@@ -137,20 +139,111 @@ export type Opened =
   /** An animated image the plugin did not make, which the editor would flatten to its first frame. */
   | { kind: 'animated' };
 
-declare const clearBrand: unique symbol;
-/** The Originals whose pixelation is not burned in yet, as `clearOriginals` found them. */
-export interface ClearOriginals {
-  readonly count: number;
-  /** Protected Screenshots skipped during the scan. A sequence counts once. */
-  readonly skipped: number;
-  readonly [clearBrand]: true;
+const clearEntries = Symbol('reversible Originals');
+
+function affectedImages(group: OriginalGroup): string[] {
+  return group.clearFrames.length ? group.clearFrames.map(({ index }) => group.images[index]!) : group.images;
 }
 
-// One clear Original: a plain Screenshot's, by its marks JSON, or one Frame's of a Screenshot sequence.
-type ClearOriginal = { marks: string } | { record: string; frameId: string };
+/** Visible paths can be checked again without reading every image or retaining a previous review. */
+export interface ClearOriginals extends BurnInDetails {
+  readonly count: number;
+  readonly skipped: number;
+  readonly locations: { folder: string; count: number; skipped: number }[];
+  readonly pendingPaths: string[];
+  readonly unverifiedPaths: string[];
+  readonly [clearEntries]: OriginalGroup[];
+}
 
-const clearOriginals = (entries: ClearOriginal[], skipped: number) => ({ count: entries.length, entries, skipped }) as unknown as ClearOriginals;
-const entriesOf = (clear: ClearOriginals) => (clear as unknown as { entries: ClearOriginal[] }).entries;
+export interface ReviewFolder {
+  folder: string;
+  previous: boolean;
+  count: number;
+  screenshots: {
+    name: string;
+    totalFrames: number;
+    frames: { number: number; file: string }[];
+  }[];
+}
+
+const burnTargets = Symbol('reviewed Originals');
+/** Only this reviewed batch can be burned in. Never reconstruct file paths from UI labels. */
+export interface BurnInReview extends BurnInDetails {
+  readonly count: number;
+  readonly folders: ReviewFolder[];
+  readonly deferred: string[];
+  readonly unchecked: string[];
+  readonly [burnTargets]: { folder: string; group: OriginalGroup; fingerprints: Map<string, string> }[];
+}
+
+/** Narrow the checked inventory and the private write set together. Always start with the full review. */
+export function deferPreviousFolders(review: BurnInReview, deferred: ReadonlySet<string>): BurnInReview {
+  const omit = new Set(review.folders.filter((f) => f.previous && deferred.has(f.folder)).map((f) => f.folder));
+  if (!omit.size) return review;
+  return narrowReview(review, ({ folder }) => omit.has(folder));
+}
+
+/** A deferred frame represents its entire edit record. Never split the sequence's write set. */
+export function deferScreenshots(review: BurnInReview, paths: ReadonlySet<string>): BurnInReview {
+  if (!paths.size) return review;
+  const current = new Set(review.folders.filter((f) => !f.previous).map((f) => f.folder));
+  return narrowReview(review, ({ folder, fingerprints }) =>
+    current.has(folder) && [...fingerprints.keys()].some((path) => paths.has(path)));
+}
+
+function narrowReview(review: BurnInReview, omit: (target: BurnInReview[typeof burnTargets][number]) => boolean): BurnInReview {
+  const paths = new Set<string>();
+  const targets = review[burnTargets].filter((target) => {
+    if (!omit(target)) return true;
+    for (const path of target.fingerprints.keys()) paths.add(path);
+    return false;
+  });
+  if (!paths.size) return review;
+  const folders: ReviewFolder[] = [];
+  for (const location of review.folders) {
+    const screenshots = location.screenshots.filter((shot) =>
+      !paths.has(location.folder + '/' + (shot.frames[0]?.file ?? shot.name)));
+    if (!screenshots.length) continue;
+    const count = screenshots.reduce((sum, shot) => sum + (shot.frames.length || 1), 0);
+    folders.push({ ...location, screenshots, count });
+  }
+  return {
+    ...review, folders, count: review.count - paths.size,
+    deferred: [...review.deferred, ...paths].sort(compareOriginals(review.frames)),
+    [burnTargets]: targets,
+  };
+}
+
+export interface BurnInResult extends BurnInDetails {
+  /** Count taken from the confirmation, including every approved frame. */
+  readonly confirmed: number;
+  /** Excluded by the user. Keep visible even if the automatic rescan fails. */
+  readonly deferred: string[];
+  /** An edit that became unreadable in this format after approval can account for several Originals. */
+  readonly changedEdits: ReadonlyMap<string, readonly string[]>;
+  burned: number;
+  failed: number;
+  skipped: number;
+  /** Successful and failed Originals are image paths. Skipped edits are unverifiable records or folders. */
+  paths: { burned: string[]; failed: string[]; skipped: string[] };
+}
+
+// Progress counts attempted Originals. Only the result can confirm permanent pixelation.
+type BatchProgress = (processed: number, total: number) => void;
+
+function batchProgress(total: number, notify?: BatchProgress) {
+  let last = -1;
+  return (processed: number) => {
+    if (!notify || processed <= last) return;
+    last = processed;
+    try {
+      notify(processed, total);
+    } catch (error) {
+      // A detached view must never interrupt a write or change how a file is classified.
+      console.error('Editable Screenshots: could not display progress', error);
+    }
+  };
+}
 
 export type StoreErrorKind = 'animated' | 'unreadable' | 'render' | 'unsupported' | 'changed' | 'marks-conflict' | 'transparency' | 'canvas-size';
 
@@ -1016,125 +1109,278 @@ export class ScreenshotStore {
   }
 
   /** Each Original whose pixelation is not burned in yet, a Frame's of a Screenshot sequence included. */
-  async clearOriginals(): Promise<ClearOriginals> {
-    const clear: ClearOriginal[] = [];
-    let skipped = 0;
-    for (const folder of await this.originalsFolders(this.settings().originalsFolder)) {
-      const { files, folders } = await this.storage.list(folder);
-      for (const path of files) {
-        if (!path.endsWith('.json')) continue;
-        const text = await this.storage.read(path);
-        if (!supportsEditingFormat(text)) {
-          skipped++;
-          continue;
-        }
-        if (reversibleStill(text)) clear.push({ marks: path });
-      }
-      for (const record of await this.sequenceRecords(folders)) {
-        const text = await this.storage.read(record);
-        if (!supportsEditingFormat(text)) {
-          skipped++;
-          continue;
-        }
-        for (const frame of readSequence(text)?.frames ?? []) {
-          if (!frame.burned && pixelations(frame.state).length) clear.push({ record, frameId: frame.id });
-        }
-      }
+  async clearOriginals(previous: readonly string[] = []): Promise<ClearOriginals> {
+    const folders = new Set(await this.originalsFolders(this.settings().originalsFolder));
+    for (const path of previous) {
+      if (!isVaultFolderPath(path) || this.storage.skippedFolders.has(path.split('/')[0]!)) continue;
+      if (!folders.has(path) && await this.storage.exists(path)) folders.add(path);
     }
-    return clearOriginals(clear, skipped);
+    const entries: OriginalGroup[] = [];
+    const locations: ClearOriginals['locations'] = [];
+    let count = 0;
+    const issues = new Map<string, FileIssue>();
+    for (const folder of folders) {
+      const inventory = await inspectOriginals(this.storage, folder);
+      let found = 0;
+      for (const group of inventory.groups) {
+        if (!group.count) continue;
+        entries.push(group);
+        found += group.count;
+      }
+      locations.push({ folder, count: found, skipped: inventory.issues.size });
+      for (const [path, issue] of inventory.issues) issues.set(path, issue);
+      count += found;
+    }
+    const frames = await frameLabels(this.storage, entries);
+    return {
+      count, locations, skipped: issues.size, [clearEntries]: entries, issues, frames,
+      pendingPaths: entries.flatMap(affectedImages).sort(compareOriginals(frames)), unverifiedPaths: [...issues.keys()].sort(comparePaths),
+    };
+  }
+
+  /** Render only the selected pending Original with its latest marks. Never pair, restore or save a file here. */
+  async loadPixelationPreview(source: ClearOriginals | BurnInReview, path: string) {
+    // Inside confirmation, use the same narrowed targets and image checks as the pending write.
+    const target = burnTargets in source ? source[burnTargets].find(({ fingerprints }) => fingerprints.has(path)) : undefined;
+    const group = clearEntries in source ? source[clearEntries].find((entry) => affectedImages(entry).includes(path)) : target?.group;
+    const frame = source.frames.get(path);
+    const folder = frame ? parentPath(parentPath(path)) : parentPath(path);
+    if (!group || baseName(folder) !== this.settings().originalsFolder) throw new ReviewError({ reason: 'changed' });
+    const bytes = target ? await this.reviewedImage(path, target.fingerprints) : await this.readReviewImage(path);
+    const text = await this.burnInRecord(group.record, group.text);
+    const comparison = readComparison(text);
+    const start = readRecord(text).startingNumber ?? 1;
+    if (comparison) {
+      const [left, right] = comparison.sides;
+      const [image, second] = await this.renderer.unpack(bytes, comparison.sides);
+      return {
+        image, state: left.state, firstStep: start, comparison,
+        second: { image: second, state: right.state, firstStep: start + stepCount(left.state) },
+      };
+    }
+    const image = await this.renderer.decode(bytes, imageType(path));
+    try {
+      let state: Annotations;
+      let firstStep = start;
+      if (frame) {
+        const { stepFallback, legacyLineColour } = this.settings();
+        const sequence = readSequence(text, stepFallback, legacyLineColour);
+        const selected = sequence?.frames[frame.number - 1];
+        if (!sequence || !selected || parentPath(group.record) + '/' + selected.original !== path) {
+          throw new ReviewError({ reason: 'changed' });
+        }
+        state = fitToImage(selected.state, image);
+        firstStep = firstStepNumbers(sequence.frames.map((f) => f.state), sequence.startingNumber)[frame.number - 1]!;
+      } else {
+        state = this.readMarks(text, image);
+      }
+      if (!pixelations(state).length) throw new ReviewError({ reason: 'changed' });
+      return { image, state, firstStep };
+    } catch (error) {
+      image.close();
+      throw error;
+    }
+  }
+
+  /** Only read image bytes on explicit review. Capture the precise files and order behind the confirmation. */
+  async reviewBurnIn(clear: ClearOriginals, onProgress?: BatchProgress): Promise<BurnInReview> {
+    const progress = batchProgress(clear.count, onProgress);
+    let checked = 0;
+    progress(0);
+    const targets: BurnInReview[typeof burnTargets] = [];
+    const folders = new Map<string, ReviewFolder>();
+    const issues = new Map(clear.issues);
+    const current = this.settings().originalsFolder;
+    let count = 0;
+    for (const group of clear[clearEntries]) {
+      const sequence = group.clearFrames.length > 0;
+      const parent = parentPath(group.record);
+      const folder = sequence ? parentPath(parent) : parent;
+      const images = affectedImages(group);
+      const fingerprints = new Map<string, string>();
+      const name = clear.frames.get(images[0]!)?.name ?? baseName(images[0]!);
+      try {
+        await this.burnInRecord(group.record, group.text);
+        for (const path of images) {
+          fingerprints.set(path, await fingerprintOf(await this.readReviewImage(path)));
+          progress(checked + fingerprints.size);
+        }
+      } catch (error) {
+        // If a file disappeared or a sequence changed, do not offer the stale edit.
+        issues.set(group.record, problem(error, 'access'));
+        continue;
+      } finally {
+        checked += images.length;
+        progress(checked);
+      }
+      targets.push({ folder, group, fingerprints });
+      let location = folders.get(folder);
+      if (!location) {
+        location = { folder, previous: baseName(folder) !== current, count: 0, screenshots: [] };
+        folders.set(folder, location);
+      }
+      location.screenshots.push({
+        name,
+        totalFrames: sequence ? group.images.length : 0,
+        frames: group.clearFrames.map(({ index }) => ({
+          number: index + 1, file: group.images[index]!.slice(folder.length + 1),
+        })),
+      });
+      location.count += images.length;
+      count += images.length;
+    }
+    const ordered = [...folders.values()].sort((a, b) => Number(a.previous) - Number(b.previous) || comparePaths(a.folder, b.folder));
+    for (const location of ordered) location.screenshots.sort((a, b) => comparePaths(a.name, b.name));
+    return {
+      count, folders: ordered, deferred: [], unchecked: [...issues.keys()].sort(comparePaths), issues, frames: clear.frames, [burnTargets]: targets,
+    };
   }
 
   /**
    * Burns the pixelation into these Originals (Secure pixelation). The Screenshots themselves do not change, so their
    * Fingerprints stay. One Original that fails does not stop the others; it is logged and counted.
    */
-  async burnIn(clear: ClearOriginals): Promise<{ burned: number; failed: number; skipped?: number }> {
-    let burned = 0;
-    let failed = 0;
-    let skipped = clear.skipped;
-    const records = new Map<string, Set<string>>();
-    for (const original of entriesOf(clear)) {
-      if ('marks' in original) records.set(original.marks, new Set());
-      else records.set(original.record, (records.get(original.record) ?? new Set()).add(original.frameId));
-    }
-    for (const [path, ids] of records) {
+  async burnIn(review: BurnInReview, onProgress?: BatchProgress): Promise<BurnInResult> {
+    const progress = batchProgress(review.count, onProgress);
+    let processed = 0;
+    progress(0);
+    const issues = new Map(review.issues);
+    const changedEdits = new Map<string, string[]>();
+    const paths: BurnInResult['paths'] = { burned: [], failed: [], skipped: [...review.unchecked] };
+    for (const { group, fingerprints } of review[burnTargets]) {
+      const path = group.record;
+      const ids = new Set(group.clearFrames.map(({ id }) => id));
       try {
-        const text = await this.burnInRecord(path);
+        const text = await this.burnInRecord(path, group.text);
         if (ids.size) {
-          const result = await this.burnInFrames(path, ids, text);
-          burned += result.burned;
-          failed += result.failed;
-        } else if (await this.burnInOriginal(path, text)) burned++;
+          let frames = 0;
+          const saved = await this.burnInFrames(path, ids, text, fingerprints, issues, () => {
+            // Hold the final step until the shared sequence record has been written.
+            if (++frames < fingerprints.size) progress(processed + frames);
+          });
+          for (const image of fingerprints.keys()) {
+            (saved.has(image) ? paths.burned : paths.failed).push(image);
+          }
+        } else {
+          const image = group.images[0]!;
+          await this.burnInOriginal(path, image, text, fingerprints);
+          paths.burned.push(image);
+        }
       } catch (error) {
-        if (error instanceof StoreError && error.kind === 'unsupported') {
-          skipped++;
+        const issue = problem(error, 'render');
+        if (issue.reason === 'newer' || issue.reason === 'unsupported' || issue.reason === 'invalid') {
+          issues.set(path, issue);
+          changedEdits.set(path, [...fingerprints.keys()]);
+          paths.skipped.push(path);
           continue;
         }
-        failed += ids.size || 1;
+        // An unsuccessful record write can follow a successful image write. Only report confirmed completions.
+        for (const image of fingerprints.keys()) {
+          if (!issues.has(image)) issues.set(image, issue);
+          paths.failed.push(image);
+        }
         console.error(`Editable Screenshots: the pixelation of ${path} could not be burned in`, error);
+      } finally {
+        // A changed record can rule out several frames at once.
+        processed += fingerprints.size;
+        progress(processed);
       }
     }
-    return { burned, failed, ...(skipped ? { skipped } : {}) };
+    const { frames } = review;
+    for (const list of Object.values(paths)) list.sort(compareOriginals(frames));
+    return {
+      confirmed: review.count, deferred: review.deferred, changedEdits, burned: paths.burned.length, failed: paths.failed.length,
+      skipped: paths.skipped.length, paths, issues, frames,
+    };
   }
 
   // Sync may have replaced a record since the batch preview or even during rendering.
-  private async burnInRecord(path: string, expected?: string): Promise<string> {
-    const text = await this.storage.read(path);
+  private async burnInRecord(path: string, expected: string): Promise<string> {
+    const text = await this.storage.read(path).catch((error: unknown) => {
+      throw new ReviewError({ reason: 'access', file: path }, error);
+    });
     if (text === expected) return text;
-    if (!supportsEditingFormat(text)) throw new StoreError('unsupported', 'Unsupported editing format');
-    if (expected !== undefined) throw new Error('Editing record changed during burn-in');
-    return text;
+    if (!supportsEditingFormat(text)) throw new ReviewError(rejectedFormat(text));
+    throw new ReviewError({ reason: 'changed', file: path });
   }
 
-  private async burnInOriginal(marks: string, text: string): Promise<boolean> {
-    const original = await this.originalBeside(marks);
-    if (!original) return false;
+  private async readReviewImage(path: string): Promise<ArrayBuffer> {
+    try {
+      return await this.storage.readBinary(path);
+    } catch (error) {
+      const exists = await this.storage.exists(path).catch(() => true);
+      throw new ReviewError({ reason: exists ? 'access' : 'missingImage', file: path }, error);
+    }
+  }
+
+  private async reviewedImage(path: string, fingerprints: ReadonlyMap<string, string>): Promise<ArrayBuffer> {
+    const bytes = await this.readReviewImage(path);
+    if (await fingerprintOf(bytes) !== fingerprints.get(path)) throw new ReviewError({ reason: 'changed', file: path });
+    return bytes;
+  }
+
+  // The image may already be written when the editing record fails. Avoid claiming those pixels are still clear.
+  private async confirmBurnIn(path: string, expected: string, updated: string): Promise<void> {
+    try {
+      await this.burnInRecord(path, expected);
+      await this.storage.write(path, updated);
+    } catch (error) {
+      throw new ReviewError({ reason: 'unconfirmed', file: path }, error);
+    }
+  }
+
+  private async burnInOriginal(marks: string, original: string, text: string, fingerprints: ReadonlyMap<string, string>): Promise<void> {
     const comparison = readComparison(text);
     if (comparison) {
-      const images = await this.renderer.unpack(await this.storage.readBinary(original), comparison.sides);
+      const images = await this.renderer.unpack(await this.reviewedImage(original, fingerprints), comparison.sides);
       try {
         const bytes = await this.packComparison(images, comparison.sides, true);
         const record = readRecord(text);
+        await this.reviewedImage(original, fingerprints);
         await this.burnInRecord(marks, text);
-        await this.storage.writeBinary(original, bytes);
-        await this.burnInRecord(marks, text);
-        await this.storage.write(marks, serializeComparison(comparison, record.fingerprint!, record.startingNumber));
-        return true;
+        await this.storage.writeBinary(original, bytes).catch((error: unknown) => {
+          throw new ReviewError({ reason: 'write' }, error);
+        });
+        await this.confirmBurnIn(marks, text, serializeComparison(comparison, record.fingerprint!, record.startingNumber));
+        return;
       } finally {
         for (const image of images) image.close();
       }
     }
     const type = imageType(original);
-    const image = await this.renderer.decode(await this.storage.readBinary(original), type);
+    const image = await this.renderer.decode(await this.reviewedImage(original, fingerprints), type);
     try {
       const state = this.readMarks(text, image);
       const bytes = await this.renderer.burnPixelation(image, state, type);
+      await this.reviewedImage(original, fingerprints);
       await this.burnInRecord(marks, text);
-      await this.storage.writeBinary(original, bytes);
-      await this.burnInRecord(marks, text);
-      await this.storage.write(marks, serializeAnnotations(state, { ...readRecord(text), burned: true }));
-      return true;
+      await this.storage.writeBinary(original, bytes).catch((error: unknown) => {
+        throw new ReviewError({ reason: 'write' }, error);
+      });
+      await this.confirmBurnIn(marks, text, serializeAnnotations(state, { ...readRecord(text), burned: true }));
     } finally {
       image.close();
     }
   }
 
   // The Frames of one Screenshot sequence; `sequence.json` is written once, for every Frame that was burned in.
-  private async burnInFrames(path: string, ids: Set<string>, text: string): Promise<{ burned: number; failed: number }> {
+  private async burnInFrames(
+    path: string, ids: Set<string>, text: string, fingerprints: ReadonlyMap<string, string>,
+    issues: Map<string, FileIssue>, frameProcessed: () => void,
+  ): Promise<Set<string>> {
     const { stepFallback, legacyLineColour } = this.settings();
     const sequence = readSequence(text, stepFallback, legacyLineColour);
-    if (!sequence) return { burned: 0, failed: 0 };
+    const saved = new Set<string>();
+    if (!sequence) return saved;
     const folder = parentPath(path);
-    let burned = 0;
-    let failed = 0;
     // Finish rendering all Frames before writing any Original so a newer edit protects the whole sequence.
     const pending: { original: string; frame: FrameRecord; state: Annotations; bytes: ArrayBuffer }[] = [];
     for (const frame of sequence.frames) {
       const original = `${folder}/${frame.original}`;
-      if (!ids.has(frame.id) || frame.burned || !(await this.storage.exists(original))) continue;
+      if (!ids.has(frame.id) || frame.burned) continue;
       try {
         const type = imageType(frame.original);
-        const image = await this.renderer.decode(await this.storage.readBinary(original), type);
+        const image = await this.renderer.decode(await this.reviewedImage(original, fingerprints), type);
         try {
           const state = fitToImage(frame.state, image);
           pending.push({ original, frame, state, bytes: await this.renderer.burnPixelation(image, state, type) });
@@ -1142,82 +1388,42 @@ export class ScreenshotStore {
           image.close();
         }
       } catch (error) {
-        failed++;
+        issues.set(original, problem(error, 'render'));
+        frameProcessed();
         console.error(`Editable Screenshots: the pixelation of a Frame in ${path} could not be burned in`, error);
       }
     }
     if (pending.length) await this.burnInRecord(path, text);
     for (const { original, frame, state, bytes } of pending) {
       try {
+        await this.reviewedImage(original, fingerprints);
+        await this.burnInRecord(path, text);
         await this.storage.writeBinary(original, bytes);
         frame.state = state;
         frame.burned = true;
-        burned++;
+        saved.add(original);
       } catch (error) {
-        failed++;
+        issues.set(original, problem(error, 'write'));
         console.error(`Editable Screenshots: the pixelation of ${original} could not be burned in`, error);
       }
+      frameProcessed();
     }
-    if (burned) {
-      await this.burnInRecord(path, text);
-      await this.storage.write(path, serializeSequence(sequence));
-    }
-    return { burned, failed };
+    if (saved.size) await this.confirmBurnIn(path, text, serializeSequence(sequence));
+    return saved;
   }
 
-  /**
-   * Moves every Originals folder named `from` to one named `to` beside it, a Screenshot sequence's Frames whole. An
-   * Original whose name is taken in the new folder stays where it was, with its marks. Counts Originals, each Frame
-   * one; a folder that fails is logged and counted, and the others still move.
-   */
-  async moveOriginalsFolders(from: string, to: string): Promise<{ moved: number; conflicts: number; failed: number }> {
-    let moved = 0;
-    let conflicts = 0;
-    let failed = 0;
-    for (const folder of await this.originalsFolders(from)) {
-      const parent = parentPath(folder);
-      const target = parent ? `${parent}/${to}` : to;
-      try {
-        const { files, folders } = await this.storage.list(folder);
-        await this.ensureFolder(target);
-        for (const versions of folders.filter(path => path.endsWith('.versions'))) {
-          if (!await this.details.ownsFolder(versions)) continue;
-          const destination = `${target}/${baseName(versions)}`;
-          if (await this.storage.exists(destination)) conflicts++;
-          else await this.storage.rename(versions, destination);
-        }
-        for (const record of await this.sequenceRecords(folders)) {
-          const frames = parentPath(record);
-          const destination = `${target}/${baseName(frames)}`;
-          if (await this.storage.exists(destination)) {
-            conflicts++;
-            continue;
-          }
-          moved += (await this.storage.list(frames)).files.filter((path) => !path.endsWith('.json')).length;
-          await this.storage.rename(frames, destination);
-        }
-        // An Original and its marks JSON move together or not at all.
-        const stem = (path: string) => baseName(path).replace(/\.[^.]+$/, '');
-        const taken = new Set<string>();
-        for (const path of files) if (await this.storage.exists(`${target}/${baseName(path)}`)) taken.add(stem(path));
-        for (const path of files) {
-          const original = !path.endsWith('.json');
-          if (taken.has(stem(path))) {
-            if (original) conflicts++;
-            continue;
-          }
-          await this.storage.rename(path, `${target}/${baseName(path)}`);
-          if (original) moved++;
-        }
-        await this.pruneFolder(folder);
-      } catch (error) {
-        failed++;
-        console.error(`Editable Screenshots: Originals in ${folder} could not be moved`, error);
-      }
+  originalsFolderConflict(name: string): Promise<string | null> {
+    return folderConflict(this.storage, name);
+  }
+
+  /** Move verified edits only. Leave unrelated and conflicting paths available for review. */
+  async moveOriginalsFolders(from: string, to: string, reviewed?: string[]): Promise<MoveResult> {
+    try {
+      const folders = reviewed ?? await this.originalsFolders(from);
+      return await moveGroups(this.storage, folders, to);
+    } finally {
+      this.index = null;
     }
-    // The index still names where the Originals were.
-    this.index = null;
-    return { moved, conflicts, failed };
   }
 
   /** Every Originals folder with this name, hidden ones included, outside the folders the Storage skips. */

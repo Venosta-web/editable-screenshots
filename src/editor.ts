@@ -28,8 +28,8 @@ import { MarkColoursModal } from './markColours';
 import type { MarkClipboard } from './markClipboard';
 import { clippedItems, fitSelection, moveSelection } from './markSelection';
 import {
-  arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, redoCode, saveCode,
-  selectAllCode, shortcutLabel, toolKeys, tools, undoCode, type ToolId,
+  arrowSteps, isInputTarget, isMenuKey, isMod, hasOtherModifier, deleteKeys, editorCommand, saveCode, shortcutCode,
+  selectAllCode, shortcutLabel, toolKeys, tools, type ToolId,
 } from './keys';
 import {
   canvasOf, clampRect, cropOf, dragHandle, fullCrop, handleAt, hitMark, hitTextArea, markBounds, markHandles, markVisible,
@@ -589,7 +589,7 @@ export class EditorView {
     if (!inserted) return;
     this.selection = [mark];
     this.changed();
-    this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+    this.status.setText(this.t.markPlaced(this.markLabel(mark), mark.type === 'step'));
     this.toolbar.instructions.focusStep(mark);
   }
 
@@ -921,7 +921,7 @@ export class EditorView {
     } else if (isInputTarget(event.target)) {
       // A save shortcut in a written draft opens the same choices as the toolbar.
       if (isMod(event) && !event.altKey && !event.shiftKey && this.toolbar.instructions.root.contains(event.target as Node)
-        && this.toolbar.instructions.hasDraft && (event.code === saveCode || (this.guideControls && event.key === 'Enter'))) {
+        && this.toolbar.instructions.hasDraft && (shortcutCode(event) === saveCode || (this.guideControls && event.key === 'Enter'))) {
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) void this.save(event.key === 'Enter' ? 1 : 0);
@@ -939,17 +939,18 @@ export class EditorView {
     if (this.toolbar.inPanel(event.target as Node) && !isMod(event)) return;
     if (this.guideControls?.handle(event)) return;
     if (isMod(event) && !event.altKey) {
-      const tool = this.tools().find(({ code, shift }) => code && code === event.code && Boolean(shift) === event.shiftKey);
-      if (tool) this.chooseTool(tool.id);
-      else if (event.code === 'KeyI' && event.shiftKey) {
+      const command = editorCommand(event, this.tools());
+      const code = shortcutCode(event);
+      if (command === 'undo') this.undo();
+      else if (command === 'redo') this.redo();
+      else if (command === 'save') void this.save();
+      else if (command) this.chooseTool(command);
+      else if (code === 'KeyI' && event.shiftKey) {
         if (!event.repeat) this.toolbar.toggleInstructions();
-      } else if (event.code === selectAllCode && !event.shiftKey) this.selectAll();
-      else if (event.code === this.host.preferences.duplicateShortcut && !event.shiftKey) {
+      } else if (code === selectAllCode && !event.shiftKey) this.selectAll();
+      else if (code === this.host.preferences.duplicateShortcut && !event.shiftKey) {
         if (!event.repeat) this.duplicateSelected();
-      } else if (event.code === undoCode && !event.shiftKey) this.undo();
-      else if ((event.code === undoCode && event.shiftKey) || (event.code === redoCode && !event.shiftKey)) this.redo();
-      else if (event.code === saveCode && !event.shiftKey) void this.save();
-      else return;
+      } else return;
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -1024,7 +1025,7 @@ export class EditorView {
     this.selection = extend ? [...this.selection, mark] : [mark];
     this.render();
     if (this.single?.type === 'magnifier') this.showHint();
-    else if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length));
+    else if (this.single) this.status.setText(this.t.markSelected(this.markLabel(mark), marks.indexOf(mark) + 1, marks.length, mark.type === 'step'));
     else this.showHint();
     return true;
   }
@@ -1094,7 +1095,7 @@ export class EditorView {
     this.commit(() => this.add(mark));
     this.selection = [mark];
     this.render();
-    this.status.setText(this.t.markPlaced(this.markLabel(mark)));
+    this.status.setText(this.t.markPlaced(this.markLabel(mark), mark.type === 'step'));
     if (mark.type === 'step') this.toolbar.instructions.focusStep(mark);
     return true;
   }

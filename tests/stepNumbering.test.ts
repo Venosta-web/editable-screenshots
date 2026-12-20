@@ -158,7 +158,11 @@ describe('Starting number', () => {
     a.frame.state.marks.push(step(10), { type: 'pixelate', x: 5, y: 5, w: 10, h: 10 });
     await store.save('a.png', a.edited());
     a.dispose();
-    await store.burnIn(await store.clearOriginals());
+    const review = await store.reviewBurnIn(await store.clearOriginals());
+    const preview = await store.loadPixelationPreview(review, '_originals/a.png');
+    expect(preview.firstStep).toBe(11);
+    preview.image.close();
+    expect((await store.burnIn(review)).burned).toBe(1);
     expect(await store.nextStepNumber('a.png')).toBe(12);
     storage.put('a.png', fakeImage('outside'));
     expect(await store.nextStepNumber('a.png')).toBeNull();

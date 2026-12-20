@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paletteEntry, sameStepStyle, stepPalette } from '../src/stepStyle';
+import { lowStepContrast, paletteEntry, sameStepStyle, stepPalette } from '../src/stepStyle';
 
 describe('paletteEntry', () => {
   it('finds a palette pair whatever the letter case, and nothing for custom colours', () => {
@@ -19,4 +19,11 @@ describe('sameStepStyle', () => {
     expect(sameStepStyle(style, { ...style, size: 'large' })).toBe(false);
     expect(sameStepStyle(style, { ...style, ink: '#000000' })).toBe(false);
   });
+});
+
+it('warns about faint step numbers without changing the user’s colours', () => {
+  expect(lowStepContrast('#f8f8f8', '#ffffff')).toBe(true);
+  expect(lowStepContrast('#000000', '#000000')).toBe(true);
+  expect(lowStepContrast('#e03131', '#ffffff')).toBe(false);
+  expect(lowStepContrast('#000000', '#ffffff')).toBe(false);
 });

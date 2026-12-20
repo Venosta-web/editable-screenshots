@@ -15,7 +15,7 @@ The image kept beside a Screenshot so its marks and Crop stay editable, with Sec
 _Avoid_: Source image, backup
 
 **Originals folder**:
-The folder beside a Screenshot, under the name chosen in Settings, that keeps its Original and marks, or the Frames of a Screenshot sequence. Every folder with an edited Screenshot has one of its own; changing the name in Settings can move all of them to it.
+The folder beside a Screenshot, under the name chosen in Settings, that keeps its Original and marks, or the Frames of a Screenshot sequence. Every folder with an edited Screenshot has one of its own; changing the name in Settings can move verified Originals, marks and Frames. The editor remembers previous vault paths to check for Reversible pixelation, even where earlier marks are no longer editable.
 _Avoid_: Backup folder, hidden folder
 
 **Editing format**:
@@ -206,6 +206,10 @@ _Avoid_: Plugin version, OCR engine version
 **Indexed folder**:
 A folder the user chooses to have indexed. The location of the Embedding note determines whether it receives Recognized text for Search, wherever the Screenshot itself is stored.
 _Avoid_: Included folder, watched folder
+
+**Indexing preview**:
+The count of notes in Indexed folders selected for an indexing run. Other Embedding notes can still lose stale Recognized text for the same Screenshot, even outside those folders.
+_Avoid_: Total notes affected
 
 **Indexing device**:
 A device on which image text indexing is switched on. Other devices with the plugin receive Recognized text only through sync.

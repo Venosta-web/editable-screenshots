@@ -326,7 +326,7 @@ describe('Index embedded images', () => {
     const { indexer, contents } = vaultWith(markdown);
     const notes = await indexer.notesWithImageText();
     expect(notes).toEqual([note]);
-    expect(await indexer.remove(notes)).toBe(1);
+    expect(await indexer.remove(async (paths) => paths.length === 1)).toBe(1);
     expect(contents()).toBe(embed);
   });
 
@@ -343,7 +343,7 @@ describe('Index embedded images', () => {
     try {
       const updating = indexer.update([note], () => {});
       await started.wait;
-      const removing = indexer.remove([note]);
+      const removing = indexer.remove(async (paths) => paths.length === 1);
       finish.release();
       await updating;
       expect(await removing).toBe(1);
@@ -351,6 +351,36 @@ describe('Index embedded images', () => {
     } finally {
       await indexer.destroy();
     }
+  });
+
+  it('reconfirms a changed removal scope and preserves every note on decline', async () => {
+    const { indexer, notes } = vaultWith(section('abcdef', recognitionVersion));
+    const counts: number[] = [];
+    expect(await indexer.remove(async (paths, changes) => {
+      counts.push(paths.length);
+      if (paths.length === 2) {
+        expect(changes).toEqual({ added: [plainNote], excluded: [] });
+        return false;
+      }
+      notes.note(plainNote, section('abcdef', recognitionVersion));
+      return true;
+    })).toBeNull();
+    expect(counts).toEqual([1, 2]);
+    expect(await indexer.notesWithImageText()).toHaveLength(2);
+  });
+
+  it('discards background recognition queued during a confirmed removal', async () => {
+    const { indexer, clock, contents } = vaultWith(section('abcdef', recognitionVersion));
+    const changed = await indexer.remove(async () => {
+      indexer.noteChanged(note);
+      clock.advance(4000);
+      return true;
+    });
+    expect(changed).toBe(1);
+    // A second queued operation observes the outcome after the pending job.
+    expect(await indexer.remove(async () => false)).toBe(0);
+    expect(contents()).toBe(embed);
+    expect(recognize).not.toHaveBeenCalled();
   });
 
   it('carries forward pending recognition when Obsidian renames the Screenshot', async () => {
