@@ -115,6 +115,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.storage = new ObsidianStorage(this.app);
     this.store = new ScreenshotStore(this.storage, new CanvasRenderer(() => this.style()), () => ({
       originalsFolder: this.settings.originalsFolder,
+      previousOriginalsFolders: this.settings.previousOriginalsFolders,
       pixelation: this.settings.pixelation,
       stepFallback: defaultStepStyleOf(this.settings),
       legacyLineColour: this.settings.markColour,
@@ -157,7 +158,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
     this.registerView(screenshotsView, leaf => new ScreenshotsView(leaf, t, {
       notes: this.notes, embeds: this.embeds, store: this.store,
       originalsFolder: () => this.settings.originalsFolder,
-      read: path => this.storage.readScreenshot(path),
+      read: path => this.store.finishedImage(path),
       edit: (file, target) => this.editScreenshot(file, target),
       details: file => this.showDetails(file),
     }));
@@ -256,7 +257,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
           this.exporting = new ExportModal(this.app, t, {
             mode, resume,
             guide: async () => prepareGuide(path, this.notes.liveText(path) ?? await this.notes.read(path),
-              (link) => this.notes.resolve(link, path), this.settings.originalsFolder, t),
+              (link) => this.notes.resolve(link, path), this.settings.originalsFolder, t, this.settings.previousOriginalsFolders),
             inventory: (source) => this.store.sequenceInventory(source),
             inspect: (source, missing) => this.store.inspectForExport(source, missing),
             reviewStatus: source => this.store.details.read(source),
@@ -272,7 +273,7 @@ export default class EditableScreenshots extends Plugin implements SettingsHost 
                 editor.focus();
               } else view.setEphemeralState({ line: position.line });
             },
-            read: (source) => this.storage.readScreenshot(source),
+            read: (source) => this.store.finishedImage(source),
             closed: () => { this.exporting = undefined; },
           });
           this.exporting.open();

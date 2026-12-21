@@ -186,6 +186,24 @@ describe('Static comparisons', () => {
     expect((await store.load(path)).comparison?.captions).toEqual(titles);
   });
 
+  it('leaves a comparison pending if the rewritten Original cannot be verified', async () => {
+    const { storage, store, session, save } = await setup();
+    session.frames[1]!.state.marks.push({ type: 'pixelate', ...rect });
+    await save();
+    const before = storage.text(marks);
+    const review = await store.reviewBurnIn(await store.clearOriginals());
+    const write = storage.writeBinary.bind(storage);
+    vi.spyOn(storage, 'writeBinary').mockImplementation(async (file, bytes) => {
+      await write(file, bytes);
+      storage.failOnce((operation, target) => operation === 'readBinary' && target === original);
+    });
+    const result = await store.burnIn(review);
+    expect(result.paths.failed).toEqual([original]);
+    expect(result.issues.get(original)).toEqual({ reason: 'unconfirmed', file: original });
+    expect(storage.text(marks)).toBe(before);
+    expect((await store.clearOriginals()).pendingPaths).toEqual([original]);
+  });
+
   it('preserves the PNG format and independent editing data for a local copy', async () => {
     const { storage, store, save, reopen } = await setup();
     await save();

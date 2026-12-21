@@ -100,6 +100,18 @@ describe('Portable Markdown', () => {
       example + '\n> 12. ![real.png](images/real.png)\n>\n>     ![pending.png](images/pending.png)\n');
   });
 
+  it('excludes raw links and resolved paths under a previous custom Originals folder only at that location', () => {
+    const previous = ['Guides/Privé'];
+    const blocked = ['Guides/Prive\u0301/secret.png', 'alias.png', 'guides/PRIVÉ/other/shot.jpg'];
+    const allowed = ['Other/Privé/shot.png', 'Guides/Privée/shot.png'];
+    const result = prepareGuide(note, [...blocked, ...allowed].map(link => `![[${link}]]`).join('\n'),
+      link => link === 'alias.png' ? 'Guides/Privé/secret.png' : blocked.includes(link) ? null : link,
+      'Backups', t, previous)();
+    expect(result.excluded).toEqual(blocked);
+    expect(result.missing).toEqual([]);
+    expect(result.images.map(image => image.source)).toEqual(allowed);
+  });
+
   it('reports unresolved and excluded embeds without copying Originals, sidecars, Frames or versions', () => {
     const blocked = ['Backups/key.png', '_originals/old.jpg', 'key.json', 'key.frames/1.png', 'key.versions/one.png',
       'Backups/history/old.webp', 'Versions/before.png', 'internal.png', 'manual.pdf'];

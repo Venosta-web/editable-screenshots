@@ -231,6 +231,14 @@ async function moveGroup(storage: Storage, group: OriginalGroup, source: string,
   }
 }
 
+// Stills share a marks record across extensions. A sequence owns the WebP name and its Frames folder,
+// so shot.png and shot.frames can travel together, but shot.webp cannot claim both editing formats.
+function moveKeys(path: string): string[] {
+  const name = folded(baseName(path));
+  if (name.endsWith('.frames')) return [name, stem(name) + '.webp'];
+  return isScreenshotPath(name) ? [name, stem(name) + '.json'] : [name];
+}
+
 export async function moveGroups(storage: Storage, folders: string[], name: string): Promise<MoveResult> {
   const result: MoveResult = { moved: 0, conflicts: 0, failed: 0, unresolved: [] };
   for (const folder of folders) {
@@ -242,17 +250,17 @@ export async function moveGroups(storage: Storage, folders: string[], name: stri
       const created = !await storage.exists(target);
       if (created) await storage.mkdir(target);
       const contents = await storage.list(target);
-      const taken = new Set([...contents.files, ...contents.folders].map((path) => folded(stem(path))));
+      const taken = new Set([...contents.files, ...contents.folders].flatMap(moveKeys));
       for (const group of groups) {
         const frames = parentPath(group.record);
-        const key = folded(stem(frames === folder ? group.record : frames));
+        const keys = moveKeys(frames === folder ? group.images[0]! : frames);
         try {
-          if (taken.has(key) || !await moveGroup(storage, group, folder, target)) {
+          if (keys.some(key => taken.has(key)) || !await moveGroup(storage, group, folder, target)) {
             result.conflicts++;
             result.unresolved.push(group.record);
             continue;
           }
-          taken.add(key);
+          for (const key of keys) taken.add(key);
           result.moved += group.images.length;
           if (frames !== folder) await pruneEmpty(storage, frames);
         } catch (error) {

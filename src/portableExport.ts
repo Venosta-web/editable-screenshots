@@ -2,6 +2,7 @@ import { baseName, imageType, isScreenshotPath } from './files';
 import type { Strings } from './i18n';
 import { containerPrefix, embedLinksAt, exportSource, type ExportSection, type Resolve } from './imageText';
 import { IncompleteSequence, sequenceImages, type ExportSequence, type SequenceMode } from './sequenceExport';
+import { inPreviousOriginals } from './store/layout';
 import { screenshotMime } from './webp';
 
 export interface PortableImage {
@@ -91,7 +92,8 @@ function imageName(path: string, used: Set<string>, suffix = ''): string {
 }
 
 /** Reject private subtrees even when an author explicitly embeds a historical image. */
-function privatePath(path: string, originalsFolder: string): boolean {
+function privatePath(path: string, originalsFolder: string, previous: readonly string[]): boolean {
+  if (inPreviousOriginals(path, previous)) return true;
   const originals = originalsFolder.normalize('NFC').toLowerCase();
   return path.normalize('NFC').split('/').slice(0, -1).some((folder) => folder.toLowerCase() === originals
     || /^\.[^.]/.test(folder) || /^(?:_originals|_?versions|named versions|.*\.(?:frames|versions))$/i.test(folder));
@@ -128,7 +130,7 @@ function output(source: string, sequence: ExportSequence | undefined, mode: Sequ
 
 /** Resolve the note once. Layout changes keep the same text and attachments as the initial preview. */
 export function prepareGuide(note: string, text: string, resolve: Resolve, originalsFolder: string,
-  t: Pick<Strings, 'exportMissingImage' | 'exportExcludedImage'>) {
+  t: Pick<Strings, 'exportMissingImage' | 'exportExcludedImage'>, previous: readonly string[] = []) {
   const originalLines = text.split(/\r?\n/);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const { embeds, generated, sections } = exportSource(originalLines);
@@ -137,7 +139,8 @@ export function prepareGuide(note: string, text: string, resolve: Resolve, origi
   const resolved = embeds.map(embed => {
     const { link, line, ch } = embed;
     const path = resolve(link);
-    const blocked = privatePath(link, originalsFolder) || (path && (privatePath(path, originalsFolder) || !isScreenshotPath(path)));
+    const blocked = privatePath(link, originalsFolder, previous)
+      || (path && (privatePath(path, originalsFolder, previous) || !isScreenshotPath(path)));
     if (blocked || !path) {
       if (!placeholders.has(link)) placeholders.set(link, { line, ch });
     } else if (!locations.has(path)) locations.set(path, { line, ch });

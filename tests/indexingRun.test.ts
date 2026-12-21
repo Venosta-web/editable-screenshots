@@ -363,6 +363,37 @@ describe('the Indexing run', () => {
     }
   });
 
+  it('retains failed cleanup across no-op and unrelated runs until the archived text is verified', async () => {
+    const archive = 'archive/private.md';
+    const { run, ui, notes } = setup({ 'notes/a.md': stale, [archive]: stale });
+    const process = notes.process.bind(notes);
+    const write = vi.spyOn(notes, 'process').mockImplementation(async (path, edit) => {
+      if (path === archive) throw new Error('Locked');
+      return process(path, edit);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await run.start();
+    } finally {
+      write.mockRestore();
+      logged.mockRestore();
+    }
+    expect(run.lastOutcome?.cleanupFailures).toEqual([archive]);
+    await run.start();
+    expect(ui.notices.at(-1)).toBe(t.nothingToIndex + ' ' + t.indexCleanupFailed(1));
+    expect(run.lastOutcome?.cleanupFailures).toEqual([archive]);
+    notes.note('notes/unrelated.md', pending.replaceAll('image.png', 'other.png'));
+    await run.start();
+    expect(ui.asked).toEqual([t.indexTitle, t.indexTitle]);
+    expect(run.lastOutcome?.cleanupFailures).toEqual([archive]);
+    expect(ui.notices.join(' ')).not.toContain(archive);
+    expect(notes.text(archive)).toBe(stale);
+    notes.note(archive, pending);
+    await run.start();
+    expect(run.lastOutcome?.cleanupFailures).toBeUndefined();
+    expect(notes.text(archive)).toBe(pending);
+  });
+
   it('downloads missing Language data on the first read, then shows the progress again', async () => {
     usesWindows.mockResolvedValue(false);
     const { run, ui, states } = setup({ 'notes/a.md': stale });

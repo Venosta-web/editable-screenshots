@@ -1,7 +1,7 @@
 import { fingerprintOf } from '../fingerprint';
 import { isScreenshotPath, parentPath } from '../files';
 import { isInOriginalsFolder, originalPaths, versionsFolder } from './layout';
-import type { Storage } from './ports';
+import type { Storage, StoreSettings } from './ports';
 
 export interface ReviewStatus {
   reviewedOn?: string;
@@ -65,11 +65,11 @@ function parse(text: string): ScreenshotDetails {
 export class ScreenshotDetailsStore {
   private queue = Promise.resolve();
 
-  constructor(private readonly storage: Storage, private readonly originals: () => string) {}
+  constructor(private readonly storage: Storage, private readonly settings: () => StoreSettings) {}
 
   private folder(path: string): string {
-    const name = this.originals();
-    if (!isScreenshotPath(path) || isInOriginalsFolder(path, name)) throw new Error('Invalid screenshot');
+    const { originalsFolder: name, previousOriginalsFolders } = this.settings();
+    if (!isScreenshotPath(path) || isInOriginalsFolder(path, name, previousOriginalsFolders)) throw new Error('Invalid screenshot');
     return versionsFolder(originalPaths(path, name));
   }
 

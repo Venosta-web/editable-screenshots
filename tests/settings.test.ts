@@ -6,16 +6,20 @@ import {
   movedFrames, previewActivity, previewChoice, previewExceptions, repeatableFolders, reportLabels, resultVerification, returningOriginals, reviewCheck, reviewPreviewAdvice, verificationAdvice,
 } from '../src/burnInReview';
 import { canDeferPreview, PreviewHistory, previewErrorOutcome, previewFailure, previewView, unopenedAfter, type PreviewOutcome } from '../src/pixelationPreview';
-import { emptyAnnotations } from '../src/marks';
+import { emptyAnnotations, serializeAnnotations } from '../src/marks';
 import { ReviewError } from '../src/store/burnInDetails';
 import { isSummaryShortcut, matchingFiles, matchIndex, matchNotice, reviewMatches, ReviewNavigation, reviewScrollDelta, screenshotSearchPaths } from '../src/reviewSearch';
 import { shortcutLabel } from '../src/keys';
-import type { ClearOriginals, ScreenshotStore } from '../src/store/store';
+import { type ClearOriginals, ScreenshotStore } from '../src/store/store';
+import { defaultStepStyle } from '../src/stepStyle';
+import { FakeRenderer, fakeImage } from './support/fakeRenderer';
+import { MemoryStorage } from './support/memoryStorage';
 import { stringsFor } from '../src/i18n';
 import {
   defaultSettings, folderControls, ownsBatchFocus, PreviewSession, readSettings, revealFile, SettingsTab, type SettingsHost, visibleSettingBelow,
 } from '../src/settings';
 
+const moveChoice = vi.hoisted(() => vi.fn<() => boolean | null>());
 vi.mock('obsidian', () => ({
   ButtonComponent: class {
     buttonEl = { toggle: vi.fn(), setAttr: vi.fn() };
@@ -23,7 +27,10 @@ vi.mock('obsidian', () => ({
     onClick = vi.fn();
   },
   FuzzySuggestModal: class {},
-  Modal: class {},
+  Modal: class {
+    open() { (this as unknown as { done(answer: boolean | null): void }).done(moveChoice()); }
+  },
+  Notice: class {},
   PluginSettingTab: class { update = vi.fn(); },
   Platform: { isMacOS: false },
   getLanguage: () => 'en',
@@ -50,6 +57,67 @@ function page(tab: SettingsTab, title: string) {
   if (!entry || !('type' in entry) || entry.type !== 'page') throw new Error(`Missing settings page: ${title}`);
   return rows(entry.items ?? []);
 }
+
+describe('Changing the Originals folder', () => {
+  function migration() {
+    const storage = new MemoryStorage();
+    const settings = { ...defaultSettings, originalsFolder: 'Private' };
+    const open = (saved = settings) => new ScreenshotStore(storage, new FakeRenderer(), () => ({
+      ...saved, stepFallback: defaultStepStyle, legacyLineColour: saved.markColour,
+    }));
+    const store = open();
+    const saveSettings = vi.fn();
+    const tab = new SettingsTab({} as App, {
+      store, settings, saveSettings, indexing: { onChange: vi.fn() },
+    } as unknown as SettingsHost);
+    const add = (dir: string) => {
+      storage.put(dir + '/Private/shot.png', fakeImage(dir));
+      storage.put(dir + '/Private/shot.json', serializeAnnotations({
+        ...emptyAnnotations(), marks: [{ type: 'pixelate', x: 2, y: 4, w: 12, h: 6 }],
+      }));
+    };
+    moveChoice.mockReset().mockReturnValue(true);
+    const apply = () => tab['applyFolder'](t, 'NewLocation', () => {});
+    return { storage, settings, store, saveSettings, add, apply, restart: () => open(readSettings(settings)) };
+  }
+
+  it('keeps an unsupported Original out of OCR and finished image reads after a partial move and restart', async () => {
+    const { storage, settings, store, add, apply, restart } = migration();
+    add('A');
+    add('B');
+    storage.put('A/Private/shot.json', '{"version":999,"marks":[]}');
+    await apply();
+    const previous = 'A/Private/shot.png';
+    expect(await storage.exists(previous)).toBe(true);
+    expect(await store.hasOriginal('B/shot.png')).toBe(true);
+    expect(settings.originalsFolder).toBe('NewLocation');
+    for (const current of [store, restart()]) {
+      expect(await current.screenshotToRead(previous)).toBeNull();
+      await expect(current.finishedImage(previous)).rejects.toThrow();
+      await expect(current.details.read(previous)).rejects.toThrow();
+      expect(current.isScreenshot('a/PRIVATE/shot.frames/1.png')).toBe(false);
+      expect(current.isScreenshot('A/Private copy/shot.png')).toBe(true);
+      expect(current.isScreenshot('Other/Private/shot.png')).toBe(true);
+    }
+  });
+
+  it.each([true, false, null])('reviews newly synced folders before applying the second decision (%s)', async (answer) => {
+    const { storage, settings, store, saveSettings, add, apply } = migration();
+    add('A');
+    moveChoice.mockImplementationOnce(() => { add('B'); return true; }).mockReturnValueOnce(answer);
+    await apply();
+    expect(moveChoice).toHaveBeenCalledTimes(2);
+    expect(saveSettings).toHaveBeenCalledTimes(answer === null ? 0 : 1);
+    expect(settings.originalsFolder).toBe(answer === null ? 'Private' : 'NewLocation');
+    expect(settings.previousOriginalsFolders).toEqual(answer === null ? [] : ['A/Private', 'B/Private']);
+    for (const dir of ['A', 'B']) {
+      expect(await storage.exists(dir + '/Private/shot.png')).toBe(!answer);
+      expect(await storage.exists(dir + '/NewLocation/shot.png')).toBe(!!answer);
+      expect(store.isScreenshot(dir + '/Private/shot.png')).toBe(false);
+    }
+    expect((await store.clearOriginals(settings.previousOriginalsFolders)).count).toBe(2);
+  });
+});
 
 describe('Editable Screenshots settings', () => {
   it('only moves focus at completion if the batch still owns it or focus has fallen back to the document', () => {
@@ -352,10 +420,23 @@ describe('Editable Screenshots settings', () => {
     session.remember('gone', 'failed');
     session.rescan({ pendingPaths: [still], frames: new Map() }, '_originals', null);
     expect([...session.unresolved]).toEqual([still]);
-    session.clear([still]);
+    const batch = { deferred: [still], paths: { burned: [], failed: [], skipped: [] } };
+    session.clear(batch);
     expect([...session.unresolved]).toEqual([still]);
     session.remember(still, 'opened');
     expect(session.unresolved.size).toBe(0);
+  });
+
+  it('requires fresh consent after both the preview and the approved write fail', () => {
+    const session = new PreviewSession({} as App, {} as ScreenshotStore, t);
+    const failed = '_originals/A.png';
+    const burned = '_originals/B.png';
+    session.remember(failed, 'failed');
+    session.remember(burned, 'failed');
+    session.clear({ paths: { burned: [burned], failed: [failed], skipped: [] } });
+    const folders = [{ folder: '_originals', previous: false, count: 1, screenshots: [{ name: 'A.png', frames: [], totalFrames: 0 }] }];
+    expect([...session.unresolved]).toEqual([failed]);
+    expect(previewExceptions(folders, session.unresolved).consent.map(file => file.path)).toEqual([failed]);
   });
 
   it('requires explicit consent again for a new failure, even when the number of exceptions stays the same', () => {

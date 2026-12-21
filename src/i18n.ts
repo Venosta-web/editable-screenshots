@@ -544,6 +544,7 @@ const en = {
   folderChangedKept: (name: string, previous: string) => `New Originals now go into folders named “${name}”. `
     + `The ones in folders named “${previous}” stay where they are.`,
   moveTitle: 'Move existing Originals?',
+  moveScopeChanged: 'The folders or counts changed while this dialog was open. Check the updated list and choose again.',
   moveBody: (count: number, from: string, to: string) => `Move Originals from ${count} ${count === 1 ? 'folder' : 'folders'} named “${from}” to “${to}” to keep earlier marks editable. Other files stay in place.`,
   moveSkipBody: 'Using the name for new screenshots only leaves earlier Originals in place. You won’t be able to edit their marks.',
   movePrivacy: 'Either choice can leave clear pixels visible. Review pixelation before sharing these folders.',
@@ -1526,6 +1527,7 @@ const de: Strings = {
   folderChangedKept: (name, previous) => `Neue Originale kommen jetzt in Ordner namens „${name}“. `
     + `Die in Ordnern namens „${previous}“ bleiben, wo sie sind.`,
   moveTitle: 'Vorhandene Originale verschieben?',
+  moveScopeChanged: 'Die Ordnerliste oder die Zahl der betroffenen Dateien hat sich geändert. Prüfe die aktualisierte Liste und wähle erneut.',
   moveBody: (count, from, to) => `Verschiebe die Originale aus ${count} ${count === 1 ? 'Ordner' : 'Ordnern'} namens „${from}“ nach „${to}“, damit frühere Markierungen bearbeitbar bleiben. Andere Dateien bleiben am bisherigen Ort.`,
   moveSkipBody: 'Gilt der neue Name nur für neue Screenshots, bleiben frühere Markierungen in den alten Ordnern und lassen sich nicht mehr bearbeiten.',
   movePrivacy: 'Klare Pixel bleiben in beiden Fällen sichtbar. Prüfe die Verpixelung, bevor du diese Ordner teilst.',

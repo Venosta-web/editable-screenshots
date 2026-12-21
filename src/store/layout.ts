@@ -23,10 +23,27 @@ export function versionsFolder(paths: OriginalPaths): string {
   return paths.image + '.versions';
 }
 
+// Settings replace the list on each change. Index it once for vault-wide Screenshot scans.
+const previousRoots = new WeakMap<readonly string[], Set<string>>();
+
+/** A previous name is private only under the exact vault roots we remember. */
+export function inPreviousOriginals(path: string, folders?: readonly string[]): boolean {
+  if (!folders?.length) return false;
+  let roots = previousRoots.get(folders);
+  if (!roots) {
+    roots = new Set(folders.map(folder => folder.normalize('NFC').toLowerCase()));
+    previousRoots.set(folders, roots);
+  }
+  for (let folder = parentPath(path).normalize('NFC').toLowerCase(); folder; folder = parentPath(folder)) {
+    if (roots.has(folder)) return true;
+  }
+  return false;
+}
+
 // In a folder of Originals, or in a folder of Frames or Named versions inside one.
-export function isInOriginalsFolder(path: string, folderName: string): boolean {
+export function isInOriginalsFolder(path: string, folderName: string, previous?: readonly string[]): boolean {
   const parent = parentPath(path);
-  if (baseName(parent) === folderName) return true;
+  if (baseName(parent) === folderName || inPreviousOriginals(path, previous)) return true;
   return /\.(frames|versions)$/.test(baseName(parent)) && baseName(parentPath(parent)) === folderName;
 }
 

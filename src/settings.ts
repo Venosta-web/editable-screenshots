@@ -36,7 +36,7 @@ export interface Settings {
   /** Name of the folder beside each edited image that keeps its Original and marks. */
   originalsFolder: string;
   /** Exact vault paths retained for privacy checks when the folder name changes. */
-  previousOriginalsFolders: string[];
+  previousOriginalsFolders: readonly string[];
   editButton: boolean;
   openOnPaste: boolean;
   renamePasted: boolean;
@@ -458,7 +458,7 @@ class MoveOriginalsModal extends Modal {
   private answer: boolean | null = null;
 
   constructor(app: App, private readonly t: Strings, private readonly clear: ClearOriginals, private readonly from: string,
-    private readonly to: string, private readonly done: (move: boolean | null) => void) {
+    private readonly to: string, private readonly refreshed: boolean, private readonly done: (move: boolean | null) => void) {
     super(app);
   }
 
@@ -468,7 +468,11 @@ class MoveOriginalsModal extends Modal {
     this.contentEl.addClass('editable-screenshots-move');
     this.contentEl.createEl('p', { text: t.moveBody(this.clear.locations.length, this.from, this.to) });
     this.contentEl.createEl('p', { text: t.moveSkipBody });
-    if (this.clear.count || this.clear.skipped) {
+    if (this.refreshed) {
+      const message = this.clear.count || this.clear.skipped ? t.moveScopeChanged + ' ' + t.movePrivacy : t.moveScopeChanged;
+      const paths = this.clear.locations.map(({ folder, count, skipped }) => count || skipped ? t.reviewLocation(folder, count, skipped) : folder);
+      showStatus(this.contentEl.createDiv(), message, true, paths);
+    } else if (this.clear.count || this.clear.skipped) {
       showStatus(this.contentEl.createDiv(), t.movePrivacy, true, locationsFor(this.clear, t, this.from));
     }
     new Setting(this.contentEl).setClass('editable-screenshots-move-actions')
@@ -577,14 +581,16 @@ export class PreviewSession {
     this.cancelledExclusions = undefined;
   }
 
-  clear(deferred: readonly string[] = []): void {
+  clear(result?: Pick<BurnInResult, 'paths'>): void {
     this.paths.clear();
     this.returning.clear();
     this.repeatable = new Set();
     this.cancelledExclusions = undefined;
     this.stale.clear();
-    const retained = new Set(deferred);
-    for (const path of this.failures) if (!retained.has(path)) this.failures.delete(path);
+    // Permission to proceed without a preview applies to one attempt. A failed write still needs consent.
+    if (result) {
+      for (const path of result.paths.burned) this.failures.delete(path);
+    } else this.failures.clear();
   }
 }
 
@@ -923,13 +929,13 @@ export class SettingsTab extends PluginSettingTab {
         cancelled = !approved;
         if (!approved || !stillOpen() || this.previews.requiresRescan) return;
         const locations = batchLocations(approved.folders, t);
-        this.previews.clear(approved.deferred);
         beginWriting(locations);
         try {
           this.lastBurnIn = await store.burnIn(approved, (done, total) => {
             this.writing = { done, total, locations };
             this.batchView?.progress(done, total);
           });
+          this.previews.clear(this.lastBurnIn);
         } finally {
           this.writing = null;
           await this.batchView?.finish();
@@ -1460,20 +1466,32 @@ export class SettingsTab extends PluginSettingTab {
     if (!validFolderName(name) || name === current) return null;
     const conflict = await store.originalsFolderConflict(name);
     if (conflict) return conflict;
-    const clear = await store.clearOriginals();
-    const folders = clear.locations.map(({ folder }) => folder);
-    const move = folders.length
-      ? await new Promise<boolean | null>((resolve) => new MoveOriginalsModal(this.app, t, clear, current, name, resolve).open())
-      : false;
-    if (move === null) return null;
-    // A folder may have appeared while the decision was open.
-    if (folders.length) {
+    let clear = await store.clearOriginals();
+    const seen = new Set<string>();
+    let move = false;
+    while (clear.locations.length) {
+      const refreshed = seen.size > 0;
+      const offered = new Map(clear.locations.map(location => [location.folder, location]));
+      for (const folder of offered.keys()) seen.add(folder);
+      const answer = await new Promise<boolean | null>((resolve) =>
+        new MoveOriginalsModal(this.app, t, clear, current, name, refreshed, resolve).open());
+      if (answer === null) return null;
       const changed = await store.originalsFolderConflict(name);
       if (changed) return changed;
+      // Sync can change the source folders or the disclosed counts while the prompt is open.
+      clear = await store.clearOriginals();
+      if (clear.locations.length === offered.size && clear.locations.every(({ folder, count, skipped }) => {
+        const before = offered.get(folder);
+        return before?.count === count && before.skipped === skipped;
+      })) {
+        move = answer;
+        break;
+      }
     }
+    const folders = clear.locations.map(({ folder }) => folder);
     const previous = settings.previousOriginalsFolders;
     // Save both together before any move. A partial migration or an interrupted session must still be reviewable.
-    settings.previousOriginalsFolders = [...new Set([...previous, ...folders])];
+    settings.previousOriginalsFolders = [...new Set([...previous, ...seen])];
     settings.originalsFolder = name;
     try {
       await plugin.saveSettings();

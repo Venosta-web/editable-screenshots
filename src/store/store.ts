@@ -306,7 +306,7 @@ export class ScreenshotStore {
     private readonly settings: () => StoreSettings,
     private readonly now: () => number = Date.now,
   ) {
-    this.details = new ScreenshotDetailsStore(storage, () => settings().originalsFolder);
+    this.details = new ScreenshotDetailsStore(storage, settings);
   }
 
   // Both records can coexist after an older editor has overwritten a sequence. Check both before allowing
@@ -950,7 +950,9 @@ export class ScreenshotStore {
    * Originals folder, where it is an Original or a Frame.
    */
   isScreenshot(path: string): boolean {
-    return isScreenshotPath(path) && !isInOriginalsFolder(path, this.settings().originalsFolder);
+    if (!isScreenshotPath(path)) return false;
+    const { originalsFolder, previousOriginalsFolders } = this.settings();
+    return !isInOriginalsFolder(path, originalsFolder, previousOriginalsFolders);
   }
 
   async finishedImage(path: string): Promise<ArrayBuffer> {
@@ -1110,17 +1112,23 @@ export class ScreenshotStore {
 
   /** Each Original whose pixelation is not burned in yet, a Frame's of a Screenshot sequence included. */
   async clearOriginals(previous: readonly string[] = []): Promise<ClearOriginals> {
-    const folders = new Set(await this.originalsFolders(this.settings().originalsFolder));
-    for (const path of previous) {
-      if (!isVaultFolderPath(path) || this.storage.skippedFolders.has(path.split('/')[0]!)) continue;
-      if (!folders.has(path) && await this.storage.exists(path)) folders.add(path);
+    const remembered = new Set(previous.filter(path => isVaultFolderPath(path) && !this.storage.skippedFolders.has(path.split('/')[0]!)));
+    const folders = new Set(await this.originalsFolders(this.settings().originalsFolder, remembered));
+    for (const path of remembered) {
+      if (!folders.has(path) && await this.storage.exists(path).catch(() => true)) folders.add(path);
     }
     const entries: OriginalGroup[] = [];
     const locations: ClearOriginals['locations'] = [];
     let count = 0;
     const issues = new Map<string, FileIssue>();
     for (const folder of folders) {
-      const inventory = await inspectOriginals(this.storage, folder);
+      // A previous folder can now be an ordinary file or inaccessible. Keep other locations reviewable.
+      const inventory = await inspectOriginals(this.storage, folder).catch(() => null);
+      if (!inventory) {
+        issues.set(folder, { reason: 'access', file: folder });
+        locations.push({ folder, count: 0, skipped: 1 });
+        continue;
+      }
       let found = 0;
       for (const group of inventory.groups) {
         if (!group.count) continue;
@@ -1319,6 +1327,18 @@ export class ScreenshotStore {
     return bytes;
   }
 
+  private async verifyBurnedImage(path: string, expected: ArrayBuffer): Promise<void> {
+    const actual = await this.storage.readBinary(path).catch((error: unknown) => {
+      throw new ReviewError({ reason: 'unconfirmed', file: path }, error);
+    });
+    const rendered = new Uint8Array(expected);
+    const saved = new Uint8Array(actual);
+    if (rendered.length !== saved.length) throw new ReviewError({ reason: 'changed', file: path });
+    for (let i = 0; i < rendered.length; i++) {
+      if (rendered[i] !== saved[i]) throw new ReviewError({ reason: 'changed', file: path });
+    }
+  }
+
   // The image may already be written when the editing record fails. Avoid claiming those pixels are still clear.
   private async confirmBurnIn(path: string, expected: string, updated: string): Promise<void> {
     try {
@@ -1341,6 +1361,7 @@ export class ScreenshotStore {
         await this.storage.writeBinary(original, bytes).catch((error: unknown) => {
           throw new ReviewError({ reason: 'write' }, error);
         });
+        await this.verifyBurnedImage(original, bytes);
         await this.confirmBurnIn(marks, text, serializeComparison(comparison, record.fingerprint!, record.startingNumber));
         return;
       } finally {
@@ -1357,6 +1378,7 @@ export class ScreenshotStore {
       await this.storage.writeBinary(original, bytes).catch((error: unknown) => {
         throw new ReviewError({ reason: 'write' }, error);
       });
+      await this.verifyBurnedImage(original, bytes);
       await this.confirmBurnIn(marks, text, serializeAnnotations(state, { ...readRecord(text), burned: true }));
     } finally {
       image.close();
@@ -1394,19 +1416,30 @@ export class ScreenshotStore {
       }
     }
     if (pending.length) await this.burnInRecord(path, text);
-    for (const { original, frame, state, bytes } of pending) {
+    const written: typeof pending = [];
+    for (const item of pending) {
+      const { original, bytes } = item;
       try {
         await this.reviewedImage(original, fingerprints);
         await this.burnInRecord(path, text);
         await this.storage.writeBinary(original, bytes);
-        frame.state = state;
-        frame.burned = true;
-        saved.add(original);
+        written.push(item);
       } catch (error) {
         issues.set(original, problem(error, 'write'));
         console.error(`Editable Screenshots: the pixelation of ${original} could not be burned in`, error);
       }
       frameProcessed();
+    }
+    // Sync can replace an earlier Frame during a later write. Verify the whole batch before certifying any Frame.
+    for (const { original, frame, state, bytes } of written) {
+      try {
+        await this.verifyBurnedImage(original, bytes);
+        frame.state = state;
+        frame.burned = true;
+        saved.add(original);
+      } catch (error) {
+        issues.set(original, problem(error, 'unconfirmed'));
+      }
     }
     if (saved.size) await this.confirmBurnIn(path, text, serializeSequence(sequence));
     return saved;
@@ -1427,10 +1460,15 @@ export class ScreenshotStore {
   }
 
   /** Every Originals folder with this name, hidden ones included, outside the folders the Storage skips. */
-  async originalsFolders(name: string): Promise<string[]> {
+  async originalsFolders(name: string, remembered?: ReadonlySet<string>): Promise<string[]> {
     const found: string[] = [];
     const walk = async (folder: string): Promise<void> => {
-      for (const path of (await this.storage.list(folder)).folders) {
+      const contents = await this.storage.list(folder).catch((error: unknown) => {
+        // The privacy check inspects remembered paths individually and reports access failures there.
+        if (remembered?.has(folder)) return null;
+        throw error;
+      });
+      for (const path of contents?.folders ?? []) {
         const name_ = baseName(path);
         if (!parentPath(path) && this.storage.skippedFolders.has(name_)) continue;
         if (name_ === name) found.push(path);

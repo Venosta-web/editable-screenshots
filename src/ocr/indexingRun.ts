@@ -167,6 +167,7 @@ export class IndexingRun {
     const status = this.ui.status();
     status.set(t.checkingNotes);
     let outcome: IndexingOutcome | undefined;
+    const cleanup = new Set<string>();
     try {
       const notes = await this.indexer.notesToUpdate();
       if (!notes.length) {
@@ -175,7 +176,7 @@ export class IndexingRun {
       }
       if (!(await this.ui.confirm({ title: t.indexTitle, body: t.indexBody(notes.length), action: t.indexConfirm }))) return;
       this.replaceNotice();
-      outcome = await this.read(notes, t, status);
+      outcome = await this.read(notes, t, status, cleanup);
     } catch (error) {
       // Neither the number of selected notes nor the last progress value
       // tells us how many screenshots failed in an interrupted run.
@@ -183,14 +184,26 @@ export class IndexingRun {
       if (!message) console.error('Editable Screenshots: indexing failed', error);
       outcome = { message: message ?? t.indexInterrupted, paths: [] };
     } finally {
-      status.remove();
       // Declining the confirmation leaves the last completed attempt intact.
+      if (outcome) {
+        // A selected note can be current even while an archived copy of its text remains stale.
+        for (const note of this.outcome?.cleanupFailures ?? []) {
+          if (!cleanup.has(note) && !await this.indexer.cleanupVerified(note)) cleanup.add(note);
+        }
+        if (cleanup.size) {
+          const warning = t.indexCleanupFailed(cleanup.size);
+          outcome.cleanupFailures = [...cleanup].sort();
+          outcome.message += ' ' + warning;
+          if (outcome.notice) outcome.notice += ' ' + warning;
+        }
+        this.outcome = outcome;
+      }
+      status.remove();
       this.replaceNotice(outcome?.notice ?? outcome?.message);
-      if (outcome) this.outcome = outcome;
     }
   }
 
-  private async read(notes: string[], t: Strings, status: ReturnType<IndexingUi['status']>): Promise<IndexingOutcome> {
+  private async read(notes: string[], t: Strings, status: ReturnType<IndexingUi['status']>, cleanup: Set<string>): Promise<IndexingOutcome> {
     this.progress = status;
     this.reading = true;
     let progress = { done: 0, total: notes.length };
@@ -203,7 +216,6 @@ export class IndexingRun {
       this.setState({ downloading: false, done, total });
     };
     try {
-      const cleanup = new Set<string>();
       const { changed, cleanedNotes, failed, interrupted } = await this.indexer.update(notes, showProgress, async () => {
         const missing = !(await this.indexer.hasLanguages());
         const downloading = missing ? this.ui.notice(t.languageDownloading, true) : null;
@@ -222,13 +234,12 @@ export class IndexingRun {
       const stopped = interrupted ? t.indexInterrupted : this.indexer.wasCancelled ? t.indexStopped : '';
       const cleaned = cleanedNotes.length;
       const summary = [stopped, !stopped || changed || cleaned ? t.indexDone(changed) : '',
-        cleaned ? t.indexCleaned(cleaned) : '', cleanup.size ? t.indexCleanupFailed(cleanup.size) : ''].filter(Boolean).join(' ');
+        cleaned ? t.indexCleaned(cleaned) : ''].filter(Boolean).join(' ');
       // The same image can occur in more than one selected note. Paths stay in the settings disclosures.
       const failure = failed ? languageError ?? t.indexFailed(paths.size || failed) : '';
       const message = [summary, failure].filter(Boolean).join(' ');
       const outcome: IndexingOutcome = { message, paths: [...paths] };
       if (cleaned) outcome.cleanedNotes = cleanedNotes;
-      if (cleanup.size) outcome.cleanupFailures = [...cleanup];
       if (paths.size) outcome.notice = [languageError ?? t.failedImageCount(paths.size), summary, t.seeAffected].join(' ');
       return outcome;
     } finally {

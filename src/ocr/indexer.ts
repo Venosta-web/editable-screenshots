@@ -194,6 +194,25 @@ export class ImageTextIndexer {
     return notes;
   }
 
+  /** Recheck a previous cleanup failure without writing outside the confirmed run or starting recognition. */
+  async cleanupVerified(note: string): Promise<boolean> {
+    try {
+      const text = await this.host.notes.read(note);
+      const sections = imageTextSections(text, this.resolverFor(note), this.movedPath);
+      // An orphaned section can still contain stale text even if its Screenshot no longer resolves.
+      if (sections.size !== countImageText(text)) return false;
+      for (const [path, section] of sections) {
+        if (section.pending) continue;
+        const shot = await this.host.store.screenshotToRead(path);
+        const areas = shot && this.textAreas(shot);
+        if (!shot || !areas || !sameSource(section, { fingerprint: shot.fingerprint, areas: framesTextAreaKey(areas) })) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Brings the notes' sections up to date, one note after another. Resolves with how many notes changed. */
   async update(
     notes: string[], onProgress: (progress: Progress) => void, prepareRecognition?: () => Promise<void>,

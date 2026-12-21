@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fingerprintOf } from '../../src/fingerprint';
 import { defaultLineStyle } from '../../src/lineStyle';
 import { emptyAnnotations, serializeAnnotations, type Annotations, type Mark } from '../../src/marks';
@@ -767,6 +767,46 @@ describe('the Screenshot store', () => {
     expect((await store.clearOriginals()).unverifiedPaths).toEqual(result.paths.skipped);
   });
 
+  it('keeps a still pending when sync replaces the written image before its record is saved', async () => {
+    const { store, storage } = setup();
+    const original = '_originals/test.png';
+    storage.put('test.png', fakeImage('test'));
+    await saveStates(store, 'test.png', [marked(pixelate())]);
+    const review = await store.reviewBurnIn(await store.clearOriginals());
+    const record = storage.text('_originals/test.json');
+    const write = storage.writeBinary.bind(storage);
+    vi.spyOn(storage, 'writeBinary').mockImplementation(async (path, bytes) => {
+      await write(path, bytes);
+      storage.put(original, fakeImage('sync'));
+    });
+    const result = await store.burnIn(review);
+    expect(result.paths.failed).toEqual([original]);
+    expect(result.issues.get(original)).toEqual({ reason: 'changed', file: original });
+    expect(storage.text('_originals/test.json')).toBe(record);
+    expect(readFake(storage.bytes(original)).tag).toBe('sync');
+    expect((await store.clearOriginals()).pendingPaths).toEqual([original]);
+  });
+
+  it('only certifies verified Frames if sync restores a clear Frame during a later write', async () => {
+    const { store, storage } = setup();
+    const frames = ['a', 'b'].map(id => ({ id, original: id + '.png', marks: [pixelate()] }));
+    for (const { id, original } of frames) storage.put(framesFolder + '/' + original, fakeImage(id));
+    storage.put(framesFolder + '/sequence.json', JSON.stringify({ frames }));
+    const review = await store.reviewBurnIn(await store.clearOriginals());
+    const first = framesFolder + '/a.png', second = framesFolder + '/b.png';
+    const write = storage.writeBinary.bind(storage);
+    vi.spyOn(storage, 'writeBinary').mockImplementation(async (path, bytes) => {
+      if (path === second) storage.put(first, fakeImage('a'));
+      await write(path, bytes);
+    });
+    const result = await store.burnIn(review);
+    expect(readFake(storage.bytes(first)).tag).toBe('a');
+    expect(readFake(storage.bytes(second)).tag).toBe('burned(b)');
+    expect(result.paths).toEqual({ burned: [second], failed: [first], skipped: [] });
+    expect(result.issues.get(first)).toEqual({ reason: 'changed', file: first });
+    expect((await store.clearOriginals()).pendingPaths).toEqual([first]);
+  });
+
   it('does not claim a successful burn-in when the editing record fails to save', async () => {
     const { store, storage } = setup();
     storage.put('test.png', fakeImage('test'));
@@ -985,6 +1025,26 @@ describe('the Screenshot store', () => {
     expect(await store.burnIn(await store.reviewBurnIn(remaining))).toMatchObject({ burned: 1, failed: 0 });
   });
 
+  it('keeps current Originals reviewable when a previous path is now a file or cannot be listed', async () => {
+    const { store, storage } = setup();
+    storage.put('Guides/a.png', fakeImage('a'));
+    await saveStates(store, 'Guides/a.png', [marked(pixelate())]);
+    storage.put('Notes/Legacy', 'Now an ordinary file');
+    storage.put('Notes/Locked/a.png', fakeImage('private'));
+    const list = storage.list.bind(storage);
+    vi.spyOn(storage, 'list').mockImplementation(async path => {
+      if (path === 'Notes/Locked') throw new Error('Access denied');
+      return list(path);
+    });
+    const previous = ['Notes/Legacy', 'Notes/Locked'];
+    const clear = await store.clearOriginals(previous);
+    expect(clear.pendingPaths).toEqual(['Guides/_originals/a.png']);
+    expect(clear.unverifiedPaths).toEqual(previous);
+    for (const path of previous) expect(clear.issues.get(path)).toEqual({ reason: 'access', file: path });
+    expect((await store.reviewBurnIn(clear)).count).toBe(1);
+    expect(storage.text('Notes/Legacy')).toBe('Now an ordinary file');
+  });
+
   it('never scans the config directory or unreviewed siblings through a saved path', async () => {
     const { store, storage } = setup();
     storage.put('.obsidian/settings/x.png', fakeImage('x'));
@@ -992,6 +1052,27 @@ describe('the Screenshot store', () => {
     storage.put('Archive/_other/x.png', fakeImage('x'));
     storage.put('Archive/_other/x.json', serializeAnnotations(marked(pixelate())));
     expect((await store.clearOriginals(['../Archive/_other', '/Archive/_other', '.obsidian/settings'])).count).toBe(0);
+  });
+
+  it('moves a PNG and a WebP sequence with the same stem without confusing their records', async () => {
+    const { store, storage, settings } = setup();
+    await sequence(store, storage);
+    storage.put('shot.png', fakeImage('still'));
+    await saveStates(store, 'shot.png', [marked(pixelate())]);
+    settings.originalsFolder = '_new';
+    expect(await store.moveOriginalsFolders('_originals', '_new')).toEqual({ moved: 3, conflicts: 0, failed: 0, unresolved: [] });
+    expect((await store.load('shot.png')).frames.map(tagOf)).toEqual(['still']);
+    expect((await store.load('shot.webp')).frames.map(tagOf)).toEqual(['one', 'two']);
+    expect((await store.clearOriginals()).pendingPaths).toEqual(['_new/shot.png']);
+  });
+
+  it('still protects a same-name WebP still from a conflicting sequence across case variants', async () => {
+    const { store, storage } = setup();
+    await sequence(store, storage);
+    storage.put('_new/SHOT.WEBP', fakeImage('still'));
+    const before = storage.snapshot();
+    expect(await store.moveOriginalsFolders('_originals', '_new')).toMatchObject({ moved: 0, conflicts: 1 });
+    expect(storage.snapshot()).toEqual(before);
   });
 
   it('moves every Originals folder to a new name, a Screenshot sequence\'s Frames whole', async () => {
