@@ -1,7 +1,7 @@
 import { fingerprintOf } from '../fingerprint';
 import { isScreenshotPath, parentPath } from '../files';
 import { isInOriginalsFolder, originalPaths, versionsFolder } from './layout';
-import type { Storage } from './ports';
+import type { Storage, StoreSettings } from './ports';
 
 export interface ReviewStatus {
   reviewedOn?: string;
@@ -65,11 +65,11 @@ function parse(text: string): ScreenshotDetails {
 export class ScreenshotDetailsStore {
   private queue = Promise.resolve();
 
-  constructor(private readonly storage: Storage, private readonly originals: () => string) {}
+  constructor(private readonly storage: Storage, private readonly settings: () => StoreSettings) {}
 
   private folder(path: string): string {
-    const name = this.originals();
-    if (!isScreenshotPath(path) || isInOriginalsFolder(path, name)) throw new Error('Invalid screenshot');
+    const { originalsFolder: name, previousOriginalsFolders } = this.settings();
+    if (!isScreenshotPath(path) || isInOriginalsFolder(path, name, previousOriginalsFolders)) throw new Error('Invalid screenshot');
     return versionsFolder(originalPaths(path, name));
   }
 
@@ -78,14 +78,8 @@ export class ScreenshotDetailsStore {
     return await this.storage.exists(file) ? parse(await this.storage.read(file)) : { format: 1, versions: [] };
   }
 
-  /** Never move or trash unrelated files just because their parent ends in .versions. */
-  async ownsFolder(folder: string): Promise<boolean> {
-    const record = folder + '/details.json';
-    if (!await this.storage.exists(record)) return false;
-    const data = parse(await this.storage.read(record));
-    const expected = new Set([record, ...data.versions.map(v => `${folder}/${v.id}.bin`)]);
-    const { files, folders } = await this.storage.list(folder);
-    return !folders.length && files.every(file => expected.has(file));
+  ownsFolder(folder: string): Promise<boolean> {
+    return ownsVersionsFolder(this.storage, folder);
   }
 
   private async ensureFolder(folder: string): Promise<void> {
@@ -194,4 +188,14 @@ export class ScreenshotDetailsStore {
       await this.write(path, data, data.fingerprint!);
     });
   }
+}
+
+/** Never move or trash unrelated files just because their parent ends in .versions. */
+export async function ownsVersionsFolder(storage: Storage, folder: string): Promise<boolean> {
+  const record = folder + '/details.json';
+  if (!await storage.exists(record)) return false;
+  const data = parse(await storage.read(record));
+  const expected = new Set([record, ...data.versions.map(v => `${folder}/${v.id}.bin`)]);
+  const { files, folders } = await storage.list(folder);
+  return !folders.length && files.every(file => expected.has(file));
 }

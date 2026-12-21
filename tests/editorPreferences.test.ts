@@ -8,6 +8,7 @@ import { defaultLineStyleOf, readSettings, SettingsTab, type SettingsHost } from
 
 vi.mock('obsidian', () => ({
   Platform: { isMacOS: false },
+  getLanguage: () => 'en',
   PluginSettingTab: class {},
   FuzzySuggestModal: class {},
   Modal: class {},

@@ -130,8 +130,9 @@ describe('protecting unsupported editing formats (ADR 25)', () => {
     storage.put(sequence, sequenceText({ marks: [pixelate, unsupported] }));
     const before = storage.snapshot();
     const clear = await store.clearOriginals();
+    const review = await store.reviewBurnIn(clear);
     expect(clear).toMatchObject({ count: 1, skipped: 1 });
-    expect(await store.burnIn(clear)).toEqual({ burned: 1, failed: 0, skipped: 1 });
+    expect(await store.burnIn(review)).toMatchObject({ burned: 1, failed: 0, skipped: 1 });
     const after = storage.snapshot();
     for (const path of Object.keys(before).filter((path) => path.includes('wizard'))) expect(after[path]).toBe(before[path]);
     expect(readFake(storage.bytes('_originals/guide.png')).tag).toBe('burned(original)');
@@ -140,11 +141,12 @@ describe('protecting unsupported editing formats (ADR 25)', () => {
   it('rechecks stills and sequences when a newer edit syncs after the batch preview', async () => {
     const { store, storage } = setup();
     const clear = await store.clearOriginals();
+    const review = await store.reviewBurnIn(clear);
     expect(clear.count).toBe(3);
     storage.put(plain, JSON.stringify({ marks: [pixelate, unsupported] }));
     storage.put(sequence, sequenceText({ version: 999 }));
     const before = storage.snapshot();
-    expect(await store.burnIn(clear)).toEqual({ burned: 0, failed: 0, skipped: 2 });
+    expect(await store.burnIn(review)).toMatchObject({ burned: 0, failed: 0, skipped: 2 });
     expect(storage.snapshot()).toEqual(before);
   });
 
@@ -152,6 +154,7 @@ describe('protecting unsupported editing formats (ADR 25)', () => {
     const { store, storage, renderer } = setup();
     storage.put(plain, JSON.stringify({ marks: [] }));
     const clear = await store.clearOriginals();
+    const review = await store.reviewBurnIn(clear);
     const before = storage.snapshot();
     const newer = sequenceText({ marks: [unsupported] });
     let rendered = 0;
@@ -159,7 +162,7 @@ describe('protecting unsupported editing formats (ADR 25)', () => {
       if (method === 'burnPixelation' && ++rendered === 2) storage.put(sequence, newer);
       return false;
     });
-    expect(await store.burnIn(clear)).toEqual({ burned: 0, failed: 0, skipped: 1 });
+    expect(await store.burnIn(review)).toMatchObject({ burned: 0, failed: 0, skipped: 1 });
     expect(storage.snapshot()).toEqual({ ...before, [sequence]: newer });
   });
 

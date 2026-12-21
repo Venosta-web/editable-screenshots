@@ -222,7 +222,7 @@ describe('Index embedded images', () => {
       await indexer.update([note], () => {});
       expect(contents()).toBe(section(fingerprint, recognitionVersion, 'eng', 'Fresh text'));
       expect(await indexer.notesToUpdate()).toEqual([]);
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, cleanedNotes: [], failed: 0 });
       expect(recognize).toHaveBeenCalledTimes(1);
     } finally {
       await indexer.destroy();
@@ -234,7 +234,7 @@ describe('Index embedded images', () => {
     const { indexer, contents } = vaultWith(markdown);
     try {
       expect(await indexer.notesToUpdate()).toEqual([]);
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, cleanedNotes: [], failed: 0 });
       expect(contents()).toBe(markdown);
       expect(recognize).not.toHaveBeenCalled();
     } finally {
@@ -248,7 +248,7 @@ describe('Index embedded images', () => {
     const prepare = vi.fn(async () => { throw new Error('Language data is unavailable'); });
     try {
       expect(await indexer.notesToUpdate()).toEqual([note]);
-      expect(await indexer.update([note], () => {}, prepare)).toEqual({ changed: 1, failed: 0 });
+      expect(await indexer.update([note], () => {}, prepare)).toEqual({ changed: 1, cleanedNotes: [], failed: 0 });
       expect(contents()).toBe(embed + `\n<!-- image-text-pending: ${recognitionVersion + 1} screenshot: image.png -->\n\n`);
       expect(await indexer.notesToUpdate()).toEqual([]);
       expect(prepare).not.toHaveBeenCalled();
@@ -298,7 +298,7 @@ describe('Index embedded images', () => {
       return 'Older device text';
     });
     try {
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, cleanedNotes: [], failed: 0 });
       expect(contents()).toBe(synced);
     } finally {
       await indexer.destroy();
@@ -311,7 +311,7 @@ describe('Index embedded images', () => {
     recognize.mockResolvedValue('');
     try {
       expect(await indexer.notesToUpdate()).toEqual([note]);
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, cleanedNotes: [], failed: 0 });
       expect(contents()).toContain(`<!-- recognition: ${recognitionVersion} -->`);
       expect(contents()).not.toContain('image-text-pending');
       expect(await indexer.notesToUpdate()).toEqual([]);
@@ -326,7 +326,7 @@ describe('Index embedded images', () => {
     const { indexer, contents } = vaultWith(markdown);
     const notes = await indexer.notesWithImageText();
     expect(notes).toEqual([note]);
-    expect(await indexer.remove(notes)).toBe(1);
+    expect(await indexer.remove(async (paths) => paths.length === 1)).toBe(1);
     expect(contents()).toBe(embed);
   });
 
@@ -343,7 +343,7 @@ describe('Index embedded images', () => {
     try {
       const updating = indexer.update([note], () => {});
       await started.wait;
-      const removing = indexer.remove([note]);
+      const removing = indexer.remove(async (paths) => paths.length === 1);
       finish.release();
       await updating;
       expect(await removing).toBe(1);
@@ -351,6 +351,36 @@ describe('Index embedded images', () => {
     } finally {
       await indexer.destroy();
     }
+  });
+
+  it('reconfirms a changed removal scope and preserves every note on decline', async () => {
+    const { indexer, notes } = vaultWith(section('abcdef', recognitionVersion));
+    const counts: number[] = [];
+    expect(await indexer.remove(async (paths, changes) => {
+      counts.push(paths.length);
+      if (paths.length === 2) {
+        expect(changes).toEqual({ added: [plainNote], excluded: [] });
+        return false;
+      }
+      notes.note(plainNote, section('abcdef', recognitionVersion));
+      return true;
+    })).toBeNull();
+    expect(counts).toEqual([1, 2]);
+    expect(await indexer.notesWithImageText()).toHaveLength(2);
+  });
+
+  it('discards background recognition queued during a confirmed removal', async () => {
+    const { indexer, clock, contents } = vaultWith(section('abcdef', recognitionVersion));
+    const changed = await indexer.remove(async () => {
+      indexer.noteChanged(note);
+      clock.advance(4000);
+      return true;
+    });
+    expect(changed).toBe(1);
+    // A second queued operation observes the outcome after the pending job.
+    expect(await indexer.remove(async () => false)).toBe(0);
+    expect(contents()).toBe(embed);
+    expect(recognize).not.toHaveBeenCalled();
   });
 
   it('carries forward pending recognition when Obsidian renames the Screenshot', async () => {
@@ -538,7 +568,7 @@ describe('Clearing stale Image text before OCR (ADR 0021)', () => {
     const { indexer, notes, contents } = vaultWith(previous, [], 'none', true);
     notes.note('archive/note.md', 'Keep this\n' + previous);
     try {
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, cleanedNotes: ['archive/note.md'], failed: 0 });
       expect(contents()).not.toContain('Saved text');
       expect(notes.text('archive/note.md')).toBe('Keep this\n' + embed);
       expect(recognize).not.toHaveBeenCalled();
@@ -594,7 +624,8 @@ describe('Clearing stale Image text before OCR (ADR 0021)', () => {
     notes.note('archive/note.md', section('deadbeef', recognitionVersion));
     let beforeOcr = '';
     try {
-      await indexer.update([note], () => {}, async () => { beforeOcr = notes.text('archive/note.md'); });
+      const result = await indexer.update([note], () => {}, async () => { beforeOcr = notes.text('archive/note.md'); });
+      expect(result).toEqual({ changed: 1, cleanedNotes: ['archive/note.md'], failed: 0 });
       expect(beforeOcr).toContain('image-text-pending');
     } finally {
       await indexer.destroy();
@@ -624,7 +655,7 @@ describe('Clearing stale Image text before OCR (ADR 0021)', () => {
         expect(notes.text(path)).not.toContain('Saved text');
       }
       finish.release();
-      expect(await updating).toEqual({ changed: 2, failed: 0 });
+      expect(await updating).toEqual({ changed: 2, cleanedNotes: [], failed: 0 });
       expect(notes.text('notes/second.md')).toContain('> Updated');
       expect(contents()).toContain('> Updated');
       expect(recognize).toHaveBeenCalledTimes(1);
@@ -642,10 +673,10 @@ describe('Clearing stale Image text before OCR (ADR 0021)', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     recognize.mockRejectedValueOnce(new Error('Engine failed'));
     try {
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 1 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, cleanedNotes: [], failed: 1 });
       expect(contents()).toBe(embed + `\n<!-- image-text-pending: ${recognitionVersion - 1} screenshot: image.png -->\n\n`);
       expect(await indexer.notesToUpdate()).toEqual([note]);
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, cleanedNotes: [], failed: 0 });
       expect(contents()).toContain('> Fresh text');
       expect(contents()).not.toContain('image-text-pending');
       expect(recognize).toHaveBeenLastCalledWith(expect.anything(), ['eng'], expect.any(Function), [area]);
@@ -739,7 +770,7 @@ describe('Text-area-only recognition (ADR 0018)', () => {
     const { indexer, contents } = vaultWith(section(await fingerprintOf(image), recognitionVersion), null, 'none', true);
     try {
       expect(await indexer.notesToUpdate()).toEqual([note]);
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 1, cleanedNotes: [], failed: 0 });
       expect(contents()).toBe(embed);
       expect(await indexer.notesToUpdate()).toEqual([]);
       expect(recognize).not.toHaveBeenCalled();
@@ -768,7 +799,7 @@ describe('Text-area-only recognition (ADR 0018)', () => {
     const { indexer, contents } = vaultWith(embed, null, 'none', true);
     try {
       expect(await indexer.notesToUpdate()).toEqual([]);
-      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, failed: 0 });
+      expect(await indexer.update([note], () => {})).toEqual({ changed: 0, cleanedNotes: [], failed: 0 });
       expect(contents()).toBe(embed);
     } finally {
       await indexer.destroy();

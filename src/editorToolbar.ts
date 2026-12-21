@@ -8,7 +8,7 @@ import { StepList, type StepActions } from './stepList';
 import { Usage } from './usage';
 import type { ScreenshotUsage } from './embeds';
 import {
-  ariaShortcut, saveCode, shortcutLabel, toolAriaKeys, toolKeys, undoCode, type Tool, type ToolId,
+  ariaShortcut, redoKeys, saveCode, shortcutLabel, toolAriaKeys, toolKeys, undoCode, type Tool, type ToolId,
 } from './keys';
 
 interface ToolbarActions {
@@ -101,7 +101,8 @@ export class EditorToolbar {
     more.setAttribute('aria-haspopup', 'menu');
     const history = bar.createDiv({ cls: 'editable-screenshots-history' });
     this.undo = button(history, t.undo, 'undo-2', actions.undo, shortcutLabel(t, undoCode), ariaShortcut(undoCode));
-    this.redo = button(history, t.redo, 'redo-2', actions.redo, shortcutLabel(t, undoCode, true), ariaShortcut(undoCode, true));
+    const redo = redoKeys(t);
+    this.redo = button(history, t.redo, 'redo-2', actions.redo, redo.labels.join(` ${t.keyOr} `), redo.aria);
     const context = bar.createDiv({ cls: 'editable-screenshots-context' });
     this.style = button(context, t.editStyle, 'palette', () => {
       const menu = actions.style();

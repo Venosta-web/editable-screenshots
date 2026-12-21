@@ -83,6 +83,8 @@ Remove secrets from [text labels](#add-a-text-label-or-callout) and your own Mar
 
 ### Tools and shortcuts
 
+Letter shortcuts follow your keyboard layout. On QWERTZ, press the key labelled **Z** for Undo and **Y** for Redo with Ctrl or Cmd. The editor keeps physical key positions for non-Latin letters.
+
 Open **More** for every available tool, including **Pixelate** and, when recognition is on, **Text recognition area**. To keep the current tool on the toolbar, choose **More** and pin it. Unpin and pin it again to move it to the end.
 
 Tool names appear when the pinned tools fit on one row. In narrower windows the buttons switch to icons. Hover for the name and shortcut, or check the active tool’s shortcut in the hint below the image.
@@ -454,8 +456,8 @@ In Source mode, the section looks like this:
 
 Searching for an error message or a dialog title then finds the note that shows the screenshot. The text is part of the note, so it syncs, shows up in Git and is found by other search tools too. Recognition is off by default. Reading view hides Image text sections by default. Turn on **Show image text in Reading view** to see them. They remain searchable either way and are available in Live Preview and Source mode.
 
-1. Turn on **Recognize text in screenshots** and add your **Indexed folders**. A folder counts for the notes in it, wherever their images are stored.
-2. Run **Index embedded images** from the settings or the command palette. It says how many notes it will change before it writes anything, and shows its progress in the status bar. **Stop indexing** stops it.
+1. In **Settings → Editable Screenshots → Text in screenshots**, turn on **Recognize text in screenshots** and add your **Indexed folders**. Choose the folders containing notes. The images can be stored elsewhere.
+2. With **Index on this device** enabled, run **Index embedded images** from Settings or the command palette. The preview counts the notes selected in Indexed folders. Indexing can add, update or remove image text. It can also clear stale image text from other notes embedding the same screenshots, including archived notes outside those folders. Follow progress on the settings page or in the status bar. **Stop indexing** stops after the current note.
 3. From then on, a note's image text follows along: saving a screenshot in the editor, a change by another program and a new embed (for example a pasted screenshot) update the sections of the notes concerned. Ordinary typing changes nothing. When a screenshot hasn't changed, its text isn't read again, so devices that sync the same vault don't overwrite each other.
 
 A screenshot embedded twice in one note gets one section beneath its first embed. Removing the last embed removes its section. **Remove image text from all notes** takes every section out again. The plugin updates these sections automatically. To keep your own corrections, [extract and insert the text](#reuse-text-from-a-visible-area).
@@ -479,9 +481,9 @@ Text recognition (OCR) runs on your device. The plugin never uploads images or n
 
 For search, Tesseract can take up to 12 closer looks at small labels, uncertain lines and filename extensions per screenshot or text recognition area. It checks possible numeric endings such as `01` against digits visible in the same area. When German is selected, it also looks for the two dots above **ä**, **ö** and **ü**. **Extract text** reads the selection as a single block and keeps uncertain words for you to review. Check the screenshot itself before using a command or error code, since similar characters can still be confused.
 
-Windows OCR and Tesseract can give different results. When devices sync the same vault, the first device to read a screenshot writes its text. To apply improved recognition to existing screenshots, run **Index embedded images** on your preferred indexing device. You can review the number of affected notes before proceeding.
+Windows OCR and Tesseract can give different results. When devices sync the same vault, the first device to read a screenshot writes its text. To apply improved recognition to existing screenshots, run **Index embedded images** on your preferred indexing device. You can review how many notes in the selected folders need updates before proceeding.
 
-When Tesseract reads, the first time it reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the **Language data** release in this repository ([`language-data-4.0.0-best-int`](https://github.com/Venosta-web/editable-screenshots/releases/tag/language-data-4.0.0-best-int)). It checks the file against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. On a device without internet access, download the `.traineddata.gz` files from that release and use **Import language data file**.
+When Tesseract reads, the first time it reads a language on a device, it downloads that language's data (0.7–3 MB per language) from the **Language data** release in this repository ([`language-data-4.0.0-best-int`](https://github.com/Venosta-web/editable-screenshots/releases/tag/language-data-4.0.0-best-int)). It checks the file against a hash built into the plugin and keeps it on that device, outside the vault. That is the plugin's only network use. For offline use, open **Text in screenshots → Language data on this device**. Download the listed files on a connected device, transfer them without unzipping them, then choose **Import language data file** for each one. The first line names the recognition engine and the languages it will use. The latest import result and all installed Tesseract languages appear separately. Importing another language leaves your selection unchanged. Only languages needed for your current selection appear in the missing files list. For example, after importing German, you may still need English. On Windows the plugin checks Windows OCR when recognition starts. If it can’t start, the plugin uses Tesseract. The filenames link to the matching GitHub downloads. If the file can’t be read or saved, check access and free space, then choose **Retry import**.
 
 When a screenshot or its Text recognition areas change, the plugin clears outdated generated text in notes known to embed that image, including archived notes outside the Indexed folders. It leaves a pending marker until recognition succeeds. If a note can't be cleaned up, the plugin shows a notice. Check that note for old text. Cleanup also works when recognition is off. Only notes in scope get new recognition results.
 
@@ -491,19 +493,117 @@ To keep image text current, the plugin lists the vault's notes. **Remove image t
 
 ## Settings
 
-- **Folder for Originals**: the name of the folder created beside each edited image. The default is `_originals`. A name starting with a dot, such as `.original`, hides the folder in Obsidian, but **Obsidian Sync doesn't sync hidden folders**, so the marks wouldn't be editable on your other devices. When you change the name, the plugin offers to move the Originals you already have.
-- **Pixelation** defaults to **Secure** on new installations. It permanently pixelates the Original too, so the area stays coarse if you move or remove the mark. **Reversible** keeps the clear pixels in the Original. Installations with Originals from before 0.4 keep Reversible. Switching to Secure offers to pixelate existing Originals permanently. The **Pixelate** hint shows the current mode. For secrets, use [Redact](#redact-sensitive-information).
-- **Show edit button on hover**: a pen appears on an embedded screenshot under the pointer and opens the editor. On by default. Screenshots smaller than 48 px on a side don't get one.
-- **Default instruction format** sets the initial layout for [captions and step instructions](#write-captions-and-step-instructions) in this vault. **Manage templates** lets you create and edit [documentation templates](#prepare-a-guide-from-a-documentation-template).
-- **Open editor after pasting an image** opens a draft for review before saving an attachment. Off by default.
-- **Name images after note and heading**: pasted images are named `<Note title> – <Heading>` after the nearest heading above them, instead of `Pasted image …`. Off by default.
-- **Step markers**: size, colour, and the colour of the number and outline, for step markers placed from now on. Markers already placed keep theirs. Step numbers use your theme's interface font.
-- **Highlights** and **Arrows**: separate default sizes and colours for new marks.
-- Under **Shortcuts in the editor**, [change tool shortcuts](#tools-and-shortcuts) on this device. Use Obsidian’s **Hotkeys** settings for command palette actions.
-- **Text in screenshots** lets you [set up search](#text-in-screenshots), [choose what to index](#choose-what-to-index), select a second language and control whether this device indexes.
-- **Language data on this device**: **Import language data file**, for a device without internet access. Otherwise language data downloads when first needed. See [Network, files and privacy](#network-files-and-privacy).
+Open **Settings → Editable Screenshots**. Obsidian’s settings search also finds individual tools, shortcuts and text recognition options.
 
-The interface follows Obsidian's language: German or English.
+### Pasting and editing
+
+- **Open editor after pasting an image** lets you review a draft before saving an attachment. Off by default.
+- **Name images after note and heading** uses `<Note title> – <Heading>` when you save a pasted draft. With paste review off, an ordinary `Pasted image …` file gets this name when you first save an edit. Off by default.
+- **Show edit button on hover** puts a pen on embedded screenshots at least 48 px on each side. Click it to open the editor. On by default.
+- **Default instruction format** sets the initial layout for [captions and step instructions](#write-captions-and-step-instructions) in this vault. **Manage templates** lets you create and edit [documentation templates](#prepare-a-guide-from-a-documentation-template).
+
+### Originals
+
+**Folder for Originals** sets one name throughout the vault. Each edited screenshot keeps its Original in a folder beside it. The default is `_originals`. Obsidian Sync skips hidden folders whose names start with a dot. Choose a new name or one used exclusively for verified Originals. If an existing folder or file blocks the change, **Apply** shows its path.
+
+While the plugin checks or permanently pixelates Originals, you can draft a new folder name. The draft stays available if you reopen settings during the batch. Choose **Apply** after processing finishes to use it.
+
+- **Move existing Originals** keeps earlier marks editable. Only matching images, editing records and the frames listed in a verified sequence move. Check the list of items left in place for conflicts, incomplete edits and unrelated files.
+- **Use for new screenshots only** leaves existing Originals where they are. Their marks become unavailable for editing.
+- **Cancel** or Escape keeps the saved name.
+
+If sync changes the list of folders or their counts while you decide, the plugin shows the updated list and asks again. Images under remembered Originals paths stay out of text recognition and portable exports, including files left behind by a partial move.
+
+**Pixelation on save** controls future saves. **Secure** permanently pixelates the Original too. Moving the mark leaves the old area coarse. **Reversible** keeps the clear pixels in the Original. Redactions are permanent in either mode. New installations start with Secure. Installations with Originals from before 0.4 keep Reversible.
+
+**Existing Originals** checks current folders and remembers previous vault paths when you change the folder name. It lists files that may still contain clear pixels, even after a restart.
+
+The **Review** button shows how many Originals are ready for review. Choose it to see which files will change, including any in previous folders. When at least two folders are included, **Go to folder…** lists every destination, identifies previous folders and shows the number of Originals in each one. Expand a sequence to see each affected frame’s position and file name. Each frame counts once. Collapsing a folder keeps its files in the batch. Unverified edits appear separately and are skipped.
+
+Before approving, choose **Preview screenshot** or **Preview frame** beside any listed Original in a current folder. The read-only preview shows the marks on that file. Use **Actual size** to inspect the pixels. **Next unopened preview** moves through the remaining files in list order and wraps once to earlier entries. The number in parentheses shows how many are left. Use **Previous preview** to go back and **Next preview** to retrace your steps. Each visit checks the file again. Reopening an image does not increase the count. If a preview fails, choose **Retry preview** or **Back to review**. If another preview follows, **Continue to next preview** keeps your place in the pass. The failed file stays included and needs a retry. A confirmed change still blocks approval until a fresh review. **Back to review** keeps your search, folder choices and place in the list. Opening a preview never saves or approves changes.
+
+If pixelation extends outside the saved crop, choose **Show full image** to check it. This read-only view also reveals content hidden by the crop. Pixelation and redactions stay in place. A dashed line marks the saved crop. Choose **Show saved crop** to switch back. Both views count as one opened preview. Regular previews start with the saved crop. You can also choose **Show full image** beside approval to open that file directly in full.
+
+Beside approval, the bold total counts all included Originals. Outstanding checks appear next to that total, above the number of previews opened. Even when all previews have opened, a cropped image can still need a full-image check. Opening an image never certifies that its marks cover the right areas.
+
+The preview counter inside the viewer tracks your current pass through the list. A pass can include both stills and frames from different screenshots. The frame number in the title always refers to the named screenshot. **Last preview** marks its end. Previous and Next stay in place and are disabled at the corresponding end. Back in the review, the bold count beside approval covers **all included Originals**. For example, if one Original is in a previous folder, opening all 92 available previews shows 92 of 93 Originals in the review.
+
+For 10 or more Originals, **Find a filename** jumps to a screenshot or frame and opens its folder. Press **Enter** for the next match or **Shift+Enter** for the previous one. Use the screenshot path or the path shown under Originals to distinguish files with the same name. For example, `Guides/Welcome.png` and `Guides/_originals/Welcome.png` find the same row. The full batch stays included even when nothing matches.
+
+When you find a frame or return to its preview button, the row shows the parent screenshot name alongside the frame number and file path. To reach the review summary, choose **Skip to summary** or press **Alt+End** (**Option+End** on macOS) from Find or the file list. This moves focus without approving anything. Press **Tab** to reach the next recovery action or the safe exit.
+
+Previous folders are included by default. Clear **Include** to defer a previous folder for this batch. The label shows how many Originals would remain selected. After you clear the box it reads **Deferred**. Check the box to include the folder again. The review lists previous-folder Originals without previews separately from previews that failed to open. The reminder beside approval points to the checkboxes when you can leave those Originals unchanged.
+
+If an included preview fails or a previous folder has no previews, approval stays disabled. Retry the failed preview, defer the affected Originals together, or explicitly allow pixelation for the Originals with unavailable previews. The progress line counts opened previews against all selected Originals. **Left to preview** counts only available previews you haven’t opened. For example, with 20 selected and 17 in previous folders, you can open three. Failed previews stay in the selected total. Failed previews and previous-folder Originals are listed separately. If every included preview failed or is unavailable, the review shows just those warnings in place of preview progress.
+
+Checking **Allow permanent pixelation** keeps the affected Originals selected. Only the permanent approval button starts processing. The confirmation row shows the full selected count and how many have no available preview. **If you defer** explains the separate choice to leave those files unchanged. Beside **Defer**, you can see which additional frame would be skipped with its sequence, how many Originals would stay unchanged and how many would remain for approval. This stays visible while you scroll through **Affected files**. Open the list to see exactly which paths need permission and which additional frames would be deferred to keep each sequence together. If one frame fails in a two-frame sequence and a previous folder contains one Original, permission covers two Originals. With four Originals selected, **Defer sequence** leaves two selected. Deferring the two frames and the previous-folder Original together leaves one. In a long list, **Find in affected files** jumps to a filename or path. Use **Enter** or **Shift+Enter** to move between matches. Searching leaves the list and permission unchanged. Choose **Back to all Originals** on short windows to return to the full list with its original search. Changing the batch or the set of failures resets this choice. You still need to approve the full count separately.
+
+Choose **Defer** beside a screenshot or sequence in the list, or choose **Defer screenshot** or **Defer sequence** inside the preview. You’ll return to the review with focus on **Include again**. Deferring a sequence excludes every affected frame and keeps the shared edit record intact. Each Defer button shows how many Originals would remain selected. The approval count updates immediately. **Include again** restores the whole screenshot and its preview status. You can’t approve an empty batch. Deferred files stay listed in the result for a later review.
+
+Find keeps your query and counts deferred matches separately. Choose **Go to deferred** to focus the matching **Include again** button or previous-folder checkbox. If several files match, choose a path from the menu. Jumping there leaves the selection unchanged. Find and the focused control both show how many Originals the folder or sequence will restore, even when only one file matches. When filenames repeat, match the full Original path in Find to the path beside **Include again**. When you choose **Include again** for the missing match, focus returns to its preview button or sequence heading. If you defer the selected file’s folder and another file matches, Find shows both paths. **Preview match** opens the highlighted file when a preview is available. For a match in a previous folder, Find shows **Previous folder · No preview** and the exact path. Including the folder again restores the previous match unless you navigated to a different match. Changing folders also preserves which folders and sequences you expanded.
+
+The editor can’t show marks left in a previous Originals folder. **Show in folder** locates the files, but the file manager can’t verify which areas the marks cover. If you’re unsure, keep the folders private. Deferred Originals stay in the report for a later review. Choose **Not now** to defer the whole batch.
+
+The confirmation button shows how many Originals will be permanently pixelated. **Not now** or Escape leaves the files unchanged. If you switched to Secure, that choice still applies to future saves.
+
+The progress bar counts Originals checked before confirmation and Originals processed afterward. Each affected frame counts once. Processing includes failed attempts. During pixelation, expand the folder list to check the approved counts and previous locations. You can close settings and reopen them to check progress while Obsidian stays open.
+
+When processing finishes, the result receives focus if you’re still in the batch controls. If you’ve moved to search or another setting, focus stays there and the plugin announces the result and outstanding counts.
+
+**Last burn-in** shows how many approved Originals the plugin could verify as permanently pixelated. For example, **3 of 4 approved Originals** means one of those four still needs checking. An edit skipped before confirmation is outside that total. Expand **Completed files** to see the paths.
+
+The plugin reads back each image before updating the edit record. If it detects that sync replaced a frame, that frame stays pending. A failed verification can still mean the image changed. Check the image and edit record before retrying. If both the preview and the write failed, retry the preview or grant permission again.
+
+After a batch, **Next review** explains which Originals the new scan found when previously deferred or additional files are present. For example, seven unverified Originals and three previously deferred ones give **Review 10 Originals**. Only files found by the new scan count toward that button.
+
+**Still to check** gives separate counts for Originals and edits directly below the result. One edit can cover several Originals. For example, if one sequence record changed after approval and one edit was skipped beforehand, the summary shows how many approved Originals the changed record left unverified. The skipped edit was outside the approved count.
+
+The plugin checks the folders again automatically. If **Review** is available, you can inspect the current files immediately. When the same frame has moved since approval, the retry dialog shows its current position first and the earlier position alongside it. For example, **Frame 2 · Previously frame 3** opens frame 2. A fresh **Rescan folders** starts a new review without the old positions.
+
+Keep affected folders private until you’ve checked the outstanding files. Each problem lists its remedy first. In a mixed report, **Check now** pairs each available frame preview with its current and approved positions. Open **File details** to copy the shared edit record and frame paths or locate the record in your vault. If any frame’s position is uncertain, its paths and instructions stay expanded. For other repeated problems, expand the count below the first file. For a newer edit format, check for a plugin update. For a missing image or frame, compare the edit record with the expected filename when shown and let sync finish.
+
+If a file changed, you can also open its preview from the report. Cancelling with **Not now** ends the review and resets its exclusions.
+
+For a matching file with a preview, press **Tab** from Find and choose **Preview match**. Enter and Shift+Enter in the search field cycle through matches. Expand **File details** beside a changed edit record to copy its path or find it in your vault. Searching for the record opens its details automatically.
+
+The count of **previews opened in this review** starts at zero each time you open a new confirmation. Previews you opened in the report don’t carry over. Each file counts once, including crops. If a recheck removes a file from the opened count, expand **Preview failed** or **Changed · rescan** beside the file to see why. Check the coverage yourself before approving.
+
+**A failed preview leaves the Original in the batch and blocks approval until you choose how to proceed.** If you explicitly include it and approve, the plugin will try to pixelate that file. Check access, let sync finish and press **Space** on the focused **Retry preview** button. This keeps your search, progress and exclusions. To leave the file out, choose **Defer screenshot** or **Defer sequence** in the same dialog. Continuing to the next preview keeps the file included. Back in the review, the warning names the screenshot and, for a sequence, the frame number and filename. With several failed previews, the warning identifies the first outstanding failure even when focus is on another file. Choose **Retry frame 2** for the second frame, for example, or **Retry screenshot** for a still. This opens the named file even when its folder is collapsed or Find highlights a different file. Closing the preview returns focus to that file and keeps the original Find match. If the same file fails again, the review explains how to leave and rescan. A confirmed change always takes priority.
+
+**Changed since the last approval** explains why a file needs another look. If a preview detects a change during the current review, **Approval blocked** applies to the whole batch. Reopening the file or changing folder exclusions cannot unlock the old review. Choose **End review and go to Rescan** in the preview or the review. This resets exclusions and focuses **Rescan folders**. The previous report stays available so you can copy paths and check historical frame positions before starting the scan. A successful rescan enables a fresh review. For a temporary preview failure, try **Retry preview** first. If that fails, **Not now** also takes you to **Rescan folders**.
+
+**Preview after rescan** lists affected files that are still pending in the current Originals folders. The new review uses fresh frame positions and starts with previous folders included again. The report lists returning Originals from current and previous folders separately. **Included again** appears beside each returning screenshot or frame, including those in previous folders. You see the same reminders if you choose **Review** directly after a batch. The approval summary counts returning Originals together and identifies unavailable previews. Only exact paths still in the review count. Open a preview to defer the screenshot or its entire sequence again. Marks from previous folders have no preview.
+
+If the previous selection consisted only of whole previous folders and their paths still match exactly, choose **Defer 2 folders again** to restore those exclusions in one step. The button shows the number of folders and Originals it will remove from this review. You can still change individual checkboxes. Check the updated total before approving. If paths have changed, use the checkboxes to choose the folders again.
+
+When several screenshots have changed edit records, the report groups the explanation and keeps each preview visible. Expand **File details** beside a screenshot to copy the Original or edit record path or to locate the record in your vault.
+
+To edit, right-click the named screenshot in Obsidian’s file explorer and choose **Edit screenshot**. Alternatively, place the cursor on the embedded image and run **Edit screenshot** from the command palette. In the filmstrip, use the current positions to verify that pixelation covers exactly what you want to hide.
+
+If a sequence was reordered, each filename shows its position **Now** and **At approval**. For example, a file approved as frame 1 may now be frame 4. Check frame 4 in the editor. If the current position is unverified, keep the folder private and rescan before retrying.
+
+**Show in folder**, where available, reveals the changed file in your file manager from either the result or the retry dialog. **Copy path** copies the displayed path relative to the vault. If automatic copying fails, focus the read-only path field to select the full path, then press **Ctrl+C** (**⌘+C** on Mac). Copy any paths you need before rescanning.
+
+If every target becomes unavailable before confirmation, the plugin leaves all Originals unchanged. Keep those folders private, check the listed files and choose **Rescan folders**.
+
+**Rescan folders** replaces the result with a fresh list of unresolved files without changing any of them. It works even when only unverified edits remain. The result stays in memory for this session. After a restart, the plugin checks the folders again.
+
+Check any folders moved outside the plugin or left behind before this version separately. The check cannot discover those paths or remove copies in backups or earlier versions.
+
+### Defaults for new marks
+
+Preview the size and colours of **Step markers**, **Highlights** and **Arrows** as you change them. Each reset arrow restores one colour. Existing marks keep their styles. Right-click a placed mark in the editor to change it.
+
+### Text and shortcuts
+
+- **Text in screenshots** groups [search setup](#text-in-screenshots), recognition options and [offline language data](#network-files-and-privacy). You can show or remove existing Image text sections even while recognition is off. If indexing is interrupted, check that the notes and images are available, then choose **Index embedded images** again. The plugin reports a failed screenshot count only when it has measured one.
+- **Index now** shows when the plugin is checking notes, reading images or stopping after the current note. The result counts selected notes updated and any other notes where stale image text was cleared. A shared note counts once. Expand **Other notes cleaned** to see those paths for this session. They stay out of notifications. If cleanup failed, expand **Notes to check** to see those paths. During this session, a retry keeps each warning until the plugin can verify that the stale text is gone, even if the indexed folders are already up to date. Cancelling before indexing starts keeps the earlier result.
+- If an image fails, open **Text in screenshots → Index now → Affected images**. **Copy path** copies its vault path. If access to the clipboard is denied, use the selected path field and press **Ctrl+C** (**⌘+C** on Mac). File paths stay out of notifications.
+- **Remove from all notes** checks the whole vault, including notes outside indexed folders, even if recognition is off. During indexing, choose **Stop and review** to finish the current note first. Expand **Affected notes** to inspect the paths before confirming. If the list changes, **Now included** and **No longer included** show the differences. **Now included** shows the first three new paths. Expand the remaining count for more. Short lists of excluded notes open automatically when there are at most three additions. **Cancel** stays focused. Expand **All affected notes** to see the complete current list before confirming again, even if the total stays the same. Cancelling removes nothing. Local indexing waits during review. Later indexing can recreate image text.
+- During removal, settings and the status bar show the note being processed. For example, **Processing note 8 of 42** means work on the eighth note has started. **Last removal** counts confirmed changes and stays in settings for this session. If removal stops partway through, open **Text in screenshots → Remove image text → Notes to check**. **Write unconfirmed** means the note may already have changed. **Not started** identifies notes the plugin hadn’t reached. Use **Copy path** or the keyboard fallback above to locate each note, check write access and try again. A successful retry clears the list. Notifications never include note paths.
+- Under **Shortcuts in the editor**, [change tool shortcuts](#tools-and-shortcuts) on this device. Use Obsidian’s **Hotkeys** settings for command palette actions. The page groups keys by tools, image, filmstrip and history. On the image, Delete or Backspace removes the selected mark. With a thumbnail focused, the same keys remove the frame. Use the style menu to resize a step marker. The Text recognition area shortcut requires recognition to be on.
+
+The interface follows Obsidian’s language, with German and English available.
 
 ## Limits
 

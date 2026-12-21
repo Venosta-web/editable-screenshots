@@ -50,6 +50,25 @@ export interface Progress {
   total: number;
 }
 
+interface IndexResult {
+  changed: number;
+  cleanedNotes: string[];
+  failed: number;
+  interrupted?: { error: unknown };
+}
+
+interface RemovalChanges {
+  added: string[];
+  excluded: string[];
+}
+
+interface InterruptedRemoval {
+  changed: number;
+  /** The interrupted write, followed by any notes whose writes haven't started. */
+  unconfirmed: string[];
+  error: unknown;
+}
+
 // A note edited a moment ago is left alone until its author pauses.
 const settleDelay = 3000;
 // The OCR worker holds a lot of memory: it stops when nothing was read for this long.
@@ -89,6 +108,7 @@ export class ImageTextIndexer {
   // The Screenshots each note embeds, as last seen, so an edit that leaves them alone changes nothing.
   private readonly knownEmbeds = new Map<string, string>();
   private queue: Promise<void> = Promise.resolve();
+  private removalGeneration = 0;
   private idleTimer: number | null = null;
   private readers = 0;
   private destroyed = false;
@@ -119,6 +139,10 @@ export class ImageTextIndexer {
   /** The languages to read with: the second language first, then English. */
   languages(): string[] {
     return languagesToRead(this.host.secondLanguage(), this.host.appLanguage());
+  }
+
+  get recognitionEngine() {
+    return this.engine.selection(this.languages());
   }
 
   /** Whether this device can read every language: with Windows OCR, or with Tesseract and its Language data. */
@@ -170,22 +194,52 @@ export class ImageTextIndexer {
     return notes;
   }
 
+  /** Recheck a previous cleanup failure without writing outside the confirmed run or starting recognition. */
+  async cleanupVerified(note: string): Promise<boolean> {
+    try {
+      const text = await this.host.notes.read(note);
+      const sections = imageTextSections(text, this.resolverFor(note), this.movedPath);
+      // An orphaned section can still contain stale text even if its Screenshot no longer resolves.
+      if (sections.size !== countImageText(text)) return false;
+      for (const [path, section] of sections) {
+        if (section.pending) continue;
+        const shot = await this.host.store.screenshotToRead(path);
+        const areas = shot && this.textAreas(shot);
+        if (!shot || !areas || !sameSource(section, { fingerprint: shot.fingerprint, areas: framesTextAreaKey(areas) })) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Brings the notes' sections up to date, one note after another. Resolves with how many notes changed. */
   async update(
     notes: string[], onProgress: (progress: Progress) => void, prepareRecognition?: () => Promise<void>,
-  ): Promise<{ changed: number; failed: number }> {
+    onFailure?: (path: string) => void, onCleanupFailure?: (note: string) => void,
+  ): Promise<IndexResult> {
     this.cancelled = false;
     const changed = new Set<string>();
     let failed = 0;
     let preparation: Promise<void> | undefined;
     const prepare = prepareRecognition && (() => preparation ??= prepareRecognition());
-    for (const [index, note] of notes.entries()) {
-      if (this.cancelled) break;
-      onProgress({ done: index, total: notes.length });
-      failed += await this.enqueue(() => this.updateNote(note, true, changed, prepare));
+    const result = (): IndexResult => {
+      // Only clearStale writes outside this selection. Count confirmed note changes once per run.
+      const selected = new Set(notes);
+      const cleanedNotes = [...changed].filter((path) => !selected.has(path)).sort();
+      return { changed: changed.size - cleanedNotes.length, cleanedNotes, failed };
+    };
+    try {
+      for (const [index, note] of notes.entries()) {
+        if (this.cancelled) break;
+        onProgress({ done: index, total: notes.length });
+        failed += await this.enqueue(() => this.updateNote(note, true, changed, prepare, undefined, onFailure, onCleanupFailure));
+      }
+    } catch (error) {
+      return { ...result(), interrupted: { error } };
     }
     onProgress({ done: notes.length, total: notes.length });
-    return { changed: notes.filter((note) => changed.has(note)).length, failed };
+    return result();
   }
 
   cancel(): void {
@@ -197,18 +251,46 @@ export class ImageTextIndexer {
     return this.cancelled;
   }
 
-  /** Removes every Image text section from these notes. */
-  async remove(notes: string[]): Promise<number> {
-    // An update waiting to run would put sections back.
-    for (const { timer } of this.waiting.values()) this.host.clock.clearTimeout(timer);
-    this.waiting.clear();
+  /** Count, confirm and remove as one queue entry, after the last in-flight write.
+   * Declining leaves scheduled background recognition intact. */
+  async remove(confirm: (notes: readonly string[], changes?: RemovalChanges) => Promise<boolean>,
+    onWriting?: (current: number, total: number) => void): Promise<number | null | InterruptedRemoval> {
     this.cancel();
     return this.enqueue(async () => {
-      let changed = 0;
-      for (const note of notes) {
-        if (await this.host.notes.process(note, withoutImageText)) changed++;
+      await this.cleanup;
+      let notes = await this.notesWithImageText();
+      let changes: RemovalChanges | undefined;
+      while (notes.length) {
+        if (!await confirm(notes, changes)) return null;
+        // Sync or a rename can change the set even while local recognition is paused.
+        const latest = await this.notesWithImageText();
+        const approved = new Set(notes);
+        const added = latest.filter((path) => !approved.has(path));
+        if (latest.length === notes.length && !added.length) break;
+        const current = new Set(latest);
+        changes = { added, excluded: notes.filter((path) => !current.has(path)) };
+        notes = latest;
       }
-      return changed;
+      if (!notes.length) return 0;
+      let changed = 0;
+      try {
+        for (const [index, note] of notes.entries()) {
+          // Position in the approved list. Only a successful change counts toward the result.
+          onWriting?.(index + 1, notes.length);
+          try {
+            if (await this.host.notes.process(note, withoutImageText)) changed++;
+          } catch (error) {
+            // A write can fail after reaching disk. Never describe these notes as untouched.
+            return { changed, unconfirmed: notes.slice(index), error };
+          }
+        }
+        return changed;
+      } finally {
+        // Queued recognition must not put sections back, even after a partial removal.
+        this.removalGeneration++;
+        for (const { timer } of this.waiting.values()) this.host.clock.clearTimeout(timer);
+        this.waiting.clear();
+      }
     });
   }
 
@@ -234,13 +316,15 @@ export class ImageTextIndexer {
     return this.cleanup;
   }
 
-  private cleanupFailed(note: string, error: unknown): void {
+  private cleanupFailed(note: string, error: unknown, report?: (path: string) => void): void {
     console.error(`Editable Screenshots: stale image text could not be cleared in ${note}`, error);
-    this.host.onCleanupFailed?.(note);
+    if (report) report(note);
+    else this.host.onCleanupFailed?.(note);
   }
 
   private async clearStale(
     path: string, source: RecognitionSource | null, notes: string[], onChanged: (note: string) => void,
+    onFailure?: (note: string) => void,
   ): Promise<void> {
     for (const note of notes) {
       const resolve = this.resolverFor(note);
@@ -252,7 +336,7 @@ export class ImageTextIndexer {
         // Avoid processing an unchanged file. Recheck the latest section inside the atomic write.
         if (clear(text) !== text && await this.host.notes.process(note, clear)) onChanged(note);
       } catch (error) {
-        this.cleanupFailed(note, error);
+        this.cleanupFailed(note, error, onFailure);
       }
     }
   }
@@ -317,10 +401,12 @@ export class ImageTextIndexer {
     const previous = this.waiting.get(note);
     if (previous) clock.clearTimeout(previous.timer);
     const changed = previous?.changed ?? new Set<string>();
+    const generation = this.removalGeneration;
     const timer = clock.setTimeout(() => {
       this.waiting.delete(note);
       void this.enqueue(async () => {
         try {
+          if (generation !== this.removalGeneration) return;
           await this.cleanup;
           if (this.host.indexing() && this.inScope(note) && await this.needsUpdate(note, false, changed)) {
             await this.updateNote(note, false, new Set(), undefined, changed);
@@ -388,6 +474,7 @@ export class ImageTextIndexer {
 
   private async updateNote(
     note: string, refreshOlder: boolean, changed: Set<string>, prepareRecognition?: () => Promise<void>, retryPending = new Set<string>(),
+    onFailure?: (path: string) => void, onCleanupFailure?: (note: string) => void,
   ): Promise<number> {
     await this.cleanup;
     if (!this.host.indexing() || !this.inScope(note)) return 0;
@@ -418,7 +505,7 @@ export class ImageTextIndexer {
         await this.clearStale(path, source, [...affected], (affectedNote) => {
           changed.add(affectedNote);
           if (affectedNote === note) retryPending.add(path);
-        });
+        }, onCleanupFailure);
       }
       if (!shot || !textAreas || !source) {
         (shot ? skipped : unreadable).add(path);
@@ -439,6 +526,7 @@ export class ImageTextIndexer {
         contents.set(path, { ...source, languages, recognition: recognitionVersion, text: recognized });
       } catch (error) {
         failed++;
+        onFailure?.(path);
         console.error(`Editable Screenshots: the text of ${path} could not be recognized`, error);
       }
     }

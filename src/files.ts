@@ -44,6 +44,12 @@ export function validFolderName(name: string): boolean {
     && !forbiddenCharacters.some((character) => trimmed.includes(character));
 }
 
+// A remembered folder is a relative vault path, including any parent names supplied by Obsidian.
+export function isVaultFolderPath(path: unknown): path is string {
+  return typeof path === 'string' && !path.includes('\\') && !path.includes('\0')
+    && path.split('/').every((part) => part && part !== '.' && part !== '..');
+}
+
 export function fileNamePart(text: string): string {
   return text.replace(/[*_`]/g, '').split('').filter((character) => !forbiddenCharacters.includes(character)).join('')
     .replace(/\s+/g, ' ').trim().replace(/^\.+|\.+$/g, '');

@@ -28,14 +28,23 @@ export class OcrEngine {
   private readonly windows = Platform.isWin ? new WindowsOcr() : null;
   // Once Windows OCR failed to start, Tesseract reads until the plugin is reloaded.
   private windowsBroken = false;
+  private verifiedLanguages?: string;
   // One recognition at a time: each engine reads one image after another.
   private queue: Promise<unknown> = Promise.resolve();
+
+  // Reading settings must never start PowerShell. Report the last successful
+  // check only for the same language selection, until fallback takes over.
+  selection(codes: string[]): 'tesseract' | 'windows' | 'windows-first' {
+    if (!this.windows || this.windowsBroken) return 'tesseract';
+    return this.verifiedLanguages === codes.join('+') ? 'windows' : 'windows-first';
+  }
 
   /** Whether Windows OCR reads these languages here, so no Language data is needed. */
   async usesWindows(codes: string[]): Promise<boolean> {
     if (!this.windows || this.windowsBroken) return false;
     try {
       await this.windows.start(codes);
+      this.verifiedLanguages = codes.join('+');
       return true;
     } catch (error) {
       console.warn('Editable Screenshots: Windows OCR is not available, reading text with Tesseract', error);

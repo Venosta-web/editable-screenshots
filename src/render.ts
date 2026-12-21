@@ -1,7 +1,7 @@
 // Draws an image with its marks onto a canvas, both in the editor and for the saved image.
 import { comparisonLayout, fitsImage, pair, type Comparison, type ComparisonView, type Pair } from './comparison';
 import {
-  canvasOf, clampRect, cropOf, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
+  canvasOf, clampRect, cropOf, fullCrop, markBounds, markHandles, markOrder, markVisible, rectHandles, shotUnit, stepNumbers, stepRadius,
   type Annotations, type HandlePoint, type Item, type LineMark, type Mark, type Rect, type TextArea,
 } from './marks';
 import { arrowHeadAngle, arrowHeads, lineWidths } from './lineStyle';
@@ -351,11 +351,12 @@ export async function encode(canvas: HTMLCanvasElement, type: string, failure: s
 
 /** Match the saved PNG in the print preview. Each side has its own canvas so a Crop, pixelation
  * or Magnifier can never sample the neighbouring side or the caption. */
-export function drawComparison(canvas: HTMLCanvasElement, views: Pair<ComparisonView>, comparison: Comparison, style: MarkStyle) {
+export function drawComparison(canvas: HTMLCanvasElement, views: Pair<ComparisonView>, comparison: Comparison, style: MarkStyle,
+  fullImageGuide?: (ctx: CanvasRenderingContext2D, crop: Rect) => void) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('No comparison canvas');
   const font = (size: number) => `600 ${size}px ${style.font}`;
-  const crops = views.map(({ state, image }) => canvasOf(state, image));
+  const crops = views.map(({ state, image }) => fullImageGuide ? fullCrop(image) : canvasOf(state, image));
   const layout = comparisonLayout(pair(crops.map(({ w, h }) => ({ width: w, height: h }))), comparison, (text, size) => {
     ctx.font = font(size);
     return ctx.measureText(text).width;
@@ -372,7 +373,8 @@ export function drawComparison(canvas: HTMLCanvasElement, views: Pair<Comparison
     ctx.fillStyle = '#182431';
     for (const [line, text] of lines.entries()) ctx.fillText(text, left, top + (line + 0.5) * layout.lineHeight);
     const side = newCanvas(width, height, 'Cannot render comparison side');
-    drawShot(side.ctx, image, state, style, { view: crops[i]!, firstStep });
+    drawShot(side.ctx, image, state, style, { view: crops[i]!, firstStep, showHidden: !!fullImageGuide });
+    if (fullImageGuide && state.crop) fullImageGuide(side.ctx, state.crop);
     ctx.fillStyle = '#bdc6cf';
     ctx.fillRect(x - 1, y - 1, width + 2, height + 2);
     ctx.fillStyle = '#ffffff';

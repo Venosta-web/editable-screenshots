@@ -67,6 +67,8 @@ export interface Renderer {
 export interface StoreSettings {
   /** The name of every Originals folder. */
   originalsFolder: string;
+  /** Exact vault paths retained across folder changes, including partial moves. */
+  previousOriginalsFolders?: readonly string[];
   pixelation: Pixelation;
   /** The Step style of a Step marker saved before Step markers kept their own. */
   stepFallback: StepStyle;

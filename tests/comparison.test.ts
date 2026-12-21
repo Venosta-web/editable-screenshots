@@ -173,11 +173,35 @@ describe('Static comparisons', () => {
     expect((await store.inspectForExport(path)).reversible).toBe(true);
     const clear = await store.clearOriginals();
     expect(clear.count).toBe(1);
-    expect(await store.burnIn(clear)).toEqual({ burned: 1, failed: 0 });
+    const review = await store.reviewBurnIn(clear);
+    const preview = await store.loadPixelationPreview(review, original);
+    expect(preview.comparison?.captions).toEqual(titles);
+    expect(preview.second?.state.marks).toContainEqual({ type: 'pixelate', ...rect });
+    preview.image.close();
+    preview.second?.image.close();
+    expect(await store.burnIn(review)).toMatchObject({ burned: 1, failed: 0 });
     expect((await store.clearOriginals()).count).toBe(0);
     expect(readFake(storage.bytes(original)).tag).toBe('["old","burned(current)"]');
     expect(await store.screenshotFingerprint(path)).toBe(before);
     expect((await store.load(path)).comparison?.captions).toEqual(titles);
+  });
+
+  it('leaves a comparison pending if the rewritten Original cannot be verified', async () => {
+    const { storage, store, session, save } = await setup();
+    session.frames[1]!.state.marks.push({ type: 'pixelate', ...rect });
+    await save();
+    const before = storage.text(marks);
+    const review = await store.reviewBurnIn(await store.clearOriginals());
+    const write = storage.writeBinary.bind(storage);
+    vi.spyOn(storage, 'writeBinary').mockImplementation(async (file, bytes) => {
+      await write(file, bytes);
+      storage.failOnce((operation, target) => operation === 'readBinary' && target === original);
+    });
+    const result = await store.burnIn(review);
+    expect(result.paths.failed).toEqual([original]);
+    expect(result.issues.get(original)).toEqual({ reason: 'unconfirmed', file: original });
+    expect(storage.text(marks)).toBe(before);
+    expect((await store.clearOriginals()).pendingPaths).toEqual([original]);
   });
 
   it('preserves the PNG format and independent editing data for a local copy', async () => {
